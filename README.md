@@ -8,6 +8,8 @@
 
 准备 CMake 3.20 或更高版本、C 编译器和 PowerShell 7。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。
 
+工作区列出公开平台和可选的 `Private/` 两个根目录，默认测试任务固定从公开平台运行。仅使用公开平台时，可直接打开仓库根目录并运行下方命令。
+
 ```powershell
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 ```
@@ -48,7 +50,7 @@ open_system(libraryFile);
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [pe_board.h](A04_Interface/pe_board.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
-- 私有算法和板卡工程放在仓库外，由私有工程引用本平台。公开示例不读取外部产品配置。
+- 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
 
 ## 许可证
 

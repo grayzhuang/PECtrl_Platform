@@ -1,6 +1,7 @@
 {
     "folders": [
-        { "path": "." }
+        { "name": "PECtrl_Platform", "path": "." },
+        { "name": "PECtrl_Platform_Private", "path": "Private" }
     ],
     "settings": {
         "search.exclude": {
@@ -15,7 +16,8 @@
                 "label": "PECtrl | PC 构建、测试与波形",
                 "type": "process",
                 "command": "pwsh",
-                "args": ["-NoProfile", "-File", "${workspaceFolder}/A09_Tools/TestPc.ps1"],
+                "args": ["-NoProfile", "-File", "${workspaceFolder:PECtrl_Platform}/A09_Tools/TestPc.ps1"],
+                "options": { "cwd": "${workspaceFolder:PECtrl_Platform}" },
                 "group": { "kind": "test", "isDefault": true },
                 "problemMatcher": []
             }
