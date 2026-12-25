@@ -163,14 +163,14 @@ static void apply_ready(PeDriveRte *r, PeDriveInput *in, uint32_t faults)
     in->version = r->active.version;
 }
 
-PeStatus pe_rte_fast_step(PeDriveRte *r, const PeDriveInput *input,
-                          const PeWindowState *w, PeDriveOutput *out)
+PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowState *w,
+                      PeDriveOutput *out, PeDriveInput *prepared)
 {
     if (!r || !r->initialized) {
         if (out) *out = (PeDriveOutput){0};
         return PE_INVALID;
     }
-    if (!input || !w || !out) {
+    if (!input || !w || !out || !prepared) {
         PeDriveOutput missing = {0};
         if (out) *out = missing;
         block(r, out ? out : &missing, PE_F_DRIVER, input ? input->event : r->event);
@@ -247,12 +247,28 @@ PeStatus pe_rte_fast_step(PeDriveRte *r, const PeDriveInput *input,
     r->speed_due = r->counter == c->speed_phase;
     r->counter = r->counter + 1U == c->speed_div ? 0 : (uint16_t)(r->counter + 1U);
     ++r->calls;
-    const PeStatus status = CtrlSw_Exec(&r->drive, &r->active, &in, r->speed_due, out);
+    *prepared = in;
+    return PE_OK;
+}
+
+PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
+                       PeDriveOutput *out, PeStatus status)
+{
     if (status != PE_OK) {
-        block(r, out, PE_F_DRIVER, in.event);
+        block(r, out, PE_F_DRIVER, in->event);
         return status;
     }
-    const uint32_t rejected = submit(r, &in, w, &out->request);
-    if (rejected) block(r, out, rejected, in.event);
+    const uint32_t rejected = submit(r, in, w, &out->request);
+    if (rejected) block(r, out, rejected, in->event);
     return PE_OK;
+}
+
+PeStatus pe_rte_fast_step(PeDriveRte *r, const PeDriveInput *input,
+                          const PeWindowState *w, PeDriveOutput *out)
+{
+    PeDriveInput in;
+    const PeStatus ready = pe_rte_begin(r, input, w, out, &in);
+    if (ready != PE_OK) return ready;
+    const PeStatus status = CtrlSw_Exec(&r->drive, &r->active, &in, r->speed_due, out);
+    return pe_rte_finish(r, &in, w, out, status);
 }

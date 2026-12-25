@@ -207,16 +207,33 @@ PeStatus CtrlSw_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
     *out = (PeDriveOutput){0};
     if (!s || !p || !in || !s->instance || !p->version) return PE_INVALID;
     const float old_rpm = s->motion.rpm.value;
+    const bool healthy = CtrlSw_Check(s, p, in, out);
+    CtrlSw_State(s, p, in, healthy, out);
+    MtrCtrl_Exec(s, p, in, speed_due, old_rpm, out);
+    CtrlSw_Latch(s, in, out);
+    return PE_OK;
+}
+
+bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeDriveOutput *out)
+{
     bool healthy = true;
     out->faults = check_feedback(s, p, in, &out->motion, &healthy);
+    return healthy;
+}
+
+void CtrlSw_State(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                  bool healthy, PeDriveOutput *out)
+{
     update_state(s, &p->config, in, healthy, out);
     out->faults |= s->latched;
-    MtrCtrl_Exec(s, p, in, speed_due, old_rpm, out);
+}
+
+void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
+{
     if (out->faults && !s->first_cause) {
         s->first_cause = out->faults;
         s->first_event = in->event;
     }
     s->latched |= out->faults;
     out->mode = out->faults ? PE_FAILURE : s->mode;
-    return PE_OK;
 }

@@ -18,6 +18,8 @@
 | `A07_Tests` | 检查数值、状态和多实例行为 | 与产品闭环自检一起由 CTest 执行 |
 | `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象和可选链接探针 | 本机安装目录由调用者提供 |
 
+双三相 PC 和板端每拍调用一次 [pe_rte_fast_step](../A05_RTE/pe_drive_rte.c)。固定模型 [PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 把同一拍拆为虚拟 BSW 读入、RTE 准备、ASW 计算、RTE 提交和虚拟 BSW 交付。两种入口共用状态判据与底层 C 函数，每个控制实例只选择一种调度路径。[控制器分层与测点](DualThreePhase.md#sim-controller) 说明了各阶段的调用条件。
+
 ## 离散控制器
 
 用 $k$ 表示采样序号，$T_s$ 为采样周期（s），$r$ 和 $y$ 分别为同量纲的给定与反馈。$e$ 是误差，$z$ 是积分状态，$v$ 是限幅前的控制量，$u$ 是输出。$z$、$v$ 和 $u$ 的单位相同。

@@ -43,14 +43,23 @@ open_system(libraryFile);
 
 [BuildPeLibrary](A06_Simulation/Simulink/BuildPeLibrary.m) 从 [pe_pi.h](A03_ControlLib/pe_pi.h) 和 [pe_pi.c](A03_ControlLib/pe_pi.c) 生成 `PeControlLib.slx`。每次输出到 `Build/Simulink` 下的新目录。重新生成前先保存并关闭同名库。将 `next_integral` 通过单精度 Unit Delay 接回 `integral`，初值设为 0，延迟块周期与控制周期一致。用 `valid` 判断本拍结果是否有效。
 
-在 Windows 使用 Visual Studio 2022 的 MSVC Release 静态库和同版 MEX 编译器，可运行下面两项试验。脚本分别返回本次生成模型及轨迹的文件夹。重新打开模型时，将 MATLAB 当前目录切到对应文件夹以加载同目录的 MEX。
+### 双三相闭环仿真
 
-```matlab
-driveFolder = TestPeDrive();
-referenceFolder = TestPeReferences();
-```
+在 Windows 上准备 MATLAB R2025b、Simulink、Simscape、Simscape Electrical、PowerShell 7 和 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
 
-[TestPeDrive](A06_Simulation/Simulink/TestPeDrive.m) 先运行 PC 构建脚本，再建立双三相平均模型，逐拍对比独立 PC 进程的回放结果。[TestPeReferences](A06_Simulation/Simulink/TestPeReferences.m) 依赖先前构建的库及两份 CSV，检查 1,200 拍绕组和 6,000 拍 Buck。
+1. 打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)，工程自动打开固定顶层 [PeDualHarness.slx](A06_Simulation/Simulink/PeDualHarness.slx)。加载时由 [BuildPeDrive.ps1](A09_Tools/BuildPeDrive.ps1) 增量构建 控制器静态库和参数导出工具。首次运行时 Simulink 使用已配置的 MSVC 编译 C Caller 仿真目标。
+2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m，记录 400 个控制采样点。正常运行无需执行测试脚本或切换目录。
+   双击 `Controller` 进入虚拟 BSW，沿 `RTE → ASW → MtrCtrl → CurCtrl → CurLoop → Four axis PI` 查看调度、启停保护、四轴电流控制和双桥调制。四个 PI 块直接调用 [pe_pi_step](A03_ControlLib/pe_pi.c)。[控制器分层与测点](A08_Doc/DualThreePhase.md#sim-controller) 列出了适配接口和信号单位。
+3. 停仿后双击顶层 `Plant`，在“逆变器模式”中选择 `Switching` 或 `Average`，确认后按 Ctrl+U 更新模型，再运行。两座逆变器同步切换，重新初始化电路。打开 [PeDualPlant.slx](A06_Simulation/Simulink/PeDualPlant.slx) 可查看两种桥路共用的传感器、[电机元件](A06_Simulation/Simulink/PeDualPmsm.ssc)和转轴。
+
+| 模式 | 桥臂和时序 | 默认电路步长 |
+|---|---|---|
+| `Switching`（默认） | 理想半导体开关与反并联二极管，10 kHz 同步三角载波，互补门极死区 1 μs | 0.25 μs，每周期 400 步 |
+| `Average` | 保留平均开关模型，按占空比驱动，支持原有半拍延迟工况 | 5 μs，每周期 20 步 |
+
+两个模式均每 100 μs 调用一次 C99 控制器。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
+
+按需执行 `driveFolder = TestPeDrive();` 运行 [自动化测试](A06_Simulation/Simulink/TestPeDrive.m)。测试调用 PC 构建脚本，在固定模型上临时设置各工况并逐拍核对独立 PC 回放。`driveFolder` 仅保存试验数据。单独运行 `referenceFolder = TestPeReferences();` 可检查 1,200 拍绕组和 6,000 拍 Buck。[TestPeReferences](A06_Simulation/Simulink/TestPeReferences.m) 仍使用 C 对象，依赖先前构建的库及两份 CSV。
 
 如果 R2025b 在打开工程时提示源代码管理启动失败，可先用 `git rev-parse --show-object-format` 查看仓库格式。本项目验证时，MATLAB 内置 Git 接口对 `sha256` 返回 `unknown object format`。此时用命令行 Git 管理版本，仍可执行工程检查和生成 C Caller 库。
 

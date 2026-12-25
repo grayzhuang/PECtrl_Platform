@@ -1,0 +1,70 @@
+component PeDualPmsm
+% 双三相永磁同步电机
+% 两个星点各自悬浮，三相端口电流以流入绕组为正。转轴惯量和负载外接。
+% 两套绕组各用本地同步坐标，允许直、交轴具有不同的差模电感。
+% SPDX-License-Identifier: Apache-2.0
+
+nodes
+    ABC = foundation.electrical.three_phase; % ABC:left
+    UVW = foundation.electrical.three_phase; % UVW:left
+    R = foundation.mechanical.rotational.rotational; % R:right
+    C = foundation.mechanical.rotational.rotational; % C:right
+end
+
+outputs
+    Te = {0, 'N*m'}; % Te:right
+end
+
+parameters
+    pairs = 1;                % 极对数
+    shift = {30, 'deg'};      % UVW 相对 ABC 的电角度
+    Rs = {1, 'Ohm'};         % 每相电阻
+    Psif = {1, 'Wb'};        % 每相永磁磁链峰值
+    Ld = {1, 'H'};           % 单套直轴自感
+    Lq = {1, 'H'};           % 单套交轴自感
+    Md = {0, 'H'};           % 套间直轴互感
+    Mq = {0, 'H'};           % 套间交轴互感
+end
+
+variables
+    id = {value = {[0 0], 'A'}, priority = priority.high}; % 直轴电流
+    iq = {value = {[0 0], 'A'}, priority = priority.high}; % 交轴电流
+    theta = {value = {0, 'rad'}, priority = priority.high}; % 机械角
+end
+
+variables (Access=private)
+    i1 = {[0 0 0], 'A'};
+    i2 = {[0 0 0], 'A'};
+    torque = {0, 'N*m'};
+end
+
+branches
+    i1 : ABC.I -> *;
+    i2 : UVW.I -> *;
+    torque : C.t -> R.t;
+end
+
+intermediates
+    a = pairs*theta - {[0 2*pi/3 -2*pi/3], 'rad'};
+    b = a - shift;
+    omega = pairs*(R.w - C.w);
+    vd = (2/3)*[sum(ABC.V.*cos(a)) sum(UVW.V.*cos(b))];
+    vq = -(2/3)*[sum(ABC.V.*sin(a)) sum(UVW.V.*sin(b))];
+    psiD = Ld*id + Md*[id(2) id(1)] + Psif;
+    psiQ = Lq*iq + Mq*[iq(2) iq(1)];
+end
+
+equations
+    assert(pairs > 0 && pairs == floor(pairs))
+    assert(Rs > 0 && Psif > 0)
+    assert(Ld > abs(Md) && Lq > abs(Mq))
+    % 每组只有两个独立电流，自然满足各自星点的电流和为零。
+    i1 == id(1)*cos(a) - iq(1)*sin(a);
+    i2 == id(2)*cos(b) - iq(2)*sin(b);
+    vd == Rs*id + der(psiD) - omega*psiQ;
+    vq == Rs*iq + der(psiQ) + omega*psiD;
+    theta.der == R.w - C.w;
+    torque == 1.5*pairs*sum(psiD.*iq - psiQ.*id);
+    Te == torque;
+end
+end

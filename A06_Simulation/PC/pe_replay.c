@@ -2,7 +2,7 @@
 #include "pe_replay.h"
 #include <math.h>
 
-bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
+bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *input)
 {
     PeDriveInput in = pe_pc_frame(r,k,k*r->active.config.period_us);
     for (int i = 0; i < 6; ++i) in.phase.x[i] = (float)u[i];
@@ -21,10 +21,13 @@ bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
         q.action = PE_APPLY;
         if (pe_calibrate(r,q) != PE_READY) return false;
     }
-    PeWindowState w = pe_pc_window(&in);
-    PeDriveOutput out;
-    const PeStatus status = pe_rte_fast_step(r,&in,&w,&out);
-    if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
+    *input = in;
+    return true;
+}
+
+void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *output, double *y)
+{
+    const PeDriveOutput out = *output;
     for (int i = 0; i < 6; ++i) y[i] = out.request.duty.x[i];
     y[6] = r->pwm.accepted && out.request.valid;
     for (int i = 0; i < 4; ++i) {
@@ -35,5 +38,16 @@ bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
     y[16] = r->active.version;
     y[17] = out.mode;
     y[18] = r->active.machine.resistance;
+}
+
+bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
+{
+    PeDriveInput in;
+    if (!pe_replay_input(r, k, u, &in)) return false;
+    PeWindowState w = pe_pc_window(&in);
+    PeDriveOutput out;
+    const PeStatus status = pe_rte_fast_step(r,&in,&w,&out);
+    if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
+    pe_replay_output(r, &out, y);
     return true;
 }

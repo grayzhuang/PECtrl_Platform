@@ -40,6 +40,12 @@ PeStatus pe_drive_init(PeDriveRte *rte, const PeDriveConfig *config,
                        uint32_t instance, uint32_t now_us, uint32_t clock);
 PeStatus pe_rte_fast_step(PeDriveRte *rte, const PeDriveInput *input,
                           const PeWindowState *window, PeDriveOutput *out);
+/* 分阶段调度与 fast_step 二选一。仅 begin 返回 PE_OK 后，用同一事件、窗口和
+ * prepared 依次执行 ASW 和一次 finish。中途不允许其他写者或跨拍保存。 */
+PeStatus pe_rte_begin(PeDriveRte *rte, const PeDriveInput *input, const PeWindowState *window,
+                      PeDriveOutput *out, PeDriveInput *prepared);
+PeStatus pe_rte_finish(PeDriveRte *rte, const PeDriveInput *prepared, const PeWindowState *window,
+                       PeDriveOutput *out, PeStatus status);
 /* 由同一线程在两次入口之间调用。停机重选还需外部确认已禁用和禁止。 */
 PeCalStatus pe_calibrate(PeDriveRte *rte, PeCalibration request);
 PeStatus pe_motor_select(PeDriveRte *rte, MtrId_t motor, uint32_t now_us,

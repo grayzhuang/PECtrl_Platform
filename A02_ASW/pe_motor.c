@@ -153,17 +153,13 @@ bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion moti
     return true;
 }
 
-void CurCtrl_Exec(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                  PeGate gate, PeDriveOutput *out)
+bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
+                   PeGate gate, PeDriveOutput *out)
 {
-    PeActuation request = {0};
-    PeCurrentState next = {0};
-    PeAngles angle;
-    PePhases voltage;
-    PeBridge bridge[2];
-    request.event = in->event;
-    request.instance = in->instance;
-    request.version = p->version;
+    out->request = (PeActuation){0};
+    out->request.event = in->event;
+    out->request.instance = in->instance;
+    out->request.version = p->version;
     out->old = s->integral;
     out->loop_called = out->unresolved = false;
     if (gate != PE_GATE_PWM && gate != PE_GATE_BOOT && gate != PE_GATE_OFF)
@@ -172,12 +168,11 @@ void CurCtrl_Exec(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *
     if (in->valid_mask != 63) out->faults |= PE_F_SENSOR;
     if (in->bus_mask != 3) out->faults |= PE_F_BUS;
     if (!out->faults && gate == PE_GATE_BOOT) {
-        if (p->config.bootstrap) request.gate = PE_GATE_BOOT;
+        if (p->config.bootstrap) out->request.gate = PE_GATE_BOOT;
         else out->faults |= PE_F_CONFIG;
     }
     if (!out->faults && gate == PE_GATE_PWM) {
         const PeCurrentCommand *cmd = &out->command;
-        next.previous = true;
         if (s->unresolved) {
             /* 未选择联合限幅积分律，不能把任一候选当成下一拍初值。 */
             out->unresolved = true;
@@ -187,38 +182,57 @@ void CurCtrl_Exec(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *
                    cmd->event != in->event || !isfinite(cmd->point.current.x[0]) ||
                    !isfinite(cmd->point.current.x[1]) || !isfinite(cmd->point.current.x[2]) ||
                    !isfinite(cmd->point.current.x[3]))) out->faults |= PE_F_COMMAND;
-        else if (!PhaseAngle_Calc(p, &in->time, out->motion, &angle)) out->faults |= PE_F_DEADLINE;
-        else if (!pe_phase_to_axes(&in->phase, angle.sample, &out->feedback)) out->faults |= PE_F_SENSOR;
-        else if (s->previous && !out->waiting) {
-            read_bridges(p, in, bridge);
-            out->loop_called = true;
-            if (!pe_current_step(&p->machine, &p->gains, cmd->point.current, out->feedback,
-                                 out->motion.omega, s->integral, &out->control) ||
-                !pe_axes_to_phase(&out->control.voltage, angle.center, &voltage) ||
-                !pe_modulate(&voltage, bridge, &out->modulation)) {
-                out->faults |= PE_F_CONTROL;
-            } else {
-                request.gate = PE_GATE_PWM;
-                request.load_id = in->time.load_id;
-                request.clock = in->time.clock;
-                request.duty = out->modulation.duty;
-                request.permit = request.valid = true;
-                out->limited |= out->control.limited != 0;
-                if (out->modulation.scale == 1) next.integral = out->control.next;
-                else {
-                    out->limited = out->unresolved = true;
-                    next.unresolved = true;
-                }
+    }
+    return gate == PE_GATE_PWM && !out->faults;
+}
+
+void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out)
+{
+    PeCurrentState next = {0};
+    if (!out->faults && gate == PE_GATE_PWM) {
+        next.previous = true;
+        if (out->loop_called) {
+            PeActuation *request = &out->request;
+            request->gate = PE_GATE_PWM;
+            request->load_id = in->time.load_id;
+            request->clock = in->time.clock;
+            request->duty = out->modulation.duty;
+            request->permit = request->valid = true;
+            out->limited |= out->control.limited != 0;
+            if (out->modulation.scale == 1) next.integral = out->control.next;
+            else {
+                out->limited = out->unresolved = true;
+                next.unresolved = true;
             }
         }
     }
-    if (out->faults) next = (PeCurrentState){0};
     *s = next;
-    out->request = request;
 }
 
-void MtrCtrl_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                  bool speed_due, float old_rpm, PeDriveOutput *out)
+void CurCtrl_Exec(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
+                  PeGate gate, PeDriveOutput *out)
+{
+    if (CurCtrl_Begin(s, p, in, gate, out)) {
+        PeAngles angle;
+        if (!PhaseAngle_Calc(p, &in->time, out->motion, &angle)) out->faults |= PE_F_DEADLINE;
+        else if (!pe_phase_to_axes(&in->phase, angle.sample, &out->feedback)) out->faults |= PE_F_SENSOR;
+        else if (s->previous && !out->waiting) {
+            PePhases voltage;
+            PeBridge bridge[2];
+            read_bridges(p, in, bridge);
+            out->loop_called = true;
+            if (!pe_current_step(&p->machine, &p->gains, out->command.point.current, out->feedback,
+                                 out->motion.omega, s->integral, &out->control) ||
+                !pe_axes_to_phase(&out->control.voltage, angle.center, &voltage) ||
+                !pe_modulate(&voltage, bridge, &out->modulation))
+                out->faults |= PE_F_CONTROL;
+        }
+    }
+    CurCtrl_Commit(s, in, gate, out);
+}
+
+PeGate MtrCtrl_Speed(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                     bool speed_due, float old_rpm, PeDriveOutput *out)
 {
     PeGate gate = PE_GATE_OFF;
     if (s->mode == PE_BOOTSTRAP && !s->boot.exiting) gate = PE_GATE_BOOT;
@@ -231,21 +245,39 @@ void MtrCtrl_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                     out->faults |= PE_F_COMMAND;
             } else if (!s->published && !s->speed.valid) out->waiting = true;
         }
-        if (!out->faults && !out->waiting) {
-            if (!CurCmdGen_Exec(p, in, out->motion, &s->speed, &out->command))
-                out->faults |= PE_F_COMMAND;
-            else {
-                s->published = true;
-                out->limited = s->speed.limited || out->command.point.derated ||
-                               out->command.point.injection_removed;
-            }
+    }
+    return gate;
+}
+
+void MtrCtrl_Command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                     PeGate gate, PeDriveOutput *out)
+{
+    if (gate == PE_GATE_PWM && !out->faults && !out->waiting) {
+        if (!CurCmdGen_Exec(p, in, out->motion, &s->speed, &out->command))
+            out->faults |= PE_F_COMMAND;
+        else {
+            s->published = true;
+            out->limited = s->speed.limited || out->command.point.derated ||
+                           out->command.point.injection_removed;
         }
     }
-    CurCtrl_Exec(&s->current, p, in, gate, out);
+}
+
+void MtrCtrl_Finish(PeDrive *s, PeGate gate, PeDriveOutput *out)
+{
     out->request.bootstrap_id = s->boot.id;
     if (gate != PE_GATE_PWM || out->faults) {
         s->speed = (PeSpeed){0};
         s->published = false;
         out->command.valid = false;
     }
+}
+
+void MtrCtrl_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                  bool speed_due, float old_rpm, PeDriveOutput *out)
+{
+    const PeGate gate = MtrCtrl_Speed(s, p, in, speed_due, old_rpm, out);
+    MtrCtrl_Command(s, p, in, gate, out);
+    CurCtrl_Exec(&s->current, p, in, gate, out);
+    MtrCtrl_Finish(s, gate, out);
 }
