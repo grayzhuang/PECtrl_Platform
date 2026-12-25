@@ -9,5 +9,5 @@ set(BUILD_TESTING OFF CACHE BOOL "")
 set(PE_PARAMETER_DIR "${CMAKE_BINARY_DIR}/Parameters" CACHE PATH "Motor snapshots")
 add_subdirectory(../.. platform EXCLUDE_FROM_ALL)
 
-# pe_replay 带入全部分层静态库。C Caller 的端口适配器由模型的仿真目标编译。
+# pe_replay 带入整机服务依赖。C Caller 的端口适配器由模型的仿真目标编译。
 add_custom_target(pe_sim_host DEPENDS pe_replay pe_snapshots)

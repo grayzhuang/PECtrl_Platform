@@ -52,6 +52,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     if (!MtrParam_Convert(record, &p.machine) || !pe_search_valid(&c->search) ||
         !(3.0f*p.machine.pairs*p.machine.flux > c->search.min_factor) ||
         !c->period_us || c->period_us >= c->timeout_us || !c->speed_div ||
+        (c->startup_timeout_us && c->startup_timeout_us <= c->period_us) ||
         c->speed_phase >= c->speed_div || c->command_us / c->speed_div < c->period_us ||
         !c->prediction_us || c->skew_us > c->prediction_us || !isfinite(pe_angle_wrap(c->zero)) ||
         !(c->max_step > 0 && c->max_step < PE_PI_F) || !positive(c->speed_tau) ||

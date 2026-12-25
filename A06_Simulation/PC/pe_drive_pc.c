@@ -35,5 +35,5 @@ PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now)
 
 PeWindowState pe_pc_window(const PeDriveInput *in)
 {
-    return (PeWindowState){in->time.load_id,in->time.clock,63,false,false};
+    return (PeWindowState){.load_id = in->time.load_id, .clock = in->time.clock, .available_mask = 63};
 }

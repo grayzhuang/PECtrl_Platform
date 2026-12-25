@@ -101,8 +101,9 @@ static bool frame_valid(const PeDriveInput *in, const PeDriveConfig *c)
     return true;
 }
 
-static void block(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t event)
+void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t event)
 {
+    if (!r || !out) return;
     if (!r->drive.first_cause) {
         r->drive.first_cause = cause;
         r->drive.first_event = event;
@@ -114,9 +115,10 @@ static void block(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t ev
     r->pwm.accepted = false;
     out->faults |= r->drive.latched;
     out->mode = PE_FAILURE;
+    out->waiting = false;
 }
 
-/* 先核对整组，再模拟两桥依次写入。超期不顺延到下一事件。 */
+/* 先核对整组，目标驱动与主机虚拟提交互斥。超期不顺延到下一事件。 */
 static uint32_t submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *window,
                        const PeActuation *a)
 {
@@ -130,11 +132,18 @@ static uint32_t submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowStat
         if (a->clock != window->clock || a->load_id != window->load_id) return PE_F_DEADLINE;
         if (!pe_pwm_compare(a, r->active.config.bridge, pwm->top, pwm->compare))
             return PE_F_DRIVER;
+        if (window->write) {
+            const uint32_t cause = window->write(pwm->compare, &pwm->written);
+            if (cause || pwm->written != 63) return cause | PE_F_DRIVER;
+            ++r->submissions;
+            pwm->accepted = true; /* 仅影子受理，保持输出禁止 */
+            return 0;
+        }
         pwm->written = 7;
         if (window->late_after_abc) return PE_F_DEADLINE | PE_F_DRIVER;
         pwm->written = 63;
         ++r->submissions;
-    } else if (a->gate != PE_GATE_BOOT || a->valid || a->permit) return PE_F_DRIVER;
+    } else if (window->write || a->gate != PE_GATE_BOOT || a->valid || a->permit) return PE_F_DRIVER;
     pwm->inhibited = false;
     pwm->accepted = true;
     return 0;
@@ -173,18 +182,18 @@ PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowSt
     if (!input || !w || !out || !prepared) {
         PeDriveOutput missing = {0};
         if (out) *out = missing;
-        block(r, out ? out : &missing, PE_F_DRIVER, input ? input->event : r->event);
+        pe_rte_inhibit(r, out ? out : &missing, PE_F_DRIVER, input ? input->event : r->event);
         return PE_INVALID;
     }
     *out = (PeDriveOutput){0};
     PeDriveInput in = *input;
     const PeDriveConfig *c = &r->active.config;
     const bool complete = frame_valid(&in, c);
-    uint32_t faults = in.trip_mask ? PE_F_TRIP : 0;
+    uint32_t faults = w->faults | (in.trip_mask ? PE_F_TRIP : 0);
     if (in.instance != r->drive.instance || in.version != r->active.version) faults |= PE_F_COMMAND;
     if (!in.service_released) faults |= PE_F_SERVICE;
     if (r->seen_event && in.event == r->event) {
-        if (faults) block(r, out, faults, in.event);
+        if (faults) pe_rte_inhibit(r, out, faults, in.event);
         return PE_DUPLICATE;
     }
     r->pwm.inhibited = true;
@@ -209,7 +218,7 @@ PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowSt
                 out->waiting = true;
                 return PE_WAIT;
             }
-            block(r, out, faults, in.event);
+            pe_rte_inhibit(r, out, faults, in.event);
             edge->low_reset = ok && !cmd->reset;
             edge->owner = cmd->owner;
             edge->sequence = cmd->sequence;
@@ -217,7 +226,7 @@ PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowSt
         }
         if (pe_fault_timeout(in.now_us, r->start_us, c->timeout_us)) faults |= PE_F_FRAME;
         if (faults) {
-            block(r, out, faults, in.event);
+            pe_rte_inhibit(r, out, faults, in.event);
             return PE_REJECTED;
         }
         if (!complete || !in.inhibited) {
@@ -255,11 +264,11 @@ PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowStat
                        PeDriveOutput *out, PeStatus status)
 {
     if (status != PE_OK) {
-        block(r, out, PE_F_DRIVER, in->event);
+        pe_rte_inhibit(r, out, PE_F_DRIVER, in->event);
         return status;
     }
     const uint32_t rejected = submit(r, in, w, &out->request);
-    if (rejected) block(r, out, rejected, in->event);
+    if (rejected) pe_rte_inhibit(r, out, rejected, in->event);
     return PE_OK;
 }
 

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- 用 NewF28335Project.ps1 核验版本并填入两个本地目录。所有文件均链接原件。 -->
+<projectSpec>
+  <project name="PeDtpF28335" device="TMS320F28335" cgtVersion="22.6.1.LTS"
+           outputFormat="COFF" launchWizard="false" linkerCommandFile="">
+    <configuration name="RAM"
+      compilerBuildOptions="-v28 -ml --float_support=fpu32 --abi=coffabi --c99 --opt_level=2 --gen_func_subsections=on
+        -I${PE_ROOT}/A00_Products/DTP -I${PE_ROOT}/A00_Products/DTP/F28335
+        -I${PE_ROOT}/A01_BSW -I${PE_ROOT}/A02_ASW -I${PE_ROOT}/A03_ControlLib -I${PE_ROOT}/A04_Interface -I${PE_ROOT}/A05_RTE
+        -I${C2000WARE_ROOT}/device_support/f2833x/common/include -I${C2000WARE_ROOT}/device_support/f2833x/headers/include"
+      linkerBuildOptions="--rom_model --entry_point=code_start --stack_size=0xc00 --warn_sections --diag_error=10247 --diag_suppress=10063"/>
+    <pathVariable name="PE_ROOT" path="@PLATFORM@" scope="project"/>
+    <pathVariable name="C2000WARE_ROOT" path="@SDK@" scope="project"/>
+    <file action="link" path="${PE_ROOT}/A00_Products/DTP/F28335/PeDtpRam.cmd"/>
+    <file action="link" path="${PE_ROOT}/A00_Products/DTP/F28335/pe_target.c"/>
+    <file action="link" path="${PE_ROOT}/A00_Products/DTP/MtrParam.c"/>
+    <file action="link" path="${PE_ROOT}/A00_Products/DTP/ProductConfig.c"/>
+    <file action="link" path="${PE_ROOT}/A01_BSW/Drivers/F28335/pe_main.c"/>
+    <file action="link" path="${PE_ROOT}/A01_BSW/Drivers/F28335/pe_f28335.c"/>
+    <file action="link" path="${PE_ROOT}/A01_BSW/pe_services.c"/>
+    <file action="link" path="${PE_ROOT}/A02_ASW/pe_drive.c"/>
+    <file action="link" path="${PE_ROOT}/A02_ASW/pe_motor.c"/>
+    <file action="link" path="${PE_ROOT}/A03_ControlLib/pe_command.c"/>
+    <file action="link" path="${PE_ROOT}/A03_ControlLib/pe_dtp.c"/>
+    <file action="link" path="${PE_ROOT}/A03_ControlLib/pe_fault.c"/>
+    <file action="link" path="${PE_ROOT}/A03_ControlLib/pe_pi.c"/>
+    <file action="link" path="${PE_ROOT}/A03_ControlLib/pe_signal.c"/>
+    <file action="link" path="${PE_ROOT}/A05_RTE/pe_drive_rte.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/headers/cmd/DSP2833x_Headers_nonBIOS.cmd"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/headers/source/DSP2833x_GlobalVariableDefs.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_CodeStartBranch.asm"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_DefaultIsr.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_PieCtrl.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_PieVect.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_SysCtrl.c"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_usDelay.asm"/>
+    <file action="link" path="${C2000WARE_ROOT}/device_support/f2833x/common/source/DSP2833x_ADC_cal.asm"/>
+  </project>
+</projectSpec>

@@ -140,6 +140,7 @@ bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion moti
             result.origin = s->event;
         } else if (cmd->source == PE_TORQUE) request = cmd->target;
         else return false;
+        result.torque_read = request;
         if (!TrqCmd_Exec(s, p, search.torque, request, &torque)) return false;
     }
     if (!pe_current_command(&p->machine, &search, bridge, motion.omega, motion.angle,
@@ -241,6 +242,7 @@ PeGate MtrCtrl_Speed(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
         if (s->source == PE_SPEED) {
             if (speed_due) {
                 out->speed_called = true;
+                out->speed_feedback = old_rpm;
                 if (!SpdCtrl_Exec(&s->speed, p, in, torque_range(p, in), old_rpm))
                     out->faults |= PE_F_COMMAND;
             } else if (!s->published && !s->speed.valid) out->waiting = true;

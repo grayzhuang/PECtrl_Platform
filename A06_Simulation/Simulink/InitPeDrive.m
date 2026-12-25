@@ -1,12 +1,26 @@
-function [plant,stimulus,motorId] = InitPeDrive(motorId)
+function [plant,stimulus,motorId] = InitPeDrive(motorId,profile)
 %INITPEDRIVE 从公开 C 配置快照初始化模型工作区。默认工况为第一台电机空载。
 % SPDX-License-Identifier: Apache-2.0
     if nargin==0, motorId = 1; end
+    if nargin<2, profile = 'F28335'; end
+    profile = validatestring(profile,{'F28335','Ideal'});
     validateattributes(motorId,{'numeric'},{'scalar','integer','>=',1,'<=',2});
     root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
     bin = fullfile(root,'Build','Simulink','Host','Win64','bin','Release');
     assert(isfile(fullfile(bin,'pe_export_motor.exe')),'PE:Host','请先初始化仿真主机依赖。');
     plant = readMotor(bin,motorId);
+    plant.rawIO = strcmp(profile,'F28335');
+    plant.boardTiming = plant.rawIO;
+    plant.adcMissAt = -1;
+    plant.rdcTimeoutAt = -1;
+    plant.rdcFaultAt = -1;
+    plant.badZeroAt = -1;
+    plant.count = 400;
+    if plant.rawIO
+        % 120 ms 自检等待、1000 个无流样本、复核进入待机，随后给一次启动沿。
+        plant.enableAt = round(0.120/plant.T)+1000+2;
+        plant.count = plant.enableAt+1+400;
+    end
     if nargout>1, stimulus = PeDriveStimulus(plant); end
 end
 
@@ -36,6 +50,10 @@ function p = readMotor(bin,id)
     p.dropAt = inf;
     p.enableAt = 3;
     p.controlRs = 0;
+    p.speedMode = false;      % 开启后给定单位改为 r/min
+    p.target = 1.2;           % 默认外部转矩，N·m
+    p.exitTripAt = -1;        % 交接后跳闸的事件号，负值禁用
+    p.overrunAt = -1;         % 退出复核超期的事件号，负值禁用
     p.delayed = false;
     p.meta = m.meta;
     e = m.electrical;

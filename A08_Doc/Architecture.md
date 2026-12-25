@@ -9,16 +9,81 @@
 | 路径 | 职责 | 移植时的处理 |
 |---|---|---|
 | `A00_Products` | 装配具体产品和参数 | 每个目标自行确定任务周期、采样时刻及输出生效时刻 |
-| `A01_BSW` | 提供板级输入输出 | 当前仅有内存实现，移植时替换 PC 驱动 |
+| `A01_BSW` | 提供板级输入输出、换算服务和目标启动入口 | PC 使用内存驱动，F28335 离线工程通过 ADC、SPI 和 ePWM 寄存器交接 |
 | `A02_ASW` | 管理使能、故障与复位，调用控制算法 | 单回路参考、双三相整机和电流、速度单元 |
 | `A03_ControlLib` | 执行 PI、滤波、诊断、转矩换算、坐标变换与调制 | 由 PC、嵌入式应用或 Simulink 适配器调用 |
 | `A04_Interface` | 定义快照、输出和板级接口 | 明确单位、有效性和时序约定 |
 | `A05_RTE` | 协调一次读取、计算和写入 | 外部调度器决定何时调用 |
 | `A06_Simulation` | 提供 PC 被控对象、Simulink 导入和波形工具 | 可独立更换对象 |
 | `A07_Tests` | 检查数值、状态和多实例行为 | 与产品闭环自检一起由 CTest 执行 |
-| `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象和可选链接探针 | 本机安装目录由调用者提供 |
+| `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象、生成 CCS 工程并核验链接结果 | 本机安装目录由调用者提供 |
 
-双三相 PC 和板端每拍调用一次 [pe_rte_fast_step](../A05_RTE/pe_drive_rte.c)。固定模型 [PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 把同一拍拆为虚拟 BSW 读入、RTE 准备、ASW 计算、RTE 提交和虚拟 BSW 交付。两种入口共用状态判据与底层 C 函数，每个控制实例只选择一种调度路径。[控制器分层与测点](DualThreePhase.md#sim-controller) 说明了各阶段的调用条件。
+双三相整机按独立中断服务分配 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。分阶段模型单独调试，不参与整机调度。
+
+<a id="f28335"></a>
+
+## F28335 双三相 RAM 工程
+
+[工程清单](../A00_Products/DTP/F28335/PeDtpF28335.projectspec.in) 选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/pe_main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/PeDtpRam.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
+
+1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环仅执行 `pe_background_step`，当前只累计后台心跳。
+2. [外设驱动](../A01_BSW/Drivers/F28335/pe_f28335.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/ProductConfig.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于检查入口间隔和 SPI 超时，不触发控制。
+3. `Isr_PwmIsr` 清事件，读取位置、ADC 和跳闸，经 [pe_target_io_step](../A00_Products/DTP/F28335/pe_target.c) 进入一次 [pe_rte_fast_step](../A05_RTE/pe_drive_rte.c)。RTE 统一分频、调用 ASW 并复核请求。退出前再检查 OST 和新过零事件，必要时强制禁止，最后应答 PIE 第 3 组。入口、完成、重入、超期各自计数。
+4. 时间戳以首次过零入口为起点，之后按周期推进。以本次过零为 0 μs，ADC 组触发、位置锁存、下一次比较值装载和作用中心的名义时刻分别为 −50、0、100、150 μs。实际入口间隔不在 50～150 μs 开区间时报告超期。两桥共用 SOCA 时间戳，六对转换有先后，未补偿逐通道孔径及隔离延迟。
+
+### 采集和保护
+
+| 信号 | 原始来源 | 交接规则 |
+|---|---|---|
+| A、B、C、U、V、W | ADCRESULT 1、0、4、2、3、5 | 逐相转换为 A，传感器电压须大于 0.6 V 且不超过 2.8 V |
+| 两路母线电压、两路母线电流 | ADCRESULT 6、9 和 7、8 | 电压以 V 交给 ASW，电流以 A 保存到 `target.dc_current`，使用前检查 `dc_current_valid` |
+| 地线、参考 | ADCRESULT 10、11 | 外部 2.048 V 参考，三伏满量程。扣地线后按每码电压换算，保留参考实测电压与 2.048 V 之比作为乘法修正系数。参考码未高于地线或达到满码时整组无效 |
+| 旋变 | GPIO58 接 SAMPLE，GPIO48/49 接 A1/A0，GPIO59/60 接 RES1/RES0 | 位置模式，12 位分辨率。位置字高 12 位扣机械零偏 4025 码后按 4096 码每转回绕，电角换算由 ASW 完成 |
+| ABC、UVW 驱动故障 VFO | GPIO12 对应 TZ1，GPIO15 对应 TZ4 | ePWM1～3 和 ePWM4～6 分别选择一次性跳闸源，TZSEL 分别为 `0x0100` 和 `0x0800`。配置为所属桥的 A/B 输出强制低。软件保留六个 OST 位，任一相触发均撤销整机许可，无自动清锁 |
+| ABC、UVW 外部过热 | GPIO13、GPIO16 保持普通输入 | 当前装配两路过热电路均未焊接，不选择 TZ2/5，无独立过温反馈。不能由 VFO 未触发推断温度正常 |
+
+ADC 以 6.25 MHz 运行，采集窗 0.8 μs。轮询 SOCA、SEQ1 完成和非忙状态后读取左对齐结果，再清标志并复位序列。等待首帧时缺样不推进 ASW，达到 5 ms 锁存故障。已取得首帧后缺样当拍报错。
+
+#### 改线后的同步采样与自动校零
+
+使用控制板 CPU 页的最终重排注释。四条原网络 Ia、Idc1、Iu、Idc2 对应现信号 Idc2、Iu、Idc1、Ia。下表已应用这次调整，读取结果时不能再按原网络名换序。只有同一行的 A/B 同时采样。
+
+| 转换顺序 | A 输入与信号 | B 输入与信号 | ADCRESULT 编号 |
+|---|---|---|---|
+| 1 | A3 · Ib | B3 · Ia | 0、1 |
+| 2 | A1 · Iu | B1 · Iv | 2、3 |
+| 3 | A2 · Ic | B2 · Iw | 4、5 |
+| 4 | A0 · Vdc1 | B0 · Idc1 | 6、7 |
+| 5 | A4 · Idc2 | B4 · Vdc2 | 8、9 |
+| 6 | A7 · 地 | B7 · 参考 | 10、11 |
+
+1. [目标适配](../A00_Products/DTP/F28335/pe_target.c)沿用 20 ms 加 100 ms 的初始化等待，从进入 Init 计满 120 ms。F28335 默认给 Init 和 Calib 各 150 ms 期限，达到期限优先报错。新字段 `PeDriveConfig.startup_timeout_us` 为零时通用 ASW 沿用原期限，F28335 初始化时补入板级默认值。首帧和运行首指令仍用 `timeout_us`。引用配置结构的模块需一起重编。
+2. Calib 要求 GPIO0～11 隔离、六路内部连续强制低、无跳闸、位置和整组采样有效。对六相及两路母线电流传感器分别累计 1000 个连续样本，名义 100 ms。每路暂按 1.65 V 上下 50 mV、窗内峰峰值不超过 10 mV、机械码相对窗口首点偏移不超过 2 码检查。门限仅用于离线测试，静止和近中点读数不能排除恒定小电流，实机校零须独立确认无流。
+3. 校零前保留名义中点换算值供观察，启动阶段不累计相过流和恢复证据。任一路越界、丢样、位置异常、跳闸或超期均不得部分替换工作组。末拍经 `pe_target_finish` 复核后整组提交到 RAM，下一拍使用新零偏换算并核验进入 Standby。无在线跟踪或 Flash 写入。
+4. 在 `target.zero` 下查看 `count`、`pending`、`ready`、`reason` 和 `bad_channels`。工作值 `offset` 和候选值 `candidate` 的单位为 V，数组及掩码从低位起按 A、B、C、U、V、W、Idc1、Idc2 排列。
+
+#### AD2S1210 位置和故障
+
+GPIO48、49 拉低，GPIO59 拉高，GPIO60 拉低。GPIO54～56 为 SPI-A 数据和时钟，GPIO57 软件控制 WR/FSYNC。SAMPLE 拉低后等 2 μs，同一次 WR/FSYNC 低电平内收两个 12 位字符，MSB 先行。SPI 时钟约 2.083 MHz，极性、相位均为 0。两段共用 20 μs 期限及 512 次轮询上限。仅完整收齐后拆出前 16 位位置和后 8 位故障，位置字低四位不参与故障判断。依据 [AD2S1210 Rev. B 表 8、9、26 及第 28 页](https://www.analog.com/media/en/technical-documentation/data-sheets/AD2S1210.pdf#page=28) 和 [TI SPRUI07 表 9-3](https://www.ti.com/lit/ug/sprui07/sprui07.pdf#page=558)。
+
+`target.rdc.fault` 低八位从 D7 到 D0 表示输入削顶、丢信号、幅值过高、幅值不匹配、失跟、跟踪速度越限、相位失锁、配置奇偶校验错误。高位区分旧字、SPI 超时、接收溢出、错拍和角度跳变，定义见[诊断结构](../A00_Products/DTP/F28335/pe_target.h)。角增量按最短方向回绕，与产品 `max_step` 比较。任一错误使当拍位置无效、锁存 `PE_F_MOTION` 并中断差分历史。下一次有效位置只重建历史，连续同值本身不判故障。保留 `latched`、`device_count`、`consecutive` 和最近异常的事件、时间、原始字、增量与原因。无自动清锁或芯片清故障序列。
+
+#### PWM ISR 耗时
+
+CPU Timer 2 以 1 μs 分辨率从 ISR 首次读数计至采集、控制、跳闸读取和常规禁止处理之后，按无符号递减差值允许一次回绕。统计更新、末次故障和校零提交、PIE 应答、编译器出入栈及中断响应延迟在测量区间外。
+
+- `target.isr.last_us/min_us/max_us` 记录本拍及有效样本极值，`peak_event` 记录最大值首次出现的事件号。每 100 个有效读数发布上一窗 `mean_us`、`window_peak_us` 和 `load_percent`。占比以名义周期为分母，仅覆盖本 ISR 的计时区间。
+- 读数为零或超出统计累加范围时计入 `invalid` 并中断当前窗口。计时失效、耗时达到 100 μs 或再次出现过零事件时，按同一拍超期处理一次，累加 `target.overruns` 并锁存 `PE_F_DEADLINE`。入口间隔检查独立保留。
+
+### 输出与验证边界
+
+ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V、W 顺序写 CMPA。上数比较清零、下数比较置位，上升沿和下降沿延时各 300 个时基计数（2 μs）。内部正常模式采用高有效互补，普通禁止使用独立的连续软件强制低。寄存器定义见 [TI SPRUI07 第 1、3、7、9 章](https://www.ti.com/lit/ug/sprui07/sprui07.pdf)。
+
+`PeWindowState` 用零初始化，使用方需随新头文件重编。主机未绑定写函数时沿用虚拟提交。目标用 `write` 交接六路比较值，限于上数半周，复核影子空间、隔离状态和跳闸。拒绝或部分写入保留 `pwm.written`，当拍不补写。目标的 `pwm.accepted` 仅表示整组影子写入成功，未确认装载或门极动作。
+
+**RAM 工程固定下发禁用命令，GPIO0～11 保持输入，不输出功率脉冲。** 实际改线、标定、门极极性、外部联锁和时序尚未验证。板端两路过流网络的上拉和有效性待核实，当前 TZ 选择不含 TZ3/6。看门狗按 TI 示例关闭，未实现独立停调监视。
+
+[调度测试](../A07_Tests/test_target.c) 和 [驱动测试](../A07_Tests/test_f28335.c) 在 PC 上覆盖首帧、通道顺序、整组校零及拒绝、AD2S1210 八位故障和断帧、回绕和跳变、计时窗口与超期、跳闸及比较值交接。测试用寄存器替身不模拟芯片副作用或真实延迟。目标离线链接检查地址、运行库和分配空间，未测栈峰值及最坏执行时间。
 
 ## 离散控制器
 

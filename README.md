@@ -2,7 +2,7 @@
 
 面向电机驱动和数字电源的电力电子控制开发平台。用同一份 C99 控制算法运行 PC 闭环示例，并通过 Simulink C Caller 复用该算法。
 
-公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。目标端提供 C28x 对象编译和可选的 F28335 离线链接检查，尚无实际 ADC/PWM 驱动、中断绑定和经过硬件验证的保护链路。
+公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM、Trip Zone 和 PWM ISR 耗时统计。当前仅做离线检查，功率引脚保持隔离。
 
 ## 第一次运行
 
@@ -48,18 +48,30 @@ open_system(libraryFile);
 在 Windows 上准备 MATLAB R2025b、Simulink、Simscape、Simscape Electrical、PowerShell 7 和 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
 
 1. 打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)，工程自动打开固定顶层 [PeDualHarness.slx](A06_Simulation/Simulink/PeDualHarness.slx)。加载时由 [BuildPeDrive.ps1](A09_Tools/BuildPeDrive.ps1) 增量构建 控制器静态库和参数导出工具。首次运行时 Simulink 使用已配置的 MSVC 编译 C Caller 仿真目标。
-2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m，记录 400 个控制采样点。正常运行无需执行测试脚本或切换目录。
-   双击 `Controller` 进入虚拟 BSW，沿 `RTE → ASW → MtrCtrl → CurCtrl → CurLoop → Four axis PI` 查看调度、启停保护、四轴电流控制和双桥调制。四个 PI 块直接调用 [pe_pi_step](A03_ControlLib/pe_pi.c)。[控制器分层与测点](A08_Doc/DualThreePhase.md#sim-controller) 列出了适配接口和信号单位。
+2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m。仿真以 F28335 的原始码入口与时序为基准，共 2,603 拍。前 120 ms 等待自检，随后 1,000 拍采集八路电流零偏，校零完成并进入待机后由主机发送启动沿，记录 400 拍受理结果。
+   打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/pe_sim_isr.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。[PeDualStages](A06_Simulation/Simulink/PeDualStages.slx) 独立保留原分阶段模型，供局部对照。
 3. 停仿后双击顶层 `Plant`，在“逆变器模式”中选择 `Switching` 或 `Average`，确认后按 Ctrl+U 更新模型，再运行。两座逆变器同步切换，重新初始化电路。打开 [PeDualPlant.slx](A06_Simulation/Simulink/PeDualPlant.slx) 可查看两种桥路共用的传感器、[电机元件](A06_Simulation/Simulink/PeDualPmsm.ssc)和转轴。
 
 | 模式 | 桥臂和时序 | 默认电路步长 |
 |---|---|---|
-| `Switching`（默认） | 理想半导体开关与反并联二极管，10 kHz 同步三角载波，互补门极死区 1 μs | 0.25 μs，每周期 400 步 |
-| `Average` | 保留平均开关模型，按占空比驱动，支持原有半拍延迟工况 | 5 μs，每周期 20 步 |
+| `Switching`（默认） | 理想半导体开关与反并联二极管，10 kHz 同步三角载波，互补门极死区 2 μs | 0.25 μs，每周期 400 步 |
+| `Average` | 默认与开关模型共用原始码及校零流程，按装载后的占空比驱动 | 5 μs，每周期 20 步 |
 
-两个模式均每 100 μs 调用一次 C99 控制器。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
+两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，板端 RAM 工程仍固定禁用。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
 
-按需执行 `driveFolder = TestPeDrive();` 运行 [自动化测试](A06_Simulation/Simulink/TestPeDrive.m)。测试调用 PC 构建脚本，在固定模型上临时设置各工况并逐拍核对独立 PC 回放。`driveFolder` 仅保存试验数据。单独运行 `referenceFolder = TestPeReferences();` 可检查 1,200 拍绕组和 6,000 拍 Buck。[TestPeReferences](A06_Simulation/Simulink/TestPeReferences.m) 仍使用 C 对象，依赖先前构建的库及两份 CSV。
+可在 MATLAB 中按[测点名](A08_Doc/DualThreePhase.md#sim-controller)查看内部信号。每一行对应一个 PWM 事件，事件从 0 开始计数。
+
+```matlab
+out = sim('PeDualHarness');
+[D,E] = PeDriveDiag(out);   % out.Diag 为 63 列 single，out.Event 为 68 列 uint32
+E(2200:2205,{'EVENT','MODE','ZERO_COUNT','ZERO_READY','OFFSETS_USED','ACCEPTED'})
+plot(double(E.EVENT),[D.I_REF_MQ D.I_FBK_MQ])
+xlabel('PWM 事件号')
+ylabel('共模交轴电流 (A)')
+legend('给定','反馈')
+```
+
+执行 `driveFolder = TestPeDrive();` 运行 [自动化测试](A06_Simulation/Simulink/TestPeDrive.m)。脚本运行 PC 测试，在固定模型上临时设置平均和开关工况，逐拍回放控制输出与两组观测量。`raw_default.csv` 可逐拍查看 ADC 原码、八路偏置、旋变位置字和 CMPA，`raw_default.mat` 另存物理子步波形。历史工程量工况用 `InitPeDrive(1,'Ideal')` 单独运行，`speed.csv` 可查速度环取值与转矩来源。单独运行 `referenceFolder = TestPeReferences();` 可检查 1,200 拍绕组和 6,000 拍 Buck。[TestPeReferences](A06_Simulation/Simulink/TestPeReferences.m) 仍使用 C 对象，依赖先前构建的库及两份 CSV。
 
 如果 R2025b 在打开工程时提示源代码管理启动失败，可先用 `git rev-parse --show-object-format` 查看仓库格式。本项目验证时，MATLAB 内置 Git 接口对 `sha256` 返回 `unknown object format`。此时用命令行 Git 管理版本，仍可执行工程检查和生成 C Caller 库。
 
@@ -71,6 +83,15 @@ open_system(libraryFile);
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
 - 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
 - 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
+
+## 构建 F28335 双三相 CCS 工程
+
+工程名为 `PeDtpF28335`，配置为 `RAM`。已导入且包含 `pe_f28335.c` 时直接在 CCS 中重建。仅有旧时基入口的工程需按新清单重新导入。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
+
+1. 首次创建时，准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。确认 CCS 已发现该编译器。将 `C2000_CGT_ROOT` 和 `C2000WARE_ROOT` 指向对应安装根目录，或给脚本传入 `-CompilerRoot` 和 `-C2000WareRoot`。
+2. 在仓库根目录执行 `pwsh -File ./A09_Tools/NewF28335Project.ps1`。[生成脚本](A09_Tools/NewF28335Project.ps1) 核验版本及源文件，按[工程清单](A00_Products/DTP/F28335/PeDtpF28335.projectspec.in) 生成 `Build/ccs/PeDtpF28335.projectspec`。本机路径只写入构建目录。
+3. 在 CCS 中导入该 `.projectspec`，以 `Build/ccs` 为创建位置，选择 `RAM` 并执行 Rebuild。工程链接仓库和 SDK 原件。移动仓库或 SDK 后需更新本机路径并重新生成、导入工程。普通源码修改只需重建。
+4. 运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 下的映像、MAP 和链接器 XML，核对启动、对象清单、运行库、符号、寄存器地址和栈分配。若 CCS 工程在其他位置，用 `-RamDir` 指定对应的 RAM 输出目录。
 
 ## 通过命令行访问 CCS
 

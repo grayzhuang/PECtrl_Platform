@@ -25,6 +25,7 @@ typedef struct {
     PeAxes kp, ki; /* V/A、V/(A·s) */
     float voltage_max;
     bool decouple;
+    uint32_t startup_timeout_us; /* Init、Calib 各自的期限，零沿用 timeout_us */
 } PeDriveConfig;
 
 typedef struct {

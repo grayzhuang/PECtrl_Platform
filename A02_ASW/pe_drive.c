@@ -50,6 +50,11 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
             faults |= PE_F_SENSOR;
             s->bad_phase |= bit;
         }
+        /* 启动校零期间只检查通道有效性，未校正的电流不累计过流或恢复证据。 */
+        if (!in->offsets_ok && (s->mode == PE_SLEEP || s->mode == PE_INIT || s->mode == PE_CALIB)) {
+            *healthy = false;
+            continue;
+        }
         const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[i/3],
             valid && amp >= c->sustained, valid && amp < c->release, true, true,
             false, valid && amp >= c->instant};
@@ -150,9 +155,10 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
                       s->source != cmd->source;
     if (active && !link) out->faults |= PE_F_LINK;
     if (active && !stop && !valid_command(cmd)) out->faults |= PE_F_COMMAND;
-    if ((s->mode == PE_INIT || s->mode == PE_CALIB ||
-         (s->mode == PE_RUN && !s->published)) &&
-        pe_fault_timeout(now, s->entered_us, c->timeout_us)) out->faults |= PE_F_TIMEOUT;
+    const bool startup = s->mode == PE_INIT || s->mode == PE_CALIB;
+    const uint32_t limit = startup && c->startup_timeout_us ? c->startup_timeout_us : c->timeout_us;
+    if ((startup || (s->mode == PE_RUN && !s->published)) &&
+        pe_fault_timeout(now, s->entered_us, limit)) out->faults |= PE_F_TIMEOUT;
     if (s->latched || out->faults) {
         if (s->mode == PE_FAILURE && !out->faults && healthy && link && reset &&
             !cmd->enable && in->reset_authorized && in->inhibited && in->service_released &&

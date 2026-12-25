@@ -1,0 +1,428 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "DSP28x_Project.h"
+#include "pe_target.h"
+#include "pe_drive_pc.h"
+#include "pe_test.h"
+
+struct EPWM_REGS EPwm1Regs, EPwm2Regs, EPwm3Regs, EPwm4Regs, EPwm5Regs, EPwm6Regs;
+static struct EPWM_REGS *const phases[] = {
+    &EPwm1Regs, &EPwm2Regs, &EPwm3Regs, &EPwm4Regs, &EPwm5Regs, &EPwm6Regs
+};
+TestAdc AdcRegs;
+TestSpi SpiaRegs;
+TestGpio GpioDataRegs, GpioCtrlRegs;
+TestClock SysCtrlRegs;
+static TestTimer timer;
+static bool freeze;
+static uint16_t rx[2], replies, transfers;
+
+TestTimer *test_timer(void)
+{
+    if (!freeze) --timer.TIM.all;
+    if (SpiaRegs.SPITXBUF) {
+        SpiaRegs.SPITXBUF = 0;
+        SpiaRegs.SPISTS.bit.INT_FLAG = transfers < replies;
+        if (transfers < replies) SpiaRegs.SPIRXBUF = rx[transfers];
+        ++transfers;
+    }
+    return &timer;
+}
+
+static PeF28335Raw sample(void)
+{
+    /* 按 CPU 页改线注释注入 A3/B3、A1/B1、A2/B2、A0/B0、A4/B4、A7/B7。 */
+    AdcRegs.ADCRESULT0 = 2210U << 4;
+    AdcRegs.ADCRESULT1 = 2200U << 4;
+    AdcRegs.ADCRESULT2 = 2230U << 4;
+    AdcRegs.ADCRESULT3 = 2240U << 4;
+    AdcRegs.ADCRESULT4 = 2220U << 4;
+    AdcRegs.ADCRESULT5 = 2250U << 4;
+    AdcRegs.ADCRESULT6 = 142U << 4;
+    AdcRegs.ADCRESULT7 = 2260U << 4;
+    AdcRegs.ADCRESULT8 = 2270U << 4;
+    AdcRegs.ADCRESULT9 = 155U << 4;
+    AdcRegs.ADCRESULT10 = 5U << 4;
+    AdcRegs.ADCRESULT11 = 2801U << 4;
+    AdcRegs.ADCST.bit.INT_SEQ1 = EPwm1Regs.ETFLG.bit.SOCA = 1;
+    rx[0] = 4025;
+    rx[1] = 0xb00; /* 位置字低四位故意非零，帧尾故障字为零。 */
+    SpiaRegs.SPITXBUF = 0;
+    SpiaRegs.SPISTS.bit.INT_FLAG = 0;
+    transfers = 0;
+    replies = 2;
+    PeF28335Raw raw = {0};
+    pe_f28335_acquire(&raw);
+    return raw;
+}
+
+static int acquisition(void)
+{
+    const PeDriveConfig c = ProductConfig_Default();
+    PeTarget t;
+    CHECK(pe_target_init(&t, &c) == PE_OK && pe_f28335_init(t.tbprd));
+    CHECK(AdcRegs.ADCTRL3.bit.SMODE_SEL && AdcRegs.ADCTRL1.bit.SEQ_CASC);
+    CHECK(AdcRegs.ADCMAXCONV.all == 5 && AdcRegs.ADCCHSELSEQ1.all == 0x213 &&
+          AdcRegs.ADCCHSELSEQ2.all == 0x74 && AdcRegs.ADCTRL2.bit.EPWM_SOCA_SEQ1);
+    CHECK(EPwm1Regs.ETSEL.bit.SOCAEN && EPwm1Regs.ETSEL.bit.SOCASEL == ET_CTR_PRD);
+    PeF28335Raw r = sample();
+    CHECK(r.adc_ready && r.inhibited && AdcRegs.ADCST.bit.INT_SEQ1_CLR && EPwm1Regs.ETCLR.bit.SOCA);
+    r.irq_us = 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults && t.input.sample == 1);
+    CHECK(t.input.valid_mask == 63 && t.input.bus_mask == 3 && t.dc_current_valid == 3);
+    const double scale = 3.0/4095.0 * (2796.0*3.0/4095.0/2.048);
+    for (int i = 0; i < 6; ++i)
+        CHECK(NEAR(t.input.phase.x[i], ((2195 + i*10)*scale - 1.65)*24.99));
+    CHECK(NEAR(t.input.dc[0], 137*scale*99.920457) && NEAR(t.input.dc[1], 150*scale*99.920457));
+    CHECK(NEAR(t.dc_current[0], (2255*scale-1.65)*24.99));
+    CHECK(NEAR(t.dc_current[1], (2265*scale-1.65)*24.99));
+    CHECK(t.input.time.sample_us[0] == 50 && t.input.time.position_us == 100 &&
+          t.input.time.load_us == 200 && t.input.time.center_us[1] == 250);
+    r.irq_us = 201;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.input.now_us == 200 && !t.output.faults);
+    r.irq_us = 300;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.output.mode == PE_INIT && !t.input.offsets_ok);
+    CHECK(t.rte.calls == 3 && !t.input.command.enable && !t.rte.submissions);
+    AdcRegs.ADCST.bit.SEQ1_BSY = 1;
+    r = sample();
+    r.irq_us = 400;
+    CHECK(!r.adc_ready && pe_target_io_step(&t, &r) == PE_OK);
+    CHECK(t.adc_misses == 1 && t.samples == 3 && !t.input.valid_mask && (t.output.faults & PE_F_FRAME));
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    AdcRegs.ADCST.bit.SEQ1_BSY = 0;
+    r = sample();
+    CHECK(r.adc_ready && r.adc[0] == 2210 && r.adc[10] == 5);
+    r.irq_us = 100;
+    r.adc[11] = r.adc[10];
+    CHECK(pe_target_io_step(&t, &r) == PE_WAIT && !t.input.bus_mask && !t.input.valid_mask);
+    r.adc[11] = 2801;
+    r.adc[2] = 4095;
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_WAIT && t.input.valid_mask == 55 && !t.rte.calls);
+    EPwm5Regs.AQCSFRC.all = 0;
+    r = sample();
+    r.irq_us = 300;
+    CHECK(!r.inhibited && pe_target_io_step(&t, &r) == PE_REJECTED && t.output.faults == PE_F_DRIVER);
+    pe_f28335_inhibit();
+    CHECK(EPwm5Regs.AQCSFRC.all == 5);
+    return 0;
+}
+
+static int resolver(void)
+{
+    PeTarget t;
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_target_init(&t, &c) == PE_OK && pe_f28335_init(t.tbprd));
+    CHECK(GpioCtrlRegs.GPBDIR.bit.GPIO48 && GpioCtrlRegs.GPBDIR.bit.GPIO49 &&
+          GpioCtrlRegs.GPBDIR.bit.GPIO58 && SpiaRegs.SPICCR.bit.SPICHAR == 11 && SpiaRegs.SPIBRR == 17);
+    CHECK(GpioCtrlRegs.GPBDIR.bit.GPIO57 && !GpioCtrlRegs.GPBMUX2.bit.GPIO57 &&
+          GpioDataRegs.GPBSET.bit.GPIO59 && GpioDataRegs.GPBCLEAR.bit.GPIO60);
+    PeF28335Raw r = sample();
+    CHECK(r.position_status == PE_RDC_OK && (r.position_word & 15U) == 11 && !r.rdc_fault);
+    CHECK(transfers == 2 && GpioDataRegs.GPBCLEAR.bit.GPIO57 && GpioDataRegs.GPBSET.bit.GPIO57);
+    r.irq_us = 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.input.mechanical == 0);
+    r.position_word = 4024U << 4;
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && NEAR(t.input.mechanical, PE_TAU_F*4095/4096));
+    CHECK(!t.output.faults);
+    pe_f28335_acquire(&r);
+    CHECK(r.position_status == PE_RDC_STALE);
+    replies = 1;
+    transfers = 0;
+    SpiaRegs.SPISTS.bit.INT_FLAG = 0;
+    GpioDataRegs.GPBSET.bit.GPIO58 = 0;
+    GpioDataRegs.GPBSET.bit.GPIO57 = 0;
+    pe_f28335_acquire(&r);
+    CHECK(r.position_status == PE_RDC_TIMEOUT && GpioDataRegs.GPBSET.bit.GPIO58 &&
+          GpioDataRegs.GPBSET.bit.GPIO57 && transfers == 2 && !r.position_word && !r.rdc_fault);
+    r.irq_us = 300;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_MOTION));
+    CHECK(!t.input.position_valid && t.spi_errors == 1 && t.rdc.latched == PE_RDC_LATE);
+    freeze = true;
+    pe_f28335_acquire(&r);
+    CHECK(r.position_status == PE_RDC_TIMEOUT);
+    SpiaRegs.SPISTS.bit.OVERRUN_FLAG = 1;
+    pe_f28335_acquire(&r);
+    CHECK(r.position_status == PE_RDC_OVERRUN);
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && !t.rte.calls && t.output.faults == PE_F_MOTION);
+    return 0;
+}
+
+static int rdc_faults(void)
+{
+    PeTarget t;
+    PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_f28335_init(7500) && pe_target_init(&t, &c) == PE_OK);
+    PeF28335Raw r = sample();
+    r.irq_us = 100;
+    r.position_word = 0xfff0U;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.input.position_valid);
+    r.position_word = 0;
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.rdc.delta == 1 && !t.output.faults);
+    r.position_word = 66U << 4;
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.rdc.fault == PE_RDC_JUMP);
+    CHECK(t.rdc.bad_delta == 66 && t.rdc.bad_event == 2 && t.rdc.bad_us == 300);
+    CHECK(!t.input.position_valid && !t.rte.drive.motion.started && t.output.faults == PE_F_MOTION);
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.rdc.fault && !t.rdc.consecutive);
+    CHECK(t.rdc.latched == PE_RDC_JUMP && t.input.position_valid && !t.output.motion.ready);
+    CHECK(t.output.mode == PE_FAILURE && t.rte.pwm.inhibited);
+
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    for (int i = 0; i < 8; ++i) {
+        transfers = 0;
+        SpiaRegs.SPISTS.bit.INT_FLAG = 0;
+        rx[1] = (uint16_t)(0xa00U | (1U << i));
+        pe_f28335_acquire(&r);
+        r.irq_us = (uint32_t)(i + 1) * 100U;
+        CHECK(r.position_status == PE_RDC_OK && r.position_word == 0xfb9a && r.rdc_fault == (1U << i));
+        CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && t.output.faults == PE_F_MOTION);
+        CHECK(t.rdc.device_count[i] == 1 && t.rdc.fault == (1U << i) && !t.input.position_valid);
+    }
+    CHECK(!t.rte.calls && !t.spi_errors && t.rdc.consecutive == 8 && t.rdc.latched == 0xff);
+    r.irq_us += 100;
+    r.rdc_fault = PE_RDC_LOS | PE_RDC_LOT;
+    CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && t.rdc.bad_reason == 0x48);
+    CHECK(t.rdc.device_count[6] == 2 && t.rdc.device_count[3] == 2);
+    r.irq_us += 100;
+    r.position_status = PE_RDC_STALE;
+    CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && t.rdc.fault == PE_RDC_OLD);
+    CHECK(t.rdc.device_count[3] == 2 && t.spi_errors == 1);
+    return 0;
+}
+
+static int begin_zero(PeTarget *t, PeF28335Raw *r)
+{
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_target_init(t, &c) == PE_OK && pe_f28335_init(t->tbprd));
+    *r = sample();
+    r->irq_us = 0;
+    for (unsigned i = 0; i <= 1200; ++i) {
+        r->irq_us += 100;
+        CHECK(pe_target_io_step(t, r) == PE_OK && !t->output.faults);
+        pe_target_finish(t, 0, false);
+        CHECK(t->output.mode == (i < 1200 ? PE_INIT : PE_CALIB));
+        CHECK(!t->input.offsets_ok && !t->zero.count && t->rte.pwm.inhibited);
+        CHECK(!t->rte.drive.phase[0].release_ok);
+    }
+    return 0;
+}
+
+static int zero(void)
+{
+    PeTarget t;
+    PeF28335Raw r;
+    CHECK(!begin_zero(&t, &r));
+    const double scale = 3.0/4095.0 * (2796.0*3.0/4095.0/2.048);
+    for (int i = 0; i < 1000; ++i) {
+        r.irq_us += 100;
+        r.adc[1] = (uint16_t)(2200 + 2*(i % 2));
+        CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults && t.output.mode == PE_CALIB);
+        CHECK(!t.zero.ready && !t.input.offsets_ok && !t.rte.submissions);
+        CHECK(t.zero.pending == (i == 999));
+        pe_target_finish(&t, 0, false);
+    }
+    CHECK(t.zero.ready && !t.zero.pending && t.zero.count == 1000);
+    for (int i = 0; i < 8; ++i)
+        CHECK(NEAR(t.zero.offset[i], (2195 + i*10 + (i == 0))*scale));
+    r.irq_us += 100;
+    r.adc[1] = 2201;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && t.input.offsets_ok && t.output.mode == PE_STANDBY);
+    for (int i = 0; i < 6; ++i) CHECK(fabsf(t.input.phase.x[i]) < 0.0001f);
+    CHECK(fabsf(t.dc_current[0]) < 0.0001f && fabsf(t.dc_current[1]) < 0.0001f);
+    r.irq_us += 100;
+    r.adc[1] += 100;
+    r.adc[8] -= 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults);
+    CHECK(fabs(t.input.phase.x[0] - 100*scale*24.99) < 0.0001 &&
+          fabs(t.dc_current[1] + 100*scale*24.99) < 0.0001);
+    CHECK(t.zero.count == 1000 && t.rte.pwm.inhibited && !t.rte.submissions);
+    return 0;
+}
+
+static int zero_fail(void)
+{
+    PeTarget start, t;
+    PeF28335Raw r;
+    CHECK(!begin_zero(&start, &r));
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&start, &r) == PE_OK && start.zero.count == 1);
+    pe_target_finish(&start, 0, false);
+    for (int i = 0; i < 8; ++i) {
+        t = start;
+        PeF28335Raw bad = r;
+        bad.irq_us += 100;
+        switch (i) {
+        case 0: bad.adc[8] = 4095; break; /* Idc2 */
+        case 1: bad.adc[0] = 2450; break; /* Ib */
+        case 2: bad.adc[7] += 20; break;  /* Idc1 */
+        case 3: bad.position_word += 3U << 4; break;
+        case 4: bad.adc_ready = false; break;
+        case 5: bad.inhibited = false; break;
+        case 6: bad.rdc_fault = PE_RDC_DOS_RANGE; break;
+        case 7: bad.irq_us += 100; break;
+        }
+        CHECK(pe_target_io_step(&t, &bad) == PE_OK && t.output.mode == PE_FAILURE);
+        pe_target_finish(&t, 0, false);
+        CHECK((t.output.faults & PE_F_CONFIG) && !t.zero.ready && t.zero.count == 1);
+        CHECK(!t.input.offsets_ok && !t.rte.submissions && t.rte.pwm.inhibited);
+        if (i == 0) CHECK(t.zero.bad_channels == 128 && (t.zero.reason & PE_ZERO_INPUT));
+        if (i == 1) CHECK(t.zero.bad_channels == 2 && (t.zero.reason & PE_ZERO_RANGE));
+        if (i == 2) CHECK(t.zero.bad_channels == 64 && (t.zero.reason & PE_ZERO_SPREAD));
+        if (i == 3) CHECK(t.zero.reason & PE_ZERO_MOVING);
+        if (i == 7) CHECK(t.rdc.fault == PE_RDC_GAP);
+        for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
+    }
+    t = start;
+    t.rte.drive.entered_us = r.irq_us + 100 - PE_STARTUP_LIMIT_US;
+    r.irq_us += 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_TIMEOUT));
+    CHECK((t.zero.reason & PE_ZERO_EXPIRED) && t.zero.count == 1);
+    for (int i = 1; i < 1000; ++i) {
+        CHECK(pe_target_io_step(&start, &r) == PE_OK);
+        if (i != 999) pe_target_finish(&start, 0, false);
+        r.irq_us += 100;
+    }
+    CHECK(start.zero.pending);
+    for (int i = 0; i < 2; ++i) {
+        t = start;
+        pe_target_finish(&t, i ? 32 : 0, !i);
+        CHECK(!t.zero.ready && !t.zero.pending && t.output.mode == PE_FAILURE);
+        CHECK(t.zero.reason & PE_ZERO_INTERRUPTED);
+        for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
+    }
+    return 0;
+}
+
+static int isr_time(void)
+{
+    PeTarget t;
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    for (uint32_t i = 0; i < 100; ++i) {
+        t.input.event = i;
+        const uint32_t dt = i % 2 ? 30 : 20;
+        CHECK(!pe_target_record_isr(&t, 7U, 7U - dt));
+    }
+    CHECK(t.isr.windows == 1 && t.isr.measured == 100 && !t.isr.count);
+    CHECK(t.isr.last_us == 30 && t.isr.min_us == 20 && t.isr.max_us == 30 && t.isr.peak_event == 1);
+    CHECK(t.isr.window_peak_us == 30 && NEAR(t.isr.mean_us, 25) && NEAR(t.isr.load_percent, 25));
+    CHECK(!pe_target_record_isr(&t, 99, 0));
+    const bool late = pe_target_record_isr(&t, 100, 0);
+    CHECK(late && t.isr.max_us == 100);
+    pe_target_finish(&t, 0, late);
+    CHECK(t.overruns == 1 && t.output.faults == PE_F_DEADLINE && t.rte.pwm.inhibited);
+    CHECK(pe_target_record_isr(&t, 7, 7) && t.isr.invalid == 1 && !t.isr.count && t.isr.min_us == 20);
+    CHECK(pe_target_init(&t, &c) == PE_OK && !t.isr.windows && !t.isr.measured && !t.isr.max_us);
+    return 0;
+}
+
+static uint32_t partial_write(const uint16_t compare[6], uint16_t *written)
+{
+    (void)compare;
+    *written = 7;
+    return 0; /* 驱动误报成功时，RTE 仍须拦截残缺写入。 */
+}
+
+static int pwm(void)
+{
+    PeTarget t;
+    const PeDriveConfig c = ProductConfig_Default();
+    /* 从旧复用及非复位方向初始化，确认未装过热通道不会残留为跳闸源。 */
+    GpioCtrlRegs.GPAMUX1.bit.GPIO13 = 1;
+    GpioCtrlRegs.GPAMUX2.bit.GPIO16 = 3;
+    GpioCtrlRegs.GPADIR.bit.GPIO13 = GpioCtrlRegs.GPADIR.bit.GPIO16 = 1;
+    for (int i = 0; i < 6; ++i) phases[i]->TZSEL.all = i < 3 ? 0x0300U : 0x1800U;
+    CHECK(pe_target_init(&t, &c) == PE_OK && !pe_f28335_init(0) && pe_f28335_init(7500));
+    CHECK(!GpioCtrlRegs.GPAMUX1.bit.GPIO13 && !GpioCtrlRegs.GPAMUX2.bit.GPIO16 &&
+          !GpioCtrlRegs.GPADIR.bit.GPIO13 && !GpioCtrlRegs.GPADIR.bit.GPIO16);
+    CHECK(GpioCtrlRegs.GPAMUX1.bit.GPIO12 == 1 && GpioCtrlRegs.GPAMUX1.bit.GPIO15 == 1 &&
+          GpioCtrlRegs.GPAQSEL1.bit.GPIO12 == 3 && GpioCtrlRegs.GPAQSEL1.bit.GPIO15 == 3);
+    for (int i = 0; i < 6; ++i) {
+        const struct EPWM_REGS *p = phases[i];
+        CHECK(p->TBPRD == 7500 && p->CMPA.half.CMPA == 3750 && p->DBRED == 300 && p->DBFED == 300);
+        CHECK(p->TZSEL.all == (i < 3 ? 0x0100U : 0x0800U) && p->TZCTL.bit.TZA == TZ_FORCE_LO &&
+              p->TZCTL.bit.TZB == TZ_FORCE_LO && p->AQCSFRC.all == 5);
+        CHECK(p->ETSEL.bit.SOCAEN == (i == 0));
+    }
+    EPwm1Regs.TBSTS.bit.CTRDIR = 1;
+    uint16_t compare[6] = {1000,2000,3000,4000,5000,6000}, written;
+    CHECK(!pe_f28335_write(compare, &written) && written == 63);
+    for (int i = 0; i < 6; ++i)
+        CHECK(phases[i]->CMPA.half.CMPA == compare[i] && phases[i]->DBCTL.bit.POLSEL == DB_ACTV_HIC);
+    pe_f28335_inhibit();
+    EPwm6Regs.CMPCTL.bit.SHDWAFULL = 1;
+    CHECK(pe_f28335_write(compare, &written) == PE_F_DRIVER && !written);
+    EPwm6Regs.CMPCTL.bit.SHDWAFULL = 0;
+    EPwm1Regs.ETFLG.bit.INT = 1;
+    CHECK((pe_f28335_write(compare, &written) & PE_F_DEADLINE) && !written);
+    EPwm1Regs.ETFLG.bit.INT = 0;
+    GpioCtrlRegs.GPAMUX1.all = 1;
+    CHECK(pe_f28335_write(compare, &written) == PE_F_DRIVER && !written);
+    GpioCtrlRegs.GPAMUX1.all = 0;
+    t.write = pe_f28335_write;
+    for (uint32_t k = 0; k < 5; ++k) {
+        PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k);
+        in.command.enable = k >= 3;
+        CHECK(pe_target_pwm_step(&t, 100*k, &in) == PE_OK && !t.output.faults);
+    }
+    CHECK(t.rte.submissions == 1 && t.rte.pwm.written == 63 && t.rte.pwm.accepted && t.rte.pwm.inhibited);
+    for (int i = 0; i < 6; ++i) CHECK(phases[i]->CMPA.half.CMPA == t.rte.pwm.compare[i]);
+    pe_target_finish(&t, 8, true);
+    CHECK(!t.rte.pwm.accepted && t.rte.pwm.written == 63 && t.rte.calls == 5 && t.overruns == 1);
+    CHECK(t.output.faults == (PE_F_TRIP | PE_F_DEADLINE));
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    t.write = partial_write;
+    for (uint32_t k = 0; k < 5; ++k) {
+        PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k);
+        in.command.enable = k >= 3;
+        CHECK(pe_target_pwm_step(&t, 100*k, &in) == PE_OK);
+    }
+    CHECK(t.output.faults == PE_F_DRIVER && t.rte.pwm.written == 7);
+    CHECK(!t.rte.pwm.accepted && t.rte.pwm.inhibited && !t.rte.submissions);
+    return 0;
+}
+
+static int trips(void)
+{
+    PeTarget t;
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_f28335_init(7500));
+    for (int i = 0; i < 6; ++i) {
+        CHECK(pe_target_init(&t, &c) == PE_OK);
+        phases[i]->TZFLG.bit.OST = 1;
+        PeF28335Raw r = sample();
+        CHECK(r.trip_phases == (1U << i));
+        CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && t.output.faults == PE_F_TRIP);
+        CHECK(t.input.trip_mask == (i < 3 ? 1 : 2) && !t.rte.calls && !t.rte.submissions);
+        pe_f28335_inhibit();
+        CHECK(pe_f28335_trips() == r.trip_phases);
+        phases[i]->TZFLG.bit.OST = 0;
+    }
+    CHECK(pe_target_init(&t, &c) == PE_OK);
+    PeF28335Raw r = sample();
+    r.irq_us = 100;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK);
+    r.irq_us += 200;
+    CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_DEADLINE));
+    CHECK(t.rte.calls == 2 && !t.output.request.permit);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2) {
+        if (!strcmp(argv[1], "acquisition")) return acquisition();
+        if (!strcmp(argv[1], "resolver")) return resolver();
+        if (!strcmp(argv[1], "rdc_faults")) return rdc_faults();
+        if (!strcmp(argv[1], "zero")) return zero();
+        if (!strcmp(argv[1], "zero_fail")) return zero_fail();
+        if (!strcmp(argv[1], "isr_time")) return isr_time();
+        if (!strcmp(argv[1], "pwm")) return pwm();
+        if (!strcmp(argv[1], "trips")) return trips();
+    }
+    return 1;
+}

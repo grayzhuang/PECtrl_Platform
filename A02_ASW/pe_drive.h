@@ -31,6 +31,7 @@ typedef struct {
 } PeSpeed;
 typedef struct {
     PePoint point;
+    float torque_read; /* TrqCmd 读到的请求，限幅与斜坡之前，N·m */
     uint32_t instance, event, origin, version;
     bool valid;
 } PeCurrentCommand;
@@ -59,6 +60,7 @@ typedef struct {
     PeAxes feedback, old;
     PeRegulation control;
     PeModulation modulation;
+    float speed_feedback; /* 速度环实调时使用的拍初反馈，r/min */
     uint32_t faults;
     bool speed_called, loop_called, waiting, limited, unresolved;
 } PeDriveOutput;
