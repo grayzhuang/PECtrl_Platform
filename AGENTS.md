@@ -6,6 +6,7 @@
 - 通用算法采用 C99，由调用方保存状态。控制库不直接访问 MCU 寄存器或 MATLAB 工作区。产品定义采样周期和物理量边界。
 - 修改 PI 接口时同时检查 C 调用、Simulink 端口映射和多实例测试。新增板级实现时保留可在 PC 上运行的测试路径。
 - 使用 `pwsh -File ./A09_Tools/TestPc.ps1` 验证公开示例。修改 MATLAB 工具时检查工程加载、端口和波形。修改通用 C 时如有 TI 工具链可执行离线编译。
+- 访问 CCS IDE 工程、调试会话、TI 串口或 SysConfig 时，使用项目级 [ccs-debug](.agents/skills/ccs-debug/SKILL.md)，通过 [ccs.ps1](.agents/skills/ccs-debug/scripts/ccs.ps1) 按需调用相应角色。首次配置或切换安装时使用 [init.ps1](.agents/skills/ccs-debug/scripts/init.ps1)。只读查询可直接执行，纯离线任务无需连接 CCS。
 - 不要用硬件烧录、上电或真实功率输出替代仿真测试。
 
 ## 开发任务与文档维护

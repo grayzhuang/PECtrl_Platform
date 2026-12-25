@@ -63,6 +63,63 @@ referenceFolder = TestPeReferences();
 - 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
 - 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
 
+## 通过命令行访问 CCS
+
+[ccs-debug](.agents/skills/ccs-debug/SKILL.md) 随仓库提供 [init.ps1](.agents/skills/ccs-debug/scripts/init.ps1) 和 [ccs.ps1](.agents/skills/ccs-debug/scripts/ccs.ps1)。两者可从 PowerShell 独立运行，使用 CCS 自带的 Node.js 和 TI MCP 代理，无需安装 Codex、系统级 Node.js 或 npm 包。PC 测试和 C28x 离线编译无需启动 CCS。
+
+### CLI 按需调用（推荐）
+
+1. 准备 Windows、PowerShell 7.2 或以上版本和带 TI MCP 代理的 CCStudio IDE。本项目在 CCS 21.1 上验证。
+2. 用 CCS 打开仓库根目录，在 **Help → Get Started with AI** 中启用 **Enable CCStudio IDE ecosystem MCP servers**。保持工作区打开，详见 [TI 配置说明](https://software-dl.ti.com/ccs/esd/documents/users_guide_ccs_21.1.0/ccs_ai.html)。
+3. 首次配置时在仓库根目录运行初始化脚本。它检查安装并保存本机路径，不启动代理或连接目标板。配置未变时重复运行不会改写文件。
+
+```powershell
+./.agents/skills/ccs-debug/scripts/init.ps1
+```
+
+之后按需查询。每条命令只启动对应的代理，结束时自动回收。以下查询不会连接目标板或打开串口。
+
+```powershell
+$ccs = './.agents/skills/ccs-debug/scripts/ccs.ps1'
+& $ccs project list       # CCS 工程列表
+& $ccs debug sessions     # 已有调试会话
+& $ccs serial list        # TI 串口列表
+& $ccs sysconfig list     # 工作区的 SysConfig 文件
+```
+
+标准输出为 JSON。工程或会话返回 `[]` 表示查询成功、当前无条目。调用失败时脚本向标准错误输出原因并以非零状态退出。`-Verbose` 可显示安装位置的识别方式、代理进程号和耗时。默认超时 15 秒，可用 `-TimeoutSec` 调整。超时后 IDE 可能仍在执行已收到的操作，重试前先核对状态。
+
+### 换电脑或使用多个 CCS 版本
+
+安装位置的优先级为 `-CcsRoot`、环境变量 `CCS_ROOT`、Skill 的 `local/config.json`，最后从运行中的 CCS 和 Windows 安装记录自动匹配。脚本默认访问本 Skill 所在的项目根目录，与终端所在目录无关。可用 `-Workspace` 为本次调用指定其他已打开的工作区。
+
+Git 跟踪脚本和 Skill 说明。Skill 内只忽略 `.agents/skills/ccs-debug/local/config.json`，其中只保存 `ccsRoot`。工作区端口由 CCS 写入仓库根目录下的 `.ccs-temp/`。换电脑后重新运行初始化脚本即可，无需复制这两处本机数据。
+
+缺少本机配置时 CLI 仍可自动发现安装，查询本身不会写入配置。自动发现有歧义时，可指定包含 `ccs` 子目录的安装根目录或 `ccs` 子目录本身。
+
+```powershell
+# 只检查，不写入本机配置
+./.agents/skills/ccs-debug/scripts/init.ps1 -CheckOnly
+
+# 保存指定的安装位置
+./.agents/skills/ccs-debug/scripts/init.ps1 -CcsRoot (Read-Host 'CCS 安装根目录')
+```
+
+### 查询工具和传参
+
+先用 `tools` 核对工具及参数，再用 `call` 执行指定操作。部分工具会修改工程或控制硬件。
+
+```powershell
+$ccs = './.agents/skills/ccs-debug/scripts/ccs.ps1'
+& $ccs debug tools
+& $ccs project tools getProjectDescriptors
+& $ccs project call getProjectDescriptors -Json '{"properties":["name","activeBuildConfiguration"]}'
+```
+
+### 在 Codex 中使用 CCS MCP（可选）
+
+[项目级 ccs-debug Skill](.agents/skills/ccs-debug/SKILL.md) 让 Codex 根据任务调用同一套 CLI。可直接说“查看当前 CCS 工程和活动调试会话”，也可用 `$ccs-debug` 显式指定。无需在 Codex 的用户级或项目级配置中注册 CCS 服务。加载 Skill 本身不会启动代理。
+
 ## 许可证
 
 [Apache License 2.0](LICENSE)

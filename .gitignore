@@ -43,6 +43,7 @@ __pycache__/
 *.log
 
 # 本地凭据与工作站配置
+/.ccs-temp/
 .env
 .env.*
 *.key
