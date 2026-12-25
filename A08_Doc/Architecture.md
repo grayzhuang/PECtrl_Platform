@@ -18,7 +18,7 @@
 | `A07_Tests` | 检查数值、状态和多实例行为 | 与产品闭环自检一起由 CTest 执行 |
 | `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象、生成 CCS 工程并核验链接结果 | 本机安装目录由调用者提供 |
 
-双三相整机按独立中断服务分配 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。分阶段模型单独调试，不参与整机调度。
+双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
 <a id="f28335"></a>
 

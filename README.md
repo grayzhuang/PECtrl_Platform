@@ -49,7 +49,7 @@ open_system(libraryFile);
 
 1. 打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)，工程自动打开固定顶层 [PeDualHarness.slx](A06_Simulation/Simulink/PeDualHarness.slx)。加载时由 [BuildPeDrive.ps1](A09_Tools/BuildPeDrive.ps1) 增量构建 控制器静态库和参数导出工具。首次运行时 Simulink 使用已配置的 MSVC 编译 C Caller 仿真目标。
 2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m。仿真以 F28335 的原始码入口与时序为基准，共 2,603 拍。前 120 ms 等待自检，随后 1,000 拍采集八路电流零偏，校零完成并进入待机后由主机发送启动沿，记录 400 拍受理结果。
-   打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/pe_sim_isr.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。[PeDualStages](A06_Simulation/Simulink/PeDualStages.slx) 独立保留原分阶段模型，供局部对照。
+   打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/pe_sim_isr.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。
 3. 停仿后双击顶层 `Plant`，在“逆变器模式”中选择 `Switching` 或 `Average`，确认后按 Ctrl+U 更新模型，再运行。两座逆变器同步切换，重新初始化电路。打开 [PeDualPlant.slx](A06_Simulation/Simulink/PeDualPlant.slx) 可查看两种桥路共用的传感器、[电机元件](A06_Simulation/Simulink/PeDualPmsm.ssc)和转轴。
 
 | 模式 | 桥臂和时序 | 默认电路步长 |

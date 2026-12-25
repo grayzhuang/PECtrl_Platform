@@ -19,7 +19,7 @@
 
 ## 整机 ISR 与内部测点
 
-打开 [PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 的 `Controller → PWM ISR`。当前产品仅启用 PWM 控制中断。`PWM event` 每 100 μs 触发一次函数调用子系统（Function-Call Subsystem），其中只有一个 C Caller。速度分频、数据读写和积分提交由 C 语句确定。电路子步不推进控制拍。
+打开 [PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 的 `Controller → PWM ISR`。每个独立 ISR 服务对应一个 C Caller。当前产品仅启用 PWM 控制中断。`PWM event` 每 100 μs 触发一次函数调用子系统（Function-Call Subsystem），其中只有一个 C Caller。速度分频、数据读写和积分提交由 C 语句确定。电路子步不推进控制拍。
 
 1. [pe_sim_pwm_isr](../A06_Simulation/Simulink/pe_sim_isr.c) 接收 11 路采样帧、电机序号、工况选项和拍初状态，返回 19 路控制结果、`Diag`、`Event`、下一拍状态和适配状态 `ok`。控制输出列序见 [pe_replay.h](../A06_Simulation/PC/pe_replay.h)。`ok` 表示入口完成处理，故障撤权由控制结果和事件标志反映。
 2. [主机服务](../A06_Simulation/PC/pe_isr_host.c) 按 ADC 改线顺序和旋变帧格式构造 `PeF28335Raw`。PC 专用 `pe_target_virtual_step` 和板端 `pe_target_io_step` 进入同一 [dispatch](../A00_Products/DTP/F28335/pe_target.c)，共用采集换算、校零、RTE、ASW 和退出复核。`PE_VIRTUAL_IO` 仅在主机库开启，允许虚拟负载使用测试给定。固件的本地命令保持禁用。原工程量帧入口 `pe_target_pwm_step` 用于 Ideal 对照。
@@ -32,7 +32,7 @@
 | 四轴量，顺序 Md、Mq、Dd、Dq | `I_REF_*`、`I_FBK_*` 为给定和反馈（A）。`U_RAW_*`、`U_FF_*`、`U_CMD_*` 为调节、前馈及电压指令。`INT_OLD_*`、`INT_CAND_*`、`INT_STATE_*` 分别为拍初、候选和拍末积分（V）。用 `LOOP_CALLED`、`INTEGRATED` 判断计算与提交。 |
 | `out.Event`，68 列 uint32 | `EVENT` 从 0 开始，用 `SPEED_DUE`、`SPEED_CALLED`、`SPEED_VALID`、`SPEED_UPDATED` 分辨到期、实调、保持有效和本拍更新。`CMD_VALID` 为真时核对 `CMD_EVENT` 与 `TORQUE_ORIGIN`。请求、写入掩码、退出后受理分别看 `REQUEST`、`WRITTEN`、`ACCEPTED`，物理门极另看 `pwm`。 |
 
-[PeDualStages](../A06_Simulation/Simulink/PeDualStages.slx) 保留原[分阶段适配器](../A06_Simulation/Simulink/pe_sim_drive.c)和四个独立 PI 块，便于局部接线对照。整机试验使用 PeDualHarness。两者分开运行。
+检查四轴 PI 时，在同一 PWM 事件下对照 `I_REF_*`、`I_FBK_*`、`INT_CAND_*` 和 `INT_STATE_*`。四轴调节和积分提交均在 PWM 服务内执行，观测支路只读取结果。
 
 ## 控制和执行时序
 
