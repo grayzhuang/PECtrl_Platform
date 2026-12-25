@@ -3,6 +3,27 @@
 #include "pe_pi.h"
 #include <math.h>
 
+PeStatus pe_asw_init(PeAsw *self, const PeConfig *config)
+{
+    if (!self) return PE_INVALID;
+    const PeConfig c = config ? *config : (PeConfig){0};
+    *self = (PeAsw){0};
+    if (!isfinite(c.kp) || c.kp < 0 || !isfinite(c.ki_ts) || c.ki_ts < 0 ||
+        !isfinite(c.lower) || !isfinite(c.upper) || c.lower >= c.upper) return PE_INVALID;
+    self->config = c;
+    self->initialized = true;
+    return PE_OK;
+}
+
+PeStatus pe_asw_fast_step(PeAsw *self, const PeSample *input, PeOutput *output)
+{
+    if (!output) return PE_INVALID;
+    *output = (PeOutput){0, PE_DISABLED};
+    if (!self || !self->initialized || !input) return PE_INVALID;
+    *output = pe_loop_step(&self->loop, &self->config, *input);
+    return PE_OK;
+}
+
 PeOutput pe_loop_step(PeLoop *loop, const PeConfig *config, PeSample sample)
 {
     PeOutput output = {0.0f, PE_DISABLED};

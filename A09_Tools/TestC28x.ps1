@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# 只做 C28x 对象文件编译，不链接固件或操作开发板。
+# 编译 C28x 对象。可选 F28335 链接探针，不绑定设备，不操作开发板。
 [CmdletBinding()]
 param(
-    [string]$CompilerRoot = $env:C2000_CGT_ROOT
+    [string]$CompilerRoot = $env:C2000_CGT_ROOT,
+    [string]$C2000WareRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,13 +20,35 @@ $dest = Join-Path $root 'Build/c28'
 $flags = @('--silicon_version=28', '--float_support=fpu32', '--abi=coffabi',
            '--c99', '--opt_level=2', '--compile_only', "--obj_directory=$dest",
            "--include_path=$include")
-foreach ($dir in 'A03_ControlLib', 'A02_ASW', 'A04_Interface', 'A05_RTE') {
+foreach ($dir in 'A00_Products/DTP', 'A01_BSW', 'A03_ControlLib', 'A02_ASW', 'A04_Interface', 'A05_RTE') {
     $flags += "--include_path=$(Join-Path $root $dir)"
 }
-foreach ($unit in 'A03_ControlLib/pe_pi.c', 'A02_ASW/pe_loop.c', 'A05_RTE/pe_rte.c') {
+$objects = @()
+foreach ($unit in 'A03_ControlLib/pe_pi.c', 'A02_ASW/pe_loop.c', 'A05_RTE/pe_rte.c',
+    'A03_ControlLib/pe_signal.c', 'A03_ControlLib/pe_fault.c', 'A03_ControlLib/pe_dtp.c',
+    'A03_ControlLib/pe_command.c', 'A00_Products/DTP/MtrParam.c', 'A00_Products/DTP/ProductConfig.c',
+    'A01_BSW/pe_services.c', 'A02_ASW/pe_drive.c', 'A02_ASW/pe_motor.c', 'A05_RTE/pe_drive_rte.c') {
     & $compiler @flags (Join-Path $root $unit)
     if ($LASTEXITCODE) { throw "$unit 编译失败。" }
     $obj = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($unit) + '.obj')
     if (-not (Test-Path -LiteralPath $obj -PathType Leaf)) { throw "缺少对象文件 $obj" }
     Write-Output $obj
+    if ($unit -notin 'A02_ASW/pe_loop.c','A05_RTE/pe_rte.c') { $objects += $obj }
+}
+if ($C2000WareRoot) {
+    $layout = Join-Path $C2000WareRoot 'device_support/f2833x/common/cmd/F28335.cmd'
+    $rts = Join-Path $CompilerRoot 'lib/rts2800_fpu32.lib'
+    $map = Join-Path $dest 'link_dtp.map'
+    $image = Join-Path $dest 'link_dtp.out'
+    & $compiler @flags (Join-Path $root 'A07_Tests/link_dtp.c')
+    if ($LASTEXITCODE) { throw '链接探针编译失败。' }
+    & $compiler --silicon_version=28 --float_support=fpu32 --abi=coffabi --run_linker --rom_model `
+        --stack_size=0x380 "--map_file=$map" "--output_file=$image" `
+        (Join-Path $dest 'link_dtp.obj') @objects $layout $rts
+    if ($LASTEXITCODE) { throw 'F28335 离线链接失败。' }
+    $symbols = Get-Content -Raw -LiteralPath $map
+    foreach ($symbol in '_pe_rte_fast_step','_CtrlSw_Exec','_pe_pi_step','_pe_modulate') {
+        if (!$symbols.Contains($symbol)) { throw "MAP 缺少 $symbol" }
+    }
+    Write-Output $map
 }

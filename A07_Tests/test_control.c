@@ -1,0 +1,195 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "pe_test.h"
+#include "pe_command.h"
+#include "pe_fault.h"
+#include "pe_pi.h"
+#include <float.h>
+
+static int diagnostic(void)
+{
+    CHECK(pe_fault_high(380,380,300).trip && pe_fault_high(300,380,300).healthy);
+    PeJudge j = pe_fault_high(350,380,300);
+    CHECK(j.valid && !j.trip && !j.healthy);
+    CHECK(!pe_fault_high(NAN,380,300).valid && !pe_fault_high(1,2,2).valid);
+    CHECK(pe_fault_low(0,1,2).trip && pe_fault_low(2,1,2).healthy);
+    CHECK(!pe_fault_low(0,2,1).valid);
+    PeWindow w = {0.6f,0.8f,2.6f,2.8f,true,false};
+    CHECK(pe_fault_window(0.6f,&w).low && !pe_fault_window(2.8f,&w).high);
+    CHECK(pe_fault_window(0.8f,&w).judge.healthy && pe_fault_window(2.6f,&w).judge.healthy);
+    CHECK(pe_fault_window(2.9f,&w).high && !pe_fault_window(NAN,&w).judge.valid);
+    w.release_low = 2.7f;
+    CHECK(!pe_fault_window(2,&w).judge.valid);
+    CHECK(!pe_fault_timeout(49,40,10) && pe_fault_timeout(50,40,10) && pe_fault_timeout(0,0,0));
+    CHECK(!pe_fault_timeout(1,UINT32_MAX-1,4) && pe_fault_timeout(2,UINT32_MAX-1,4));
+    for (int i = 0; i < 16; ++i)
+        CHECK(pe_fault_latch(i&1,i&2,i&4,i&8) == ((i&2) || ((i&1) && (i&12)!=12)));
+
+    PeConfirm s = {0};
+    const float phase[] = {7,12,13,12,8,7,7,7,7};
+    bool latched = false;
+    for (uint32_t n = 0; n < 9; ++n) {
+        PeEvidence e = {PE_NEW,n*100,phase[n]>=12,phase[n]<8,true,true,false,false};
+        CHECK(pe_fault_confirm(&s,e,200,200));
+        latched = pe_fault_latch(latched,s.confirmed,s.release_ok,n==8);
+        CHECK(s.confirmed == (n>=3 && n<=6) && latched == (n>=3 && n<=7));
+        CHECK(s.release_ok == (n>=7));
+    }
+    PeEvidence e = {PE_NEW,0,true,false,true,true,false,false};
+    CHECK(pe_fault_confirm(&s,e,200,200) && !s.confirmed);
+    e.tick = 200;
+    e.kind = PE_HOLD;
+    CHECK(pe_fault_confirm(&s,e,200,200) && !s.confirmed);
+    e.kind = PE_NEW;
+    e.gap_before = true;
+    CHECK(pe_fault_confirm(&s,e,200,200) && s.start==200 && !s.confirmed);
+    e.kind = PE_BREAK;
+    CHECK(!pe_fault_confirm(&s,e,200,200) && s.timer==PE_TIMER_IDLE);
+    e.force_trip = true;
+    CHECK(!pe_fault_confirm(&s,e,200,200) && s.confirmed && !s.release_ok);
+    return 0;
+}
+
+static int signal(void)
+{
+    float ramp = 0;
+    const float x[] = {3,3,-2,-2}, y[] = {2,3,2,1};
+    for (int i = 0; i < 4; ++i)
+        CHECK(pe_ramp_step(x[i], (PeRange){-3,i==3?1.0f:3.0f},200,100,0.01f,&ramp).value == y[i]);
+    CHECK(!pe_ramp_step(3,(PeRange){-1,1},-1,0,1,&ramp).valid && ramp==1);
+    CHECK(!pe_limit(3,(PeRange){-2,3}).limited && pe_limit(3.1f,(PeRange){-2,3}).limited);
+    CHECK(!pe_limit(0,(PeRange){2,-3}).valid && !pe_limit(INFINITY,(PeRange){0,1}).valid);
+    PeFilter f = {0};
+    CHECK(pe_lpf_step(8,0.25f,&f).value==8 && pe_lpf_step(12,0.25f,&f).value==9);
+    CHECK(f.value==9 && pe_lpf_step(12,0.25f,&f).value==9.75f);
+    CHECK(!pe_lpf_step(NAN,0.25f,&f).valid);
+    f.valid = false;
+    CHECK(pe_lpf_step(4,0.25f,&f).value==4 && !pe_lpf_step(4,0,&f).valid);
+    CHECK(NEAR(pe_angle_wrap(-PE_PI_F/2),1.5*PE_PI_F) && pe_angle_wrap(PE_TAU_F)==0);
+    float u, next;
+    CHECK(pe_pi_step(2,1,0.5f,-3,3,0.5f,&u,&next) && u==2.5f && next==1);
+    CHECK(pe_pi_step(2,1,0.5f,-3,3,next,&u,&next) && u==3 && next==1);
+    return 0;
+}
+
+static int transform(void)
+{
+    const float angle[2] = {0,-PE_PI_F/6};
+    PePhases v = {{0,1.7320508f,-1.7320508f,1,1,-2}}, back;
+    PeAxes i;
+    CHECK(pe_phase_to_axes(&v,angle,&i) && pe_axes_to_phase(&i,angle,&back));
+    for (int n = 0; n < 4; ++n) CHECK(NEAR(i.x[n],n==1?2:0));
+    for (int n = 0; n < 6; ++n) CHECK(NEAR(back.x[n],v.x[n]));
+    for (int k = 0; k < 17; ++k) {
+        const float a[2] = {k*PE_PI_F/8,k*PE_PI_F/8-PE_PI_F/6};
+        for (int n = 0; n < 6; ++n) {
+            const double t = a[n/3] - (n%3)*2.094395102393195;
+            v.x[n] = (float)((n<3?1:-3)*cos(t) - (n<3?2:4)*sin(t));
+        }
+        CHECK(pe_phase_to_axes(&v,a,&i) && pe_axes_to_phase(&i,a,&back));
+        CHECK(NEAR(i.x[0],-1) && NEAR(i.x[1],3) && NEAR(i.x[2],-2) && NEAR(i.x[3],1));
+        for (int n = 0; n < 6; ++n) CHECK(NEAR(back.x[n],v.x[n]));
+    }
+    PeDq currents[2] = {{-3,4},{1,2}};
+    CHECK(pe_dual_to_cmdm(currents,&i) && i.x[2]==2 && i.x[3]==-1);
+    v.x[5] = NAN;
+    CHECK(!pe_phase_to_axes(&v,angle,&i));
+    return 0;
+}
+
+static const PeBridge ten = {10,1,3,0,{0.1f,0.9f}};
+static const PeMachine machine = {0.1f,0.05f,{{0.002f,0.003f,0.001f,0.0015f}},4};
+
+static int modulation(void)
+{
+    PeBridge bridge[2] = {ten, ten};
+    PePhases v = {{6,0,-6,3,0,-3}};
+    PeModulation m;
+    CHECK(pe_modulate(&v,bridge,&m) && NEAR(m.scale,2.0/3) && m.limiting==1);
+    const double ideal[] = {0.9,0.5,0.1,0.7,0.5,0.3};
+    for (int n = 0; n < 6; ++n) CHECK(NEAR(m.duty.x[n],ideal[n]));
+    v.x[0] = 3; v.x[2] = -3;
+    bridge[1].dc = 5;
+    CHECK(pe_modulate(&v,bridge,&m) && m.limiting==2);
+    for (int n = 0; n < 6; ++n) CHECK(NEAR(m.duty.x[n],ideal[(n+3)%6]));
+    bridge[1].dc = NAN;
+    CHECK(!pe_modulate(&v,bridge,&m));
+    bridge[0].dc = bridge[1].dc = 300;
+    v = (PePhases){{155,0,-155,0,0,0}};
+    CHECK(pe_modulate(&v,bridge,&m) && m.corrected);
+    CHECK(m.first==0.774193525f && m.scale==0.774193466f && m.duty.x[2]==0.100000054f);
+    v.x[0] = FLT_MAX;
+    CHECK(!pe_modulate(&v,bridge,&m));
+    v = (PePhases){{0}};
+    CHECK(pe_modulate(&v,bridge,&m) && m.scale==1 && m.duty.x[5]==0.5f);
+    return 0;
+}
+
+static int current(void)
+{
+    PeAxes ff, zero = {{0}}, fb = {{-1,2,1,-2}};
+    CHECK(pe_decouple(&machine,fb,100,&ff));
+    const float ref[] = {-0.6f,4.8f,0.3f,0.1f};
+    for (int n = 0; n < 4; ++n) CHECK(NEAR(ff.x[n],ref[n]));
+    CHECK(pe_decouple(&machine,fb,-100,&ff));
+    for (int n = 0; n < 4; ++n) CHECK(NEAR(ff.x[n],-ref[n]));
+    PeCurrentGains g = {{{2,2,2,2}},{{0.2f,0.2f,0.2f,0.2f}},{{-5,5},{-5,5},{-5,5},{-5,5}},false};
+    PeRegulation reg;
+    fb = (PeAxes){{0,0,0,0.5f}};
+    CHECK(pe_current_step(&machine,&g,zero,fb,0,zero,&reg));
+    CHECK(reg.voltage.x[3]==-1 && NEAR(reg.next.x[3],-0.1));
+    PeDq u[2];
+    CHECK(pe_cmdm_to_dual(&reg.voltage,u) && u[0].q==1 && u[1].q==-1);
+    g.kp.x[3] = NAN;
+    CHECK(!pe_current_step(&machine,&g,zero,fb,0,zero,&reg));
+    return 0;
+}
+
+static int allocation(void)
+{
+    PeMachine m = machine;
+    PeBridge b[2] = {ten,ten};
+    PeSearch s = {0};
+    s.torque = (PeRange){-3,3};
+    s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
+    PePoint p;
+    for (int n = -1; n <= 1; ++n) {
+        CHECK(pe_current_command(&m,&s,b,0,0,1.2f*n,NULL,&p));
+        CHECK(NEAR(p.current.x[1],2*n) && NEAR(p.estimate,1.2*n));
+    }
+    b[1].peak = 1.5f;
+    CHECK(!pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p));
+    s.derate = true;
+    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated && NEAR(p.estimate,0.9));
+    PeDq direct = {0,2};
+    CHECK(!pe_current_command(&m,&s,b,0,0,0,&direct,&p));
+    b[1] = ten; s.derate = false;
+    s.count = s.weakening_start = 2; s.points[1] = -0.5f;
+    m.inductance.x[0] = 0.005f; m.inductance.x[1] = 0.015f;
+    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p));
+    CHECK(p.current.x[0]==-0.5f && NEAR(p.current.x[1],20.0/11));
+    s.weakening_start = 1; s.points[1] = -1;
+    m.inductance.x[0] = m.inductance.x[1] = 0.01f;
+    b[0].dc = b[1].dc = 5*1.7320508f/0.8f;
+    CHECK(pe_current_command(&m,&s,b,100,0,1.2f,NULL,&p) && p.weakening && p.current.x[0]==-1);
+    b[0].dc = b[1].dc = 6*1.7320508f/0.8f;
+    CHECK(pe_current_command(&m,&s,b,100,0,1.2f,NULL,&p) && !p.weakening);
+    s.harmonic_count = 1; s.harmonic_speed = 200;
+    s.harmonics[0] = (PeHarmonic){2,0.2f,0};
+    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && NEAR(p.current.x[2],0.2));
+    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/4,1.2f,NULL,&p) && NEAR(p.current.x[3],0.2));
+    b[1].peak = 2.1f;
+    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/4,1.2f,NULL,&p) && p.injection_removed);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) return 2;
+    if (!strcmp(argv[1],"diagnostic")) return diagnostic();
+    if (!strcmp(argv[1],"signal")) return signal();
+    if (!strcmp(argv[1],"transform")) return transform();
+    if (!strcmp(argv[1],"modulation")) return modulation();
+    if (!strcmp(argv[1],"current")) return current();
+    if (!strcmp(argv[1],"allocation")) return allocation();
+    return 2;
+}

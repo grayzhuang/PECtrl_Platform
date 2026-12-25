@@ -1,0 +1,222 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "pe_drive.h"
+#include <math.h>
+
+PeStatus CtrlSw_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p)
+{
+    if (!s) return PE_INVALID;
+    *s = (PeDrive){0};
+    if (!instance || !p || !p->version || !pe_machine_valid(&p->machine)) {
+        s->latched = PE_F_CONFIG;
+        return PE_INVALID;
+    }
+    s->instance = instance;
+    s->mode = PE_SLEEP;
+    return PE_OK;
+}
+
+static void change_mode(PeDrive *s, PeDriveMode mode, uint32_t now)
+{
+    s->mode = mode;
+    s->entered_us = now;
+}
+
+static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                               PeMotion *motion, bool *healthy)
+{
+    const PeDriveConfig *c = &p->config;
+    uint32_t faults = 0;
+    if (!in->service_released) faults |= PE_F_SERVICE;
+    if (in->trip_mask) {
+        s->trip_bridge |= in->trip_mask;
+        faults |= PE_F_TRIP;
+    }
+    if (!in->present) faults |= PE_F_FRAME;
+    if (in->instance != s->instance || in->version != p->version) faults |= PE_F_COMMAND;
+    if (in->bus_mask != 3) faults |= PE_F_BUS;
+    for (int j = 0; j < 2; ++j) {
+        if (!(in->bus_mask & (1U << j))) continue;
+        if (!isfinite(in->dc[j])) faults |= PE_F_BUS;
+        else if (in->dc[j] <= c->bridge[j].dc_min) faults |= PE_F_UNDER;
+        else if (in->dc[j] >= c->dc_high) faults |= PE_F_OVER;
+    }
+    if (in->valid_mask != 63) faults |= PE_F_SENSOR;
+    for (int i = 0; i < 6; ++i) {
+        const uint16_t bit = (uint16_t)(1U << i);
+        const float amp = fabsf(in->phase.x[i]);
+        const bool valid = in->present && (in->valid_mask & bit) &&
+                           in->identity[i] == i && isfinite(amp);
+        if (!valid) {
+            faults |= PE_F_SENSOR;
+            s->bad_phase |= bit;
+        }
+        const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[i/3],
+            valid && amp >= c->sustained, valid && amp < c->release, true, true,
+            false, valid && amp >= c->instant};
+        pe_fault_confirm(&s->phase[i], sample, c->on_us, c->off_us);
+        if (s->phase[i].confirmed) {
+            faults |= PE_F_PHASE;
+            s->over_phase |= bit;
+        }
+        *healthy &= s->phase[i].release_ok;
+    }
+    if (!in->position_valid || !in->present ||
+        !MotionFbk_Upd(&s->motion, p, in->mechanical, in->time.position_us, motion)) {
+        faults |= PE_F_MOTION;
+        s->motion = (PeMotionState){0};
+    } else if (fabsf(motion->rpm) >= c->rpm_max) faults |= PE_F_SPEED;
+    return faults;
+}
+
+static bool valid_command(const PeDriveCommand *cmd)
+{
+    if (!pe_in_range(0, cmd->torque)) return false;
+    if (cmd->source == PE_DIRECT)
+        return cmd->direct_authorized && isfinite(cmd->direct.d) && isfinite(cmd->direct.q);
+    return (cmd->source == PE_SPEED || cmd->source == PE_TORQUE) && isfinite(cmd->target);
+}
+
+/* 重复读同源有效命令可以保持，但不能生成第二个沿或刷新年龄。 */
+static bool command_edges(PeEdges *e, const PeDriveCommand *cmd, bool fresh,
+                          bool *start, bool *reset)
+{
+    if (!fresh || !cmd->owner) {
+        *e = (PeEdges){0};
+        return false;
+    }
+    if (e->owner != cmd->owner) *e = (PeEdges){0};
+    if (e->seen) {
+        const uint32_t delta = cmd->sequence - e->sequence;
+        if (!delta) {
+            const PeDriveCommand *old = &e->command;
+            /* 只接受完全相同的保持值。同号换目标或刷新时刻都不是新命令。 */
+            const bool same = old->time_us == cmd->time_us && old->enable == cmd->enable &&
+                old->reset == cmd->reset && old->source == cmd->source &&
+                old->torque.low == cmd->torque.low && old->torque.high == cmd->torque.high &&
+                (cmd->source == PE_DIRECT ?
+                    (old->direct_authorized == cmd->direct_authorized &&
+                     old->direct.d == cmd->direct.d && old->direct.q == cmd->direct.q) :
+                    old->target == cmd->target);
+            if (!same) e->low_enable = e->low_reset = false;
+            return same;
+        }
+        if (delta > UINT32_MAX/2U) {
+            e->low_enable = e->low_reset = false;
+            return false;
+        }
+    }
+    *start = e->low_enable && cmd->enable;
+    *reset = e->low_reset && cmd->reset;
+    *e = (PeEdges){cmd->owner, cmd->sequence, true, !cmd->enable, !cmd->reset, *cmd};
+    return true;
+}
+
+static void update_boot(PeDrive *s, const PeDriveConfig *c, const PeDriveInput *in,
+                        bool stop, uint32_t *faults)
+{
+    PeBootstrap *b = &s->boot;
+    const bool match = in->bootstrap_id == b->id;
+    const uint32_t now = in->now_us;
+    b->cancelled |= stop;
+    if (pe_fault_timeout(now, s->entered_us, c->total_us) ||
+        (b->exiting && pe_fault_timeout(now, b->exit_us, c->exit_us))) {
+        *faults |= PE_F_TIMEOUT;
+    } else if (b->exiting) {
+        if (match && in->exited_mask == 3 && in->inhibited)
+            change_mode(s, b->cancelled ? PE_STANDBY : PE_RUN, now);
+    } else {
+        if (!match || in->charging_mask != 3) b->charging = false;
+        else if (!b->charging) {
+            b->charging = true;
+            b->start_us = now;
+        }
+        if (stop || (b->charging && pe_fault_timeout(now, b->start_us, c->charge_us))) {
+            b->exiting = true;
+            b->exit_us = now;
+        }
+    }
+}
+
+static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput *in,
+                         bool healthy, PeDriveOutput *out)
+{
+    const PeDriveCommand *cmd = &in->command;
+    const uint32_t now = in->now_us;
+    bool start = false, reset = false;
+    const bool fresh = cmd->valid && now - cmd->time_us < c->command_us;
+    const bool link = command_edges(&s->edges, cmd, fresh, &start, &reset);
+    const bool active = s->mode == PE_RUN || s->mode == PE_BOOTSTRAP;
+    const bool stop = !cmd->enable || cmd->reset || s->owner != cmd->owner ||
+                      s->source != cmd->source;
+    if (active && !link) out->faults |= PE_F_LINK;
+    if (active && !stop && !valid_command(cmd)) out->faults |= PE_F_COMMAND;
+    if ((s->mode == PE_INIT || s->mode == PE_CALIB ||
+         (s->mode == PE_RUN && !s->published)) &&
+        pe_fault_timeout(now, s->entered_us, c->timeout_us)) out->faults |= PE_F_TIMEOUT;
+    if (s->latched || out->faults) {
+        if (s->mode == PE_FAILURE && !out->faults && healthy && link && reset &&
+            !cmd->enable && in->reset_authorized && in->inhibited && in->service_released &&
+            !(s->latched & (PE_F_CONFIG | PE_F_SERVICE))) {
+            s->latched = 0;
+            s->edges = (PeEdges){0};
+            change_mode(s, PE_INIT, now);
+        } else {
+            if (s->mode != PE_FAILURE || out->faults) s->edges.low_reset = false;
+            change_mode(s, PE_FAILURE, now);
+        }
+        return;
+    }
+    switch (s->mode) {
+    case PE_SLEEP:
+        change_mode(s, PE_INIT, now);
+        break;
+    case PE_INIT:
+        if (in->self_test_ok && in->inhibited) change_mode(s, PE_CALIB, now);
+        break;
+    case PE_CALIB:
+        if (in->offsets_ok && in->inhibited) change_mode(s, PE_STANDBY, now);
+        break;
+    case PE_STANDBY:
+        if (link && start && !cmd->reset && in->inhibited && out->motion.ready &&
+            valid_command(cmd) && (cmd->source == PE_DIRECT ?
+            (cmd->direct.d != 0 || cmd->direct.q != 0) : cmd->target != 0)) {
+            s->owner = cmd->owner;
+            s->source = cmd->source;
+            s->boot = (PeBootstrap){0};
+            if (c->bootstrap) s->boot.id = in->event;
+            change_mode(s, c->bootstrap ? PE_BOOTSTRAP : PE_RUN, now);
+        }
+        break;
+    case PE_BOOTSTRAP:
+        update_boot(s, c, in, stop, &out->faults);
+        break;
+    case PE_RUN:
+        if (stop) change_mode(s, PE_STANDBY, now);
+        break;
+    default:
+        out->faults |= PE_F_CONFIG;
+        break;
+    }
+    if (out->faults) change_mode(s, PE_FAILURE, now);
+}
+
+PeStatus CtrlSw_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                     bool speed_due, PeDriveOutput *out)
+{
+    if (!out) return PE_INVALID;
+    *out = (PeDriveOutput){0};
+    if (!s || !p || !in || !s->instance || !p->version) return PE_INVALID;
+    const float old_rpm = s->motion.rpm.value;
+    bool healthy = true;
+    out->faults = check_feedback(s, p, in, &out->motion, &healthy);
+    update_state(s, &p->config, in, healthy, out);
+    out->faults |= s->latched;
+    MtrCtrl_Exec(s, p, in, speed_due, old_rpm, out);
+    if (out->faults && !s->first_cause) {
+        s->first_cause = out->faults;
+        s->first_event = in->event;
+    }
+    s->latched |= out->faults;
+    out->mode = out->faults ? PE_FAILURE : s->mode;
+    return PE_OK;
+}

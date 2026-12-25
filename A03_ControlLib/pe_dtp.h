@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef PE_DTP_H
+#define PE_DTP_H
+
+#include "pe_signal.h"
+#include <stdint.h>
+
+/* 两组相轴均已对齐。轴序固定，电流取相峰值 A，电压取 V。 */
+enum { PE_MD, PE_MQ, PE_DD, PE_DQ, PE_AXES };
+typedef struct { float x[PE_AXES]; } PeAxes;
+typedef struct { float d, q; } PeDq;
+typedef struct { float x[6]; } PePhases; /* A B C U V W */
+typedef struct {
+    float resistance, flux; /* 每相 Ω，每组 Wb */
+    PeAxes inductance;      /* 模态 H */
+    uint16_t pairs;
+} PeMachine;
+typedef struct {
+    float dc, dc_min, peak, reserve; /* V，严格下界 V，电流上限 A，预留电压 V */
+    PeRange duty; /* 无量纲 */
+} PeBridge;
+typedef struct {
+    PePhases duty;
+    float span[2], first, scale;
+    uint16_t limiting; /* 位 0、1 对应 ABC、UVW */
+    bool corrected;
+} PeModulation;
+typedef struct {
+    PeAxes kp, ki_ts;
+    PeRange voltage[PE_AXES];
+    bool decouple;
+} PeCurrentGains;
+typedef struct {
+    PeAxes voltage, next, raw, feedforward;
+    uint16_t limited;
+} PeRegulation;
+
+/* 所有指针必须有效，输入与输出分离。false 时丢弃整组。
+ * 角度为已经扣除对应绕组偏移的电角 rad，速度为电角速度 rad/s。 */
+bool pe_machine_valid(const PeMachine *machine);
+bool pe_bridge_valid(const PeBridge *bridge);
+bool pe_dual_to_cmdm(const PeDq pair[2], PeAxes *axes);
+bool pe_cmdm_to_dual(const PeAxes *axes, PeDq pair[2]);
+bool pe_phase_to_axes(const PePhases *phase, const float angle[2], PeAxes *axes);
+bool pe_axes_to_phase(const PeAxes *axes, const float angle[2], PePhases *phase);
+bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2], PeModulation *out);
+bool pe_decouple(const PeMachine *machine, PeAxes feedback, float omega, PeAxes *out);
+bool pe_current_step(const PeMachine *machine, const PeCurrentGains *gains,
+                     PeAxes ref, PeAxes feedback, float omega, PeAxes old,
+                     PeRegulation *out);
+
+#endif

@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef PE_COMMAND_H
+#define PE_COMMAND_H
+
+#include "pe_dtp.h"
+
+#define PE_MAX_POINTS 8
+#define PE_MAX_HARMONICS 4
+typedef struct { int16_t order; float amplitude, phase; } PeHarmonic;
+typedef struct {
+    PeRange torque; /* 整机 N·m，必须含零 */
+    float min_d, min_factor; /* 最小直轴 A，最小正转矩系数 N·m/A */
+    float points[PE_MAX_POINTS]; /* 首点必须为零，其后为已核验的候选 */
+    uint16_t count, weakening_start; /* 从该下标开始为弱磁扩展，等于 count 表示关闭 */
+    bool derate;
+    PeHarmonic harmonics[PE_MAX_HARMONICS]; /* 同步系阶次、峰值 A、相位 rad */
+    uint16_t harmonic_count;
+    float harmonic_speed; /* 已验证的最大电角速度绝对值 rad/s */
+} PeSearch;
+typedef struct {
+    PeAxes current;
+    float estimate, factor;
+    bool derated, weakening, injection_removed;
+} PePoint;
+
+bool pe_search_valid(const PeSearch *search);
+float pe_torque_estimate(const PeMachine *machine, PeAxes current);
+/* direct 非空时仅接受授权的共模 d、q (A)，否则按总转矩求解。
+ * 各组输入和输出不重叠。速度 rad/s，电角 rad。失败时不得使用旧结果。 */
+bool pe_current_command(const PeMachine *machine, const PeSearch *search,
+                        const PeBridge bridge[2], float omega, float angle,
+                        float torque, const PeDq *direct, PePoint *out);
+
+#endif

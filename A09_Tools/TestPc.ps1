@@ -27,7 +27,7 @@ if (-not $IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja', 'NMake Makefiles', 'Mi
 if ($LASTEXITCODE) { throw 'CMake 配置失败。' }
 & $cmake --build $out --config Release --parallel
 if ($LASTEXITCODE) { throw '编译失败。' }
-& $ctest --test-dir $out -C Release --no-tests=error
+& $ctest --test-dir $out -C Release --no-tests=error --output-on-failure
 if ($LASTEXITCODE) { throw 'PC 测试未通过。' }
 
 $demo = if ($IsWindows) { 'pe_demo.exe' } else { 'pe_demo' }

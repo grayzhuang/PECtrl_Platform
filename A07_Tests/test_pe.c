@@ -105,9 +105,30 @@ static int two_channels(void)
     return 0;
 }
 
+static int adapter(void)
+{
+    PeAsw a;
+    PeOutput o;
+    PeLoop b = {0};
+    PeConfig c = {1,0.25f,-3,3};
+    CHECK(pe_asw_init(&a,&c)==PE_OK);
+    for (int k=0; k<12; ++k) {
+        const PeSample in = {k<5?2.0f:-1.0f,0,true,k!=8,k==6,k==8};
+        const PeOutput direct = pe_loop_step(&b,&c,in);
+        CHECK(pe_asw_fast_step(&a,&in,&o)==PE_OK);
+        CHECK(o.mode==direct.mode && o.command==direct.command);
+        CHECK(a.loop.integral==b.integral && a.loop.fault_latched==b.fault_latched);
+    }
+    c.kp = -1;
+    CHECK(pe_asw_init(&a,&c)==PE_INVALID);
+    CHECK(pe_asw_fast_step(&a,NULL,&o)==PE_INVALID && o.mode==PE_DISABLED);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
+    if (strcmp(argv[1], "adapter") == 0) return adapter();
     if (strcmp(argv[1], "pi") == 0) return pi_limits();
     if (strcmp(argv[1], "invalid") == 0) return bad_inputs();
     if (strcmp(argv[1], "lifecycle") == 0) return lifecycle();

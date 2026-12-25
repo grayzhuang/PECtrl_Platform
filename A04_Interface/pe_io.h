@@ -4,6 +4,16 @@
 
 #include <stdbool.h>
 
+/* 包装层调用状态。成功返回时仍须检查业务模式。 */
+typedef enum { PE_OK = 0, PE_INVALID, PE_WAIT, PE_DUPLICATE, PE_REJECTED } PeStatus;
+
+typedef struct {
+    float kp;
+    float ki_ts;
+    float lower;
+    float upper;
+} PeConfig;
+
 /* 每拍输入快照。物理单位由产品指定，指令和反馈必须同量纲。 */
 typedef struct {
     float reference;
