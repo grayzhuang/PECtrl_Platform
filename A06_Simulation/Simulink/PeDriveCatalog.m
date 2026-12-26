@@ -2,7 +2,7 @@ function [names,units] = PeDriveCatalog(port,varargin)
 %PEDRIVECATALOG 从 C 端口目录取得列名与单位，或按测点名查 Selector 的一基下标。
 % PeDriveCatalog('Diag','INT_OLD_MQ','INT_CAND_MQ','INT_STATE_MQ')
 % SPDX-License-Identifier: Apache-2.0
-    header = fullfile(fileparts(mfilename('fullpath')),'..','PC','pe_isr_host.h');
+    header = fullfile(fileparts(mfilename('fullpath')),'..','PC','PC_PWM_ISR.h');
     code = fileread(header);
     switch port
         case 'Diag'

@@ -32,9 +32,9 @@ $build = './.agents/skills/pectrl-build/scripts/build.ps1'
 |---|---|
 | `PC` | 直接用 [CMake](../../../CMakeLists.txt) 配置与编译 `Build/pc` 的 Release 程序，检查示例、回放、导出器及电机快照。不会运行 CTest、自检或导出示例波形。只编译某个库时按工程检查给出的目录与目标执行 `cmake --build <目录> --config Release --target <目标>`。 |
 | `Regression` | 调用 [TestPc.ps1](../../../A09_Tools/TestPc.ps1)。[标签](../../../A07_Tests/CMakeLists.txt) 区分大小写，逗号分隔取交集。检查 `Testing/Temporary/LastTest.log` 的实际用例数与结果，零匹配不能通过。仅全量回归运行闭环自检并核对本轮 `winding.csv` 和 `buck.csv` 的表头与 1200、6000 行数据。标签回归不更新波形。 |
-| `Simulink` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 构建 `pe_sim_host`。核对 `Build/Simulink/Host/Win64` 的静态库、回放程序、导出器、两个 Motor ID 和快照。仿真目标另行编译 [pe_sim_isr.c](../../../A06_Simulation/Simulink/pe_sim_isr.c)。主机成功后仍需单独验证模型。 |
+| `Simulink` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 构建 `pe_sim_host`。核对 `Build/Simulink/Host/Win64` 的静态库、回放程序、导出器、两个 Motor ID 和快照。仿真目标另行编译 [Sim_PWM_ISR.c](../../../A06_Simulation/Simulink/Sim_PWM_ISR.c)。主机成功后仍需单独验证模型。 |
 | `C28x` | 用 [c28x.ps1](../pectrl-env/scripts/c28x.ps1) 只读选择编译器，显式传给 [TestC28x.ps1](../../../A09_Tools/TestC28x.ps1)。支持 `-CompilerRoot`，不要求当前终端已刷新环境变量。按离线清单检查本轮 `Build/c28/*.obj`，忽略旧的探针产物。 |
-| `Probe` | 同一离线入口额外链接 [link_dtp.c](../../../A07_Tests/Target/F28335/link_dtp.c)。`$sdk` 使用已核实的 C2000Ware 根目录。核对链接脚本、运行库、`link_dtp.obj`、`link_dtp.out` 和 MAP 符号。探针缺少板级启动与 ISR，不能替代完整 RAM 映像。 |
+| `Probe` | 同一离线入口额外链接 [Test_DTP_Link.c](../../../A07_Tests/Target/F28335/Test_DTP_Link.c)。`$sdk` 使用已核实的 C2000Ware 根目录。核对链接脚本、运行库、`Test_DTP_Link.obj`、`link_dtp.out` 和 MAP 符号。探针缺少板级启动与 ISR，不能替代完整 RAM 映像。 |
 
 同时要求对象和探针时，一次 `Probe` 已覆盖对象编译。若 [模型加载入口](../../../A06_Simulation/Simulink/InitPeDriveHost.m) 已在本轮构建主机，核对结果即可。[TestPeDrive](../../../A06_Simulation/Simulink/TestPeDrive.m) 内含 PC 回归，不重复预跑。只要求主机编译时不启动 MATLAB 或加载模型。
 

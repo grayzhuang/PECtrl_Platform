@@ -28,9 +28,9 @@ if path.is_relative_to((root / "Build/Simulink").resolve()):
         args.source = "simulation"
 
 # 位定义只用于解释与本检出相符的固件。没有定义的位保留十六进制值。
-target = (root / "A00_Products/DTP/F28335/pe_target.h").read_text(encoding="utf-8")
-io = (root / "A04_Interface/pe_drive_io.h").read_text(encoding="utf-8")
-raw = (root / "A01_BSW/Drivers/F28335/pe_f28335.h").read_text(encoding="utf-8")
+target = (root / "A00_Products/DTP/F28335/F28335_Target.h").read_text(encoding="utf-8")
+io = (root / "A04_Interface/Drive_IO.h").read_text(encoding="utf-8")
+raw = (root / "A01_BSW/Drivers/F28335/F28335_Drv.h").read_text(encoding="utf-8")
 required = int(re.search(r"#define\s+PE_ZERO_SAMPLES\s+(\d+)", target)[1])
 bits = {
     "faults": {1 << int(k): name for name, k in re.findall(r"#define\s+(PE_F_\w+)\s+\(1UL\s*<<\s*(\d+)\)", io)},

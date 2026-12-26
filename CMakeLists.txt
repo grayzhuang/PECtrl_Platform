@@ -12,8 +12,8 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-add_library(pe_control STATIC A03_ControlLib/pe_pi.c A03_ControlLib/pe_fault.c
-    A03_ControlLib/pe_signal.c A03_ControlLib/pe_dtp.c A03_ControlLib/pe_command.c)
+add_library(pe_control STATIC A03_ControlLib/PI_Reg.c A03_ControlLib/Flt_Diag.c
+    A03_ControlLib/Sig_Proc.c A03_ControlLib/DTP_Ctrl.c A03_ControlLib/Cur_Cmd_Gen.c)
 target_include_directories(pe_control PUBLIC A03_ControlLib)
 if(MSVC)
     target_compile_options(pe_control PRIVATE /fp:strict)
@@ -27,63 +27,63 @@ endif()
 add_library(pe_interface INTERFACE)
 target_include_directories(pe_interface INTERFACE A04_Interface)
 
-add_library(pe_asw STATIC A02_ASW/pe_loop.c)
+add_library(pe_asw STATIC A02_ASW/Loop_Ctrl.c)
 target_include_directories(pe_asw PUBLIC A02_ASW)
 target_link_libraries(pe_asw PUBLIC pe_interface PRIVATE pe_control)
 
-add_library(pe_rte STATIC A05_RTE/pe_rte.c)
+add_library(pe_rte STATIC A05_RTE/Loop_RTE.c)
 target_include_directories(pe_rte PUBLIC A05_RTE)
 target_link_libraries(pe_rte PUBLIC pe_asw pe_interface)
 
-add_library(pe_dtp_config STATIC A00_Products/DTP/MtrParam.c A00_Products/DTP/ProductConfig.c)
+add_library(pe_dtp_config STATIC A00_Products/DTP/Mtr_Param.c A00_Products/DTP/Product_Cfg.c)
 target_include_directories(pe_dtp_config PUBLIC A00_Products/DTP)
 target_link_libraries(pe_dtp_config PUBLIC pe_control)
 
-add_library(pe_services STATIC A01_BSW/pe_services.c)
+add_library(pe_services STATIC A01_BSW/BSW_Service.c)
 target_include_directories(pe_services PUBLIC A01_BSW)
 target_link_libraries(pe_services PUBLIC pe_control pe_interface)
 
-add_library(pe_drive STATIC A02_ASW/pe_drive.c A02_ASW/pe_motor.c)
+add_library(pe_drive STATIC A02_ASW/Drive_Ctrl.c A02_ASW/Mtr_Ctrl.c)
 target_include_directories(pe_drive PUBLIC A02_ASW)
 target_link_libraries(pe_drive PUBLIC pe_dtp_config pe_interface)
 
-add_library(pe_drive_rte STATIC A05_RTE/pe_drive_rte.c)
+add_library(pe_drive_rte STATIC A05_RTE/Drive_RTE.c)
 target_include_directories(pe_drive_rte PUBLIC A05_RTE)
 target_link_libraries(pe_drive_rte PUBLIC pe_drive pe_services)
 
 # 硬件实现由最终产品选择，控制库和应用层没有 PC 依赖。
 option(PE_BUILD_PC "Build the PC examples and tests" ON)
 if(PE_BUILD_PC)
-    add_library(pe_drive_pc STATIC A06_Simulation/PC/pe_drive_pc.c A06_Simulation/PC/pe_replay.c
-        A06_Simulation/PC/pe_isr_host.c A00_Products/DTP/F28335/pe_target.c)
+    add_library(pe_drive_pc STATIC A06_Simulation/PC/Drive_PC.c A06_Simulation/PC/Drive_Replay.c
+        A06_Simulation/PC/PC_PWM_ISR.c A00_Products/DTP/F28335/F28335_Target.c)
     target_include_directories(pe_drive_pc PUBLIC A06_Simulation/PC A00_Products/DTP/F28335)
     target_compile_definitions(pe_drive_pc PRIVATE PE_VIRTUAL_IO=1)
     target_link_libraries(pe_drive_pc PUBLIC pe_drive_rte)
-    add_executable(pe_replay A00_Products/PC/pe_replay_main.c)
+    add_executable(pe_replay A00_Products/PC/Replay_Main.c)
     target_link_libraries(pe_replay PRIVATE pe_drive_pc)
 
     set(PE_PARAMETER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Build/Parameters" CACHE PATH "Motor snapshots")
     set(param_hashes "")
-    foreach(file MtrParam.c MtrParam.h ProductConfig.c ProductConfig.h)
+    foreach(file Mtr_Param.c Mtr_Param.h Product_Cfg.c Product_Cfg.h)
         set(source "${CMAKE_CURRENT_SOURCE_DIR}/A00_Products/DTP/${file}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
         file(SHA256 "${source}" hash)
         string(APPEND param_hashes "${hash}")
     endforeach()
     string(SHA256 param_revision "${param_hashes}")
-    add_executable(pe_export_motor A09_Tools/export_motor.c)
+    add_executable(pe_export_motor A09_Tools/Export_Mtr.c)
     target_link_libraries(pe_export_motor PRIVATE pe_dtp_config)
     target_compile_definitions(pe_export_motor PRIVATE PE_PARAM_SOURCE="${param_revision}")
     add_custom_target(pe_snapshots ALL
         COMMAND ${CMAKE_COMMAND} "-DEXPORTER=$<TARGET_FILE:pe_export_motor>"
             "-DDEST=${PE_PARAMETER_DIR}" "-DREVISION=${param_revision}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/A09_Tools/ExportMotor.cmake"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/A09_Tools/Export_Mtr.cmake"
         DEPENDS pe_export_motor VERBATIM)
-    add_library(pe_board_pc STATIC A01_BSW/PC/pe_pc.c)
+    add_library(pe_board_pc STATIC A01_BSW/PC/PC_BSP.c)
     target_include_directories(pe_board_pc PUBLIC A01_BSW/PC)
     target_link_libraries(pe_board_pc PUBLIC pe_interface)
 
-    add_executable(pe_demo A00_Products/PC/pe_demo.c A06_Simulation/PC/pe_plant.c)
+    add_executable(pe_demo A00_Products/PC/Loop_Demo.c A06_Simulation/PC/Loop_Plant.c)
     target_include_directories(pe_demo PRIVATE A06_Simulation/PC)
     target_link_libraries(pe_demo PRIVATE pe_rte pe_board_pc)
 

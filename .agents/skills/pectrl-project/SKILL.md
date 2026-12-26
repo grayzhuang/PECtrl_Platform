@@ -17,7 +17,7 @@ description: 选择、检查、配置或生成 PECtrl_Platform 的 PC、Simulink
 
 ```powershell
 $inspect = './.agents/skills/pectrl-project/scripts/inspect.ps1'
-$pc = & $inspect -Target PC -Source 'A03_ControlLib/pe_pi.c'
+$pc = & $inspect -Target PC -Source 'A03_ControlLib/PI_Reg.c'
 $pc | Format-List
 $pc.SourceOwners.GetEnumerator()
 $sim = & $inspect -Target Simulink
@@ -31,7 +31,7 @@ $sim.Model | Format-List
 | 目标 | 配置依据 | 构建交接 |
 |---|---|---|
 | PC 公开回归 | [根工程](../../../CMakeLists.txt)、[测试清单](../../../A07_Tests/CMakeLists.txt)，`Build/pc`，`PE_BUILD_PC=ON`、`BUILD_TESTING=ON` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 会配置、编译和运行测试。纯库构建使用独立目录和 `PE_BUILD_PC=OFF`，不套用回归判据。 |
-| Simulink 主机 | [仿真子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)，`Build/Simulink/Host/Win64`，VS 2022 x64，`pe_sim_host` 依赖 `pe_replay` 和 `pe_snapshots` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 生成并编译 Release 主机依赖。`pe_sim_isr.c` 归模型仿真目标，PC 的 `test_isr` 也单独编入它。 |
+| Simulink 主机 | [仿真子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)，`Build/Simulink/Host/Win64`，VS 2022 x64，`pe_sim_host` 依赖 `pe_replay` 和 `pe_snapshots` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 生成并编译 Release 主机依赖。`Sim_PWM_ISR.c` 归模型仿真目标，PC 的 `test_isr` 也单独编入它。 |
 
 检查缓存的源目录、输出目录、生成器和 `PE_PARAMETER_DIR`。发现其他检出、不同生成器或参数目录冲突，先确认应使用的目录，不覆盖或删除旧目录。脚本按本仓库现有的显式 CMake 声明提取清单，并对照已有 VS 编译项。遇到变量展开、条件分支、新宏或其他生成器，另查对应的 CMake 定义和生成结果，避免仅凭文本判定。
 

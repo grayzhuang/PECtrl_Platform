@@ -64,79 +64,79 @@
 			<locationURI>C2000WARE_ROOT/device_support/f2833x/common/source/DSP2833x_usDelay.asm</locationURI>
 		</link>
 		<link>
-			<name>MtrParam.c</name>
+			<name>Mtr_Param.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A00_Products/DTP/MtrParam.c</locationURI>
+			<locationURI>PE_ROOT/A00_Products/DTP/Mtr_Param.c</locationURI>
 		</link>
 		<link>
-			<name>PeDtpRam.cmd</name>
+			<name>DTP_RAM.cmd</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A00_Products/DTP/F28335/PeDtpRam.cmd</locationURI>
+			<locationURI>PE_ROOT/A00_Products/DTP/F28335/DTP_RAM.cmd</locationURI>
 		</link>
 		<link>
-			<name>ProductConfig.c</name>
+			<name>Product_Cfg.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A00_Products/DTP/ProductConfig.c</locationURI>
+			<locationURI>PE_ROOT/A00_Products/DTP/Product_Cfg.c</locationURI>
 		</link>
 		<link>
-			<name>pe_command.c</name>
+			<name>Cur_Cmd_Gen.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/pe_command.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Cur_Cmd_Gen.c</locationURI>
 		</link>
 		<link>
-			<name>pe_drive.c</name>
+			<name>Drive_Ctrl.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A02_ASW/pe_drive.c</locationURI>
+			<locationURI>PE_ROOT/A02_ASW/Drive_Ctrl.c</locationURI>
 		</link>
 		<link>
-			<name>pe_drive_rte.c</name>
+			<name>Drive_RTE.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A05_RTE/pe_drive_rte.c</locationURI>
+			<locationURI>PE_ROOT/A05_RTE/Drive_RTE.c</locationURI>
 		</link>
 		<link>
-			<name>pe_dtp.c</name>
+			<name>DTP_Ctrl.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/pe_dtp.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/DTP_Ctrl.c</locationURI>
 		</link>
 		<link>
-			<name>pe_fault.c</name>
+			<name>Flt_Diag.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/pe_fault.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Flt_Diag.c</locationURI>
 		</link>
 		<link>
-			<name>pe_f28335.c</name>
+			<name>F28335_Drv.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/pe_f28335.c</locationURI>
+			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/F28335_Drv.c</locationURI>
 		</link>
 		<link>
-			<name>pe_main.c</name>
+			<name>F28335_Main.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/pe_main.c</locationURI>
+			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/F28335_Main.c</locationURI>
 		</link>
 		<link>
-			<name>pe_motor.c</name>
+			<name>Mtr_Ctrl.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A02_ASW/pe_motor.c</locationURI>
+			<locationURI>PE_ROOT/A02_ASW/Mtr_Ctrl.c</locationURI>
 		</link>
 		<link>
-			<name>pe_pi.c</name>
+			<name>PI_Reg.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/pe_pi.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/PI_Reg.c</locationURI>
 		</link>
 		<link>
-			<name>pe_services.c</name>
+			<name>BSW_Service.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A01_BSW/pe_services.c</locationURI>
+			<locationURI>PE_ROOT/A01_BSW/BSW_Service.c</locationURI>
 		</link>
 		<link>
-			<name>pe_signal.c</name>
+			<name>Sig_Proc.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/pe_signal.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Sig_Proc.c</locationURI>
 		</link>
 		<link>
-			<name>pe_target.c</name>
+			<name>F28335_Target.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A00_Products/DTP/F28335/pe_target.c</locationURI>
+			<locationURI>PE_ROOT/A00_Products/DTP/F28335/F28335_Target.c</locationURI>
 		</link>
 		<link>
 			<name>RAM</name>

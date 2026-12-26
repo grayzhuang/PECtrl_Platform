@@ -26,9 +26,9 @@ function libraryFile = BuildPeLibrary()
     importer = Simulink.CodeImporter;
     importer.LibraryFileName = libraryName;
     importer.OutputFolder = outputFolder;
-    importer.CustomCode.InterfaceHeaders = 'pe_pi.h';
+    importer.CustomCode.InterfaceHeaders = 'PI_Reg.h';
     importer.CustomCode.IncludePaths = source;
-    importer.CustomCode.SourceFiles = fullfile(source, 'pe_pi.c');
+    importer.CustomCode.SourceFiles = fullfile(source, 'PI_Reg.c');
     importer.Options.CreateTestHarness = false;
     parse(importer);
     if ~importer.ParseInfo.Success

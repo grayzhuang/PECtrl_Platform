@@ -56,7 +56,7 @@ libraryFile = BuildPeLibrary();
 open_system(libraryFile);
 ```
 
-[BuildPeLibrary](A06_Simulation/Simulink/BuildPeLibrary.m) 从 [pe_pi.h](A03_ControlLib/pe_pi.h) 和 [pe_pi.c](A03_ControlLib/pe_pi.c) 生成 `PeControlLib.slx`。每次输出到 `Build/Simulink` 下的新目录。重新生成前先保存并关闭同名库。将 `next_integral` 通过单精度 Unit Delay 接回 `integral`，初值设为 0，延迟块周期与控制周期一致。用 `valid` 判断本拍结果是否有效。
+[BuildPeLibrary](A06_Simulation/Simulink/BuildPeLibrary.m) 从 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c) 生成 `PeControlLib.slx`。每次输出到 `Build/Simulink` 下的新目录。重新生成前先保存并关闭同名库。将 `next_integral` 通过单精度 Unit Delay 接回 `integral`，初值设为 0，延迟块周期与控制周期一致。用 `valid` 判断本拍结果是否有效。
 
 ### 双三相闭环仿真
 
@@ -64,7 +64,7 @@ open_system(libraryFile);
 
 1. 打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)，工程自动打开固定顶层 [PeDualHarness.slx](A06_Simulation/Simulink/PeDualHarness.slx)。加载时由 [BuildPeDrive.ps1](A09_Tools/BuildPeDrive.ps1) 增量构建 控制器静态库和参数导出工具。首次运行时 Simulink 使用已配置的 MSVC 编译 C Caller 仿真目标。
 2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m。仿真以 F28335 的原始码入口与时序为基准，共 2,603 拍。前 120 ms 等待自检，随后 1,000 拍采集八路电流零偏，校零完成并进入待机后由主机发送启动沿，记录 400 拍 PWM 许可及电机响应。
-   打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/pe_sim_isr.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。
+   打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/Sim_PWM_ISR.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。
 3. 停仿后双击顶层 `Plant`，在“逆变器模式”中选择 `Switching` 或 `Average`，确认后按 Ctrl+U 更新模型，再运行。两座逆变器同步切换，重新初始化电路。打开 [PeDualPlant.slx](A06_Simulation/Simulink/PeDualPlant.slx) 可查看两种桥路共用的传感器、[电机元件](A06_Simulation/Simulink/PeDualPmsm.ssc)和转轴。
 
 | 模式 | 桥臂和时序 | 默认电路步长 |
@@ -92,15 +92,17 @@ legend('给定','反馈')
 
 ## 复用控制库
 
+从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c)，函数名和 CMake 目标名保持不变。
+
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
-- 双三相算法可用 [`pe_current_step_ref`](A03_ControlLib/pe_dtp.h) 只读传入四轴量，用 [`pe_current_command_in_range`](A03_ControlLib/pe_command.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
+- 双三相算法可用 [`pe_current_step_ref`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`pe_current_command_in_range`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。升级时重新编译全部调用方，重新初始化整机状态。
 - [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `PePwm` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。
-- 复用整个控制回路时，链接 `pe_rte`，由产品实现 [pe_board.h](A04_Interface/pe_board.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
+- 复用整个控制回路时，链接 `pe_rte`，由产品实现 [BSP_Intf.h](A04_Interface/BSP_Intf.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
-- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/Target/F28335/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
+- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/Target/F28335/Test_DTP_Link.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
 - 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
 
 ## 构建 F28335 双三相 CCS 工程

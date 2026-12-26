@@ -6,12 +6,12 @@
 
 | 层级 | 声明和实现 | 调用规则 |
 |---|---|---|
-| 数值算法 | [坐标与调制](../A03_ControlLib/pe_dtp.h)、[给定](../A03_ControlLib/pe_command.h)、[诊断](../A03_ControlLib/pe_fault.h)、[信号](../A03_ControlLib/pe_signal.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
-| 配置 | [MtrParam.c](../A00_Products/DTP/MtrParam.c)、[ProductConfig.c](../A00_Products/DTP/ProductConfig.c) | `ProductConfig_Default` 取合成参数，`AswParam_Build` 生成离散系数。默认 ID 由 [CFG_MOTOR](../A00_Products/DTP/ProductConfig.h) 选择。 |
-| 应用 | [pe_drive.h](../A02_ASW/pe_drive.h)、[主状态](../A02_ASW/pe_drive.c)、[控制单元](../A02_ASW/pe_motor.c) | 独立回放使用 `CtrlSw_Init` 与 `CtrlSw_Exec`。调用者提供新鲜快照与到期标志。直接调用电流单元时还要提供本拍预检、运动和给定结果。 |
-| 接口 | [pe_drive_io.h](../A04_Interface/pe_drive_io.h)、[换算服务](../A01_BSW/pe_services.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。双位命令适配只处理已经解码、来源明确的电平和整机量。 |
-| 整机 | [pe_drive_rte.h](../A05_RTE/pe_drive_rte.h)、[同步交接](../A05_RTE/pe_drive_rte.c) | 冷启动用 `pe_drive_init`。PC 与板端每个采样事件只进一次 `pe_rte_fast_step`，内部已调用应用层。板端 RAM 工程保持功率引脚隔离。 |
-| 仿真 | [虚拟帧](../A06_Simulation/PC/pe_drive_pc.c)、[回放接口](../A06_Simulation/PC/pe_replay.h)、[双三相电路](../A06_Simulation/Simulink/PeDualPlant.slx) | PC 和 Simulink 复用 C99 控制库。固定顶层的 `Controller` 按 PWM 事件调用一个 C Caller，用 Unit Delay 独立保存控制状态。Simscape 求解电气和机械状态。 |
+| 数值算法 | [坐标与调制](../A03_ControlLib/DTP_Ctrl.h)、[给定](../A03_ControlLib/Cur_Cmd_Gen.h)、[诊断](../A03_ControlLib/Flt_Diag.h)、[信号](../A03_ControlLib/Sig_Proc.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
+| 配置 | [Mtr_Param.c](../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../A00_Products/DTP/Product_Cfg.c) | `ProductConfig_Default` 取合成参数，`AswParam_Build` 生成离散系数。默认 ID 由 [CFG_MOTOR](../A00_Products/DTP/Product_Cfg.h) 选择。 |
+| 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `CtrlSw_Init` 与 `CtrlSw_Exec`。调用者提供新鲜快照与到期标志。直接调用电流单元时还要提供本拍预检、运动和给定结果。 |
+| 接口 | [Drive_IO.h](../A04_Interface/Drive_IO.h)、[换算服务](../A01_BSW/BSW_Service.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。双位命令适配只处理已经解码、来源明确的电平和整机量。 |
+| 整机 | [Drive_RTE.h](../A05_RTE/Drive_RTE.h)、[同步交接](../A05_RTE/Drive_RTE.c) | 冷启动用 `pe_drive_init`。PC 与板端每个采样事件只进一次 `pe_rte_fast_step`，内部已调用应用层。板端 RAM 工程保持功率引脚隔离。 |
+| 仿真 | [虚拟帧](../A06_Simulation/PC/Drive_PC.c)、[回放接口](../A06_Simulation/PC/Drive_Replay.h)、[双三相电路](../A06_Simulation/Simulink/PeDualPlant.slx) | PC 和 Simulink 复用 C99 控制库。固定顶层的 `Controller` 按 PWM 事件调用一个 C Caller，用 Unit Delay 独立保存控制状态。Simscape 求解电气和机械状态。 |
 
 每个头文件说明参数类型。单元调用要求输入、状态与输出区分离。整机调用先检查返回码。只有 `PE_OK` 表示完成本拍，本拍也可能因故障而禁止输出。`PE_WAIT` 表示等待首帧，`PE_DUPLICATE` 不重复推进，`PE_REJECTED` 或 `PE_INVALID` 不得继续采用旧输出。
 
@@ -29,10 +29,10 @@
 
 打开 [PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 的 `Controller → PWM ISR`。每个独立 ISR 服务对应一个 C Caller。当前产品仅启用 PWM 控制中断。`PWM event` 每 100 μs 触发一次函数调用子系统（Function-Call Subsystem），其中只有一个 C Caller。速度分频、数据读写和积分提交由 C 语句确定。电路子步不推进控制拍。
 
-1. [pe_sim_pwm_isr](../A06_Simulation/Simulink/pe_sim_isr.c) 接收 11 路采样帧、电机序号、工况选项和拍初状态，返回 19 路控制结果、`Diag`、`Event`、下一拍状态和适配状态 `ok`。控制输出列序见 [pe_replay.h](../A06_Simulation/PC/pe_replay.h)。`ok` 表示入口完成处理，故障撤权由控制结果和事件标志反映。
-2. [主机服务](../A06_Simulation/PC/pe_isr_host.c) 按 ADC 改线顺序和旋变帧格式构造 `PeF28335Raw`。PC 专用 `pe_target_virtual_step` 和板端 `pe_target_io_step` 进入同一 [dispatch](../A00_Products/DTP/F28335/pe_target.c)，共用采集换算、校零、RTE、ASW 和退出复核。`PE_VIRTUAL_IO` 仅在主机库开启，允许虚拟负载使用测试给定。固件的本地命令保持禁用。原工程量帧入口 `pe_target_pwm_step` 用于 Ideal 对照。
+1. [pe_sim_pwm_isr](../A06_Simulation/Simulink/Sim_PWM_ISR.c) 接收 11 路采样帧、电机序号、工况选项和拍初状态，返回 19 路控制结果、`Diag`、`Event`、下一拍状态和适配状态 `ok`。控制输出列序见 [Drive_Replay.h](../A06_Simulation/PC/Drive_Replay.h)。`ok` 表示入口完成处理，故障撤权由控制结果和事件标志反映。
+2. [主机服务](../A06_Simulation/PC/PC_PWM_ISR.c) 按 ADC 改线顺序和旋变帧格式构造 `PeF28335Raw`。PC 专用 `pe_target_virtual_step` 和板端 `pe_target_io_step` 进入同一 [dispatch](../A00_Products/DTP/F28335/F28335_Target.c)，共用采集换算、校零、RTE、ASW 和退出复核。`PE_VIRTUAL_IO` 仅在主机库开启，允许虚拟负载使用测试给定。固件的本地命令保持禁用。原工程量帧入口 `pe_target_pwm_step` 用于 Ideal 对照。
 3. `ISR state` 的 Unit Delay 只在事件边界更新。每次从拍初快照计算下一份状态，整个实例使用同一份积分和任务计数器。4096 字节的主机缓冲区含编译时容量检查，仅在同一进程中回送。全零初态触发初始化。
-4. `Controller → Observation` 的示波器只读两组输出。[PeDriveCatalog](../A06_Simulation/Simulink/PeDriveCatalog.m) 从本次构建的 [C 枚举](../A06_Simulation/PC/pe_isr_host.h) 解析名称、单位和顺序，为 Selector 生成一基下标。[PeDriveDiag](../A06_Simulation/Simulink/PeDriveDiag.m) 按同一目录生成具名表。保存数据时保留表，避免跨版本按列号解码。
+4. `Controller → Observation` 的示波器只读两组输出。[PeDriveCatalog](../A06_Simulation/Simulink/PeDriveCatalog.m) 从本次构建的 [C 枚举](../A06_Simulation/PC/PC_PWM_ISR.h) 解析名称、单位和顺序，为 Selector 生成一基下标。[PeDriveDiag](../A06_Simulation/Simulink/PeDriveDiag.m) 按同一目录生成具名表。保存数据时保留表，避免跨版本按列号解码。
 
 | 观测端口 | 主要信号与读法 |
 |---|---|
@@ -45,7 +45,7 @@
 <a id="adc-calibration"></a>
 ## ADC 校正与故障观测
 
-[板级接口](../A00_Products/DTP/F28335/pe_target.h)默认使用同帧地线码与参考码。校正作用于十路信号，各电流传感器的工作零偏仍按八路整组确认。两种来源可独立选择。
+[板级接口](../A00_Products/DTP/F28335/F28335_Target.h)默认使用同帧地线码与参考码。校正作用于十路信号，各电流传感器的工作零偏仍按八路整组确认。两种来源可独立选择。
 
 | 零码 / 倍率 | `plant.adcCal` 示例 | `ADC_MANUAL` |
 |---|---|---:|
@@ -77,9 +77,9 @@
 
 `pe_drive_init` 使用 10000 个计数。`pe_target_init` 根据板级时钟和实际采样周期直接绑定 TBPRD，100 μs 对应 7500。两桥分别在启动时用单精度回读值 `(float)count / top` 二分查找合法的首末计数。任一桥无解时返回 `PE_INVALID`，锁存 `PE_F_CONFIG` 并保持禁止。例如闭区间 [0.10013, 0.10014] 在 7500 下仅有 751 可用，在 10000 下无解。周期与硬限在实例运行期间只读，变更需在停机禁止输出时重新初始化。每个 `PePwm` 增加四个 16 位值，调用方须重编并重新初始化，仿真须从全零状态启动。
 
-正常 PWM 请求经 `submit` 核对有效位、许可、版本、事件和通道配置后，[内部量化函数](../A01_BSW/pe_services.c)逐相检查原始 Duty，再按 `floorf(duty * top + 0.5f)` 取整并检查所属桥的整数闭区间。任一路失败，六路旧比较值全部保留并保持软件禁止。独立接口 `pe_pwm_compare` 自行检查外部请求、周期和桥配置，以直接相除核对取整结果。两条路径都只生成候选，GPIO 隔离、硬件端点和跳闸仍由驱动核对。
+正常 PWM 请求经 `submit` 核对有效位、许可、版本、事件和通道配置后，[内部量化函数](../A01_BSW/BSW_Service.c)逐相检查原始 Duty，再按 `floorf(duty * top + 0.5f)` 取整并检查所属桥的整数闭区间。任一路失败，六路旧比较值全部保留并保持软件禁止。独立接口 `pe_pwm_compare` 自行检查外部请求、周期和桥配置，以直接相除核对取整结果。两条路径都只生成候选，GPIO 隔离、硬件端点和跳闸仍由驱动核对。
 
-[公共数学常量](../A03_ControlLib/pe_math_const.h)统一提供单精度值。坐标变换保留直接除以 3 和 √3 的运算顺序。改乘单精度倒数可能改变最后一位，见[坐标往返及舍入用例](../A07_Tests/Unit/ControlLib/test_control.c)。
+[公共数学常量](../A03_ControlLib/Math_Const.h)统一提供单精度值。坐标变换保留直接除以 3 和 √3 的运算顺序。改乘单精度倒数可能改变最后一位，见[坐标往返及舍入用例](../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c)。
 
 1. 虚拟输入按 A、B、C、U、V、W 排列，低六位逐相标记有效性，电流取流入绕组的相峰值，单位 A。两个母线量单位 V。机械角用 rad，转速给定用 r/min，目标转矩为整机 N·m。时间戳为同源无符号微秒计数，真实间隔须小于一次回绕。
 2. 默认每 100 μs 一次采样。首个完整且确认禁止的样本作为第 0 拍。依次检查自检、固定零偏核验、待机与启动沿。可选自举按两桥生效回执开始计时，并等待退出回执。确认故障后先禁用，再检查原因、健康证据与新的授权复位沿。复位拍不启动。
@@ -95,7 +95,7 @@
 
 启动与换机时，`AswParam_Build` 校验电机、搜索点分母、两桥边界、时基、增益和派生值。只有整组成功才能获得运行资格。成功发布将实例、电机、活动版和派生版绑定。在下次受控发布或独占重建前，活动组只读。待机申请进入自举或运行时消费已有许可，正常同步拍和分阶段出口均不再联合校验参数。独立 `CtrlSw_Exec` 对外来状态与参数只配对一次，绑定不符报 `PE_F_CONFIG`，普通复位不能清除该故障。外部帧、命令、实时故障和最终请求仍按本拍检查。换机需停机、确认禁止并独占调用 `pe_motor_select`，清除调节历史后重等首帧。
 
-使用 [RAM 标定接口](../A05_RTE/pe_drive_rte.h) 时，先将 `PeCalibration` 清零，填写实例号、授权、递增请求号、活动基准版本以及本次操作的字段。
+使用 [RAM 标定接口](../A05_RTE/Drive_RTE.h) 时，先将 `PeCalibration` 清零，填写实例号、授权、递增请求号、活动基准版本以及本次操作的字段。
 
 1. 同一后台写者调用 `pe_cal_request` 冻结一个请求，返回 `PE_QUEUED` 后由 `pe_cal_idle` 在候选区校验和预计算。不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 `pe_calibrate` 合并这两步。
 2. `PE_EDIT` 编辑相电阻和四轴比例增益，`PE_DEFAULTS` 恢复默认，`PE_DISCARD` 放弃编辑。另发 `PE_APPLY` 才能在待机且确认禁止时采用。保存到 Flash 返回 `PE_UNSUPPORTED`。
@@ -112,7 +112,7 @@
 
 打开 [PECtrl_Platform.prj](../PECtrl_Platform.prj) 后，直接在 [PeDualHarness.slx](../A06_Simulation/Simulink/PeDualHarness.slx) 点击 **运行**。顶层包含 C99 控制器、给定、采样与记录，`Plant` 引用 [PeDualPlant.slx](../A06_Simulation/Simulink/PeDualPlant.slx)。电路和闭环接线都随工程保存。若以前运行过生成式算例，先关闭旧同名模型并离开旧结果目录。
 
-模型加载前，[InitPeDriveHost](../A06_Simulation/Simulink/InitPeDriveHost.m) 调用 [主机构建脚本](../A09_Tools/BuildPeDrive.ps1) 准备主机静态库、参数导出器和回放程序。Simulink 整机仿真目标编译 `pe_sim_isr.c`，通过工程相对路径链接静态库。修改 C 配置或控制器后，关闭并重新打开模型以更新依赖。模型工作区调用 [InitPeDrive](../A06_Simulation/Simulink/InitPeDrive.m) 校验快照，设置 `plant`、`motorId` 和 [激励序列](../A06_Simulation/Simulink/PeDriveStimulus.m) `stimulus`。默认采用第一台电机。无需在基础工作区预置变量。
+模型加载前，[InitPeDriveHost](../A06_Simulation/Simulink/InitPeDriveHost.m) 调用 [主机构建脚本](../A09_Tools/BuildPeDrive.ps1) 准备主机静态库、参数导出器和回放程序。Simulink 整机仿真目标编译 `Sim_PWM_ISR.c`，通过工程相对路径链接静态库。修改 C 配置或控制器后，关闭并重新打开模型以更新依赖。模型工作区调用 [InitPeDrive](../A06_Simulation/Simulink/InitPeDrive.m) 校验快照，设置 `plant`、`motorId` 和 [激励序列](../A06_Simulation/Simulink/PeDriveStimulus.m) `stimulus`。默认采用第一台电机。无需在基础工作区预置变量。
 
 **切换方法**　停仿后双击顶层 `Plant`，选择“逆变器模式”，确认后按 Ctrl+U，再开始仿真。封装参数 `BridgeMode` 控制 `Inverters` 内的 [Variant Subsystem](https://www.mathworks.com/help/simulink/slref/variantsubsystem.html) 选择。两桥同步切换，每次编译只接入一套功率级。工程顶层默认选择 `Switching`。切换后从初态重跑，不在运行中交接电路状态。
 
@@ -138,7 +138,7 @@
 
 ### 默认 F28335 采集与启动
 
-`InitPeDrive(1)` 默认开启 `rawIO` 和 `boardTiming`。仿真零时刻对齐第一过零中断，名义计时器读数为 100 μs。首个峰值锁存器预置静止无流状态。之后每次中断读取前 50 μs 峰值处锁存的电流及过零时刻的位置。测量取对应时刻前一物理子步。CMPA 由 [pe_pwm_compare_prepared](../A01_BSW/pe_services.c) 按 TBPRD 7500 量化，未生成新候选时保持上次候选值，初始为 3750。新值在中断后 100 μs 装载，作用中心在中断后 150 μs。配置见 [PWM 与采集驱动](../A01_BSW/Drivers/F28335/pe_f28335.c) 和 [中断外壳](../A01_BSW/Drivers/F28335/pe_main.c)。
+`InitPeDrive(1)` 默认开启 `rawIO` 和 `boardTiming`。仿真零时刻对齐第一过零中断，名义计时器读数为 100 μs。首个峰值锁存器预置静止无流状态。之后每次中断读取前 50 μs 峰值处锁存的电流及过零时刻的位置。测量取对应时刻前一物理子步。CMPA 由 [pe_pwm_compare_prepared](../A01_BSW/BSW_Service.c) 按 TBPRD 7500 量化，未生成新候选时保持上次候选值，初始为 3750。新值在中断后 100 μs 装载，作用中心在中断后 150 μs。配置见 [PWM 与采集驱动](../A01_BSW/Drivers/F28335/F28335_Drv.c) 和 [中断外壳](../A01_BSW/Drivers/F28335/F28335_Main.c)。
 
 - ADC 采用 0～3 V、12 位量化，按 Ib/Ia、Iu/Iv、Ic/Iw、Vdc1/Idc1、Idc2/Vdc2、地/参考排列。虚拟前端施加 5 码地偏移和八个不同的合成零点。母线电压取模型理想电源，母线电流按峰值时上管关闭与封锁续流估算，仅用于校零与观测。产品代码进行地和参考校正、范围检查及电流换算。
 - 旋变由机械角生成 12 位位置码，加安装零位 4025 并按整圈回绕。两段 12 位接收字由共用解帧函数提取位置字和帧尾故障。固件检查有效性、跨零差分、跳变与故障并换算机械角。
@@ -156,9 +156,9 @@
 
 ## 复现与判据
 
-打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元向量见 [test_control.c](../A07_Tests/Unit/ControlLib/test_control.c)，整机向量见 [test_drive.c](../A07_Tests/Integration/Drive/test_drive.c)。原有 Ideal 回放中两桥均为 10 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
+打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元向量见 [Test_Ctrl_Lib.c](../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c)，整机向量见 [Test_Drive_Ctrl.c](../A07_Tests/Integration/Drive/Test_Drive_Ctrl.c)。原有 Ideal 回放中两桥均为 10 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
 
-[TestPeDrive](../A06_Simulation/Simulink/TestPeDrive.m) 通过 `Simulink.SimulationInput` 临时覆盖模型变量和块参数，使用固定的 [PePlantProbe.slx](../A06_Simulation/Simulink/PePlantProbe.slx) 单独检查差模与机械负载。测试结束后保留顶层原有的模式与参数，在 `driveFolder` 中为每个闭环工况保存输入文本、PC 输出 CSV 和 MAT。MAT 中的 `D`、`E` 是具名诊断与事件表，`u`、`y` 是逐拍输入与控制输出，`shaft` 两列分别为机械角速度和电磁转矩，`p` 为工况参数，`err` 为回放最大绝对误差。也可在 MATLAB 外把每行 11 个空格分隔量送入 `pe_replay 1` 或 `pe_replay 2` 的标准输入，每行得到 19 个输出。字段顺序见 [pe_replay.h](../A06_Simulation/PC/pe_replay.h)。
+[TestPeDrive](../A06_Simulation/Simulink/TestPeDrive.m) 通过 `Simulink.SimulationInput` 临时覆盖模型变量和块参数，使用固定的 [PePlantProbe.slx](../A06_Simulation/Simulink/PePlantProbe.slx) 单独检查差模与机械负载。测试结束后保留顶层原有的模式与参数，在 `driveFolder` 中为每个闭环工况保存输入文本、PC 输出 CSV 和 MAT。MAT 中的 `D`、`E` 是具名诊断与事件表，`u`、`y` 是逐拍输入与控制输出，`shaft` 两列分别为机械角速度和电磁转矩，`p` 为工况参数，`err` 为回放最大绝对误差。也可在 MATLAB 外把每行 11 个空格分隔量送入 `pe_replay 1` 或 `pe_replay 2` 的标准输入，每行得到 19 个输出。字段顺序见 [Drive_Replay.h](../A06_Simulation/PC/Drive_Replay.h)。
 
 默认原始码工况共 2,603 拍，结果为 `raw_default.mat` 和带列名的 `raw_default.csv`。逐拍核对换算、校零、装载和任务顺序，逐子步重建载波及十二路门极。最后 100 拍分别检查共模交轴电流与转矩均值相对 2 A、1.2 N·m 的绝对误差小于 0.05 A、0.05 N·m，并单列电流范围。另测采集失效、旋变超时、旋变失信号、零偏越界和第 1,000 组校零后退出跳闸。后两项均要求整组偏置保持原值。另在 `adc/` 保存三种非默认校正模式的闭环记录，每种独立执行 2,208 拍，逐拍与 PC 回放比较并验证系数、十路电压和校零提交时序。
 
@@ -183,6 +183,6 @@
 
 开关模式另存 `pwm`、`phase`、`steps`、`deadUs` 和 `ticks`。步长从 `p.T/steps` 取得。脚本按控制输出独立重建谷值装载与连续开通窗口，逐个物理子步比对十二路门极，检查上下管互斥和反馈锁存时刻。
 
-原始码工况使用 `pe_replay <电机号> --raw <速度模式> 1 <跳闸拍> <母线1电压> <母线2电压> <丢样拍> <旋变超时拍> <失信号拍> <零偏异常拍>`。工程量工况使用 `pe_replay <电机号> --isr <速度模式> <过零中断> <跳闸拍>` 回放，两个模式开关用 0 或 1，故障拍用 -1 禁用。原始码模式还可在末尾追加 公共零码来源、增益来源、手动零码和手动倍率。两种来源均用 0 表示自动、1 表示手动。输出 `*.isr.csv` 共 174 列，依次为 19 列控制、76 列 Diag 和 79 列 Event。事件与标志要求完全相同，连续量最大绝对误差小于 1e-6。原 12 组另用直接 RTE 入口复核 19 路结果。[PC 集成测试](../A07_Tests/Integration/ISR/test_isr.c) 检查重复求值、交错实例和关闭观测后的控制输出。
+原始码工况使用 `pe_replay <电机号> --raw <速度模式> 1 <跳闸拍> <母线1电压> <母线2电压> <丢样拍> <旋变超时拍> <失信号拍> <零偏异常拍>`。工程量工况使用 `pe_replay <电机号> --isr <速度模式> <过零中断> <跳闸拍>` 回放，两个模式开关用 0 或 1，故障拍用 -1 禁用。原始码模式还可在末尾追加 公共零码来源、增益来源、手动零码和手动倍率。两种来源均用 0 表示自动、1 表示手动。输出 `*.isr.csv` 共 174 列，依次为 19 列控制、76 列 Diag 和 79 列 Event。事件与标志要求完全相同，连续量最大绝对误差小于 1e-6。原 12 组另用直接 RTE 入口复核 19 路结果。[PC 集成测试](../A07_Tests/Integration/ISR/Test_PWM_ISR.c) 检查重复求值、交错实例和关闭观测后的控制输出。
 
 PC 回放重用仿真采样，检查接口与时序一致性。平均开关无法解析载波纹波和死区。开关模式采用理想器件和离散时间网格，不包含真实驱动传播延迟、寄生参数或二极管反向恢复。测试不覆盖硬件关断、最坏执行时间、连续联合饱和或实机稳定裕量。

@@ -21,7 +21,7 @@ endfunction()
 pe_case(unknown_motor Integration "Config;FaultInjection" pe_export_motor unknown)
 set_tests_properties(unknown_motor PROPERTIES WILL_FAIL TRUE)
 
-pe_test_program(test_drive Integration/Drive/test_drive.c)
+pe_test_program(test_drive Integration/Drive/Test_Drive_Ctrl.c)
 target_link_libraries(test_drive PRIVATE pe_drive_pc)
 pe_case(trace       Integration "Drive;ASW;RTE;FaultInjection"     test_drive trace)
 pe_case(timing      Integration "Drive;RTE;FaultInjection"         test_drive timing)
@@ -40,20 +40,20 @@ pe_case(publication Integration "Drive;RTE;Config;FaultInjection"      test_driv
 pe_case(rate_update Integration "Drive;ASW;RTE;Config"                 test_drive rate_update)
 pe_case(dynamic_limits Integration "Drive;ASW;FaultInjection"            test_drive dynamic_limits)
 
-pe_test_program(test_target Integration/ISR/test_target.c)
+pe_test_program(test_target Integration/ISR/Test_F28335_Target.c)
 target_link_libraries(test_target PRIVATE pe_drive_pc)
 pe_case(f28335_dispatch Integration "ISR;RTE;F28335;FaultInjection" test_target)
 
-pe_test_program(test_isr Integration/ISR/test_isr.c
-    ../A06_Simulation/Simulink/pe_sim_isr.c)
+pe_test_program(test_isr Integration/ISR/Test_PWM_ISR.c
+    ../A06_Simulation/Simulink/Sim_PWM_ISR.c)
 target_include_directories(test_isr PRIVATE Vectors ../A06_Simulation/Simulink)
 target_link_libraries(test_isr PRIVATE pe_drive_pc)
 pe_case(pwm_isr         Integration "ISR;RTE;F28335;FaultInjection" test_isr)
 pe_case(pwm_raw_startup Integration "ISR;RTE;BSW;F28335"            test_isr raw)
 
 # 只有这个程序用寄存器替身编译真实的 F28335 驱动。
-pe_test_program(test_f28335 Integration/BSW/test_f28335.c
-    ../A01_BSW/Drivers/F28335/pe_f28335.c)
+pe_test_program(test_f28335 Integration/BSW/Test_F28335_Drv.c
+    ../A01_BSW/Drivers/F28335/F28335_Drv.c)
 target_include_directories(test_f28335 PRIVATE Mock/F28335 Vectors)
 target_link_libraries(test_f28335 PRIVATE pe_drive_pc)
 pe_case(f28335_acquisition Integration "BSW;F28335;ADC;FaultInjection"      test_f28335 acquisition)
@@ -70,7 +70,7 @@ pe_case(f28335_pwm         Integration "BSW;F28335;PWM;FaultInjection"      test
 pe_case(f28335_trips       Integration "BSW;F28335;PWM;FaultInjection"      test_f28335 trips)
 
 # 单元用例按被测库链接，不引入主机板卡、仿真 I/O 或寄存器替身。
-pe_test_program(test_control Unit/ControlLib/test_control.c)
+pe_test_program(test_control Unit/ControlLib/Test_Ctrl_Lib.c)
 target_link_libraries(test_control PRIVATE pe_control)
 pe_case(diagnostic Unit "ControlLib;FaultInjection"    test_control diagnostic)
 pe_case(signal     Unit "ControlLib;PI;FaultInjection" test_control signal)
@@ -80,17 +80,17 @@ pe_case(modulation_division Unit "ControlLib;FaultInjection" test_control modula
 pe_case(current    Unit "ControlLib;FaultInjection"    test_control current)
 pe_case(allocation Unit "ControlLib"                   test_control allocation)
 
-pe_test_program(test_pi Unit/ControlLib/test_pi.c)
+pe_test_program(test_pi Unit/ControlLib/Test_PI_Reg.c)
 target_link_libraries(test_pi PRIVATE pe_control)
 pe_case(pi      Unit "ControlLib;PI"                test_pi pi)
 pe_case(invalid Unit "ControlLib;PI;FaultInjection" test_pi invalid)
 
-pe_test_program(pe_tests Integration/RTE/test_pe.c)
+pe_test_program(pe_tests Integration/RTE/Test_Loop_RTE.c)
 target_link_libraries(pe_tests PRIVATE pe_rte pe_board_pc)
 pe_case(lifecycle   Integration "RTE;ASW;PI;FaultInjection" pe_tests lifecycle)
 pe_case(independent Integration "RTE;ASW;PI;FaultInjection" pe_tests independent)
 
-pe_test_program(test_adapter Unit/ASW/test_adapter.c)
+pe_test_program(test_adapter Unit/ASW/Test_Loop_Ctrl.c)
 target_link_libraries(test_adapter PRIVATE pe_asw)
 pe_case(adapter Unit "ASW;PI;FaultInjection" test_adapter)
 
@@ -98,7 +98,7 @@ foreach(plant IN ITEMS winding buck)
     pe_case(${plant} Integration "Plant;RTE;PI" pe_demo ${plant})
 endforeach()
 
-pe_test_program(test_services Unit/BSW/test_services.c)
+pe_test_program(test_services Unit/BSW/Test_BSW_Service.c)
 target_link_libraries(test_services PRIVATE pe_services)
 pe_case(bsw_adc Unit "BSW;ADC;FaultInjection" test_services adc)
 pe_case(bsw_pwm Unit "BSW;PWM;FaultInjection" test_services pwm)

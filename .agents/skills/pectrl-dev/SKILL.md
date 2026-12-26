@@ -29,7 +29,7 @@ description: 统筹 PECtrl_Platform 的跨阶段开发、验证和中断恢复�
 
 ### 通用 C 与 PC
 
-审阅 PI 用 edit 的 [impact.py](../pectrl-edit/scripts/impact.py)，检查源文件归属用 project 的 [inspect.ps1](../pectrl-project/scripts/inspect.ps1) 加 `-Target PC -Source A03_ControlLib/pe_pi.c`。若还要核对已有 PC 产物，用 build 的 [build.ps1](../pectrl-build/scripts/build.ps1) 加 `-Target PC -Mode check`。要求修复和回归时按原判据复现、修改、复验，`Regression` 入口已含配置和编译。共享 PI 另含四轴和整机隔离用例，仅选 PI 标签会漏测。
+审阅 PI 用 edit 的 [impact.py](../pectrl-edit/scripts/impact.py)，检查源文件归属用 project 的 [inspect.ps1](../pectrl-project/scripts/inspect.ps1) 加 `-Target PC -Source A03_ControlLib/PI_Reg.c`。若还要核对已有 PC 产物，用 build 的 [build.ps1](../pectrl-build/scripts/build.ps1) 加 `-Target PC -Mode check`。要求修复和回归时按原判据复现、修改、复验，`Regression` 入口已含配置和编译。共享 PI 另含四轴和整机隔离用例，仅选 PI 标签会漏测。
 
 ### 四轴电流环与整机回归
 

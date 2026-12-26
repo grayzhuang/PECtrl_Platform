@@ -24,27 +24,27 @@ foreach ($dir in 'A00_Products/DTP', 'A01_BSW', 'A03_ControlLib', 'A02_ASW', 'A0
     $flags += "--include_path=$(Join-Path $root $dir)"
 }
 $objects = @()
-foreach ($unit in 'A03_ControlLib/pe_pi.c', 'A02_ASW/pe_loop.c', 'A05_RTE/pe_rte.c',
-    'A03_ControlLib/pe_signal.c', 'A03_ControlLib/pe_fault.c', 'A03_ControlLib/pe_dtp.c',
-    'A03_ControlLib/pe_command.c', 'A00_Products/DTP/MtrParam.c', 'A00_Products/DTP/ProductConfig.c',
-    'A01_BSW/pe_services.c', 'A02_ASW/pe_drive.c', 'A02_ASW/pe_motor.c', 'A05_RTE/pe_drive_rte.c') {
+foreach ($unit in 'A03_ControlLib/PI_Reg.c', 'A02_ASW/Loop_Ctrl.c', 'A05_RTE/Loop_RTE.c',
+    'A03_ControlLib/Sig_Proc.c', 'A03_ControlLib/Flt_Diag.c', 'A03_ControlLib/DTP_Ctrl.c',
+    'A03_ControlLib/Cur_Cmd_Gen.c', 'A00_Products/DTP/Mtr_Param.c', 'A00_Products/DTP/Product_Cfg.c',
+    'A01_BSW/BSW_Service.c', 'A02_ASW/Drive_Ctrl.c', 'A02_ASW/Mtr_Ctrl.c', 'A05_RTE/Drive_RTE.c') {
     & $compiler @flags (Join-Path $root $unit)
     if ($LASTEXITCODE) { throw "$unit 编译失败。" }
     $obj = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($unit) + '.obj')
     if (-not (Test-Path -LiteralPath $obj -PathType Leaf)) { throw "缺少对象文件 $obj" }
     Write-Output $obj
-    if ($unit -notin 'A02_ASW/pe_loop.c','A05_RTE/pe_rte.c') { $objects += $obj }
+    if ($unit -notin 'A02_ASW/Loop_Ctrl.c','A05_RTE/Loop_RTE.c') { $objects += $obj }
 }
 if ($C2000WareRoot) {
     $layout = Join-Path $C2000WareRoot 'device_support/f2833x/common/cmd/F28335.cmd'
     $rts = Join-Path $CompilerRoot 'lib/rts2800_fpu32.lib'
     $map = Join-Path $dest 'link_dtp.map'
     $image = Join-Path $dest 'link_dtp.out'
-    & $compiler @flags (Join-Path $root 'A07_Tests/Target/F28335/link_dtp.c')
+    & $compiler @flags (Join-Path $root 'A07_Tests/Target/F28335/Test_DTP_Link.c')
     if ($LASTEXITCODE) { throw '链接探针编译失败。' }
     & $compiler --silicon_version=28 --float_support=fpu32 --abi=coffabi --run_linker --rom_model `
         --stack_size=0x380 "--map_file=$map" "--output_file=$image" `
-        (Join-Path $dest 'link_dtp.obj') @objects $layout $rts
+        (Join-Path $dest 'Test_DTP_Link.obj') @objects $layout $rts
     if ($LASTEXITCODE) { throw 'F28335 离线链接失败。' }
     $symbols = Get-Content -Raw -LiteralPath $map
     foreach ($symbol in '_pe_rte_fast_step','_CtrlSw_ExecActive','_CtrlSw_ParamValid',

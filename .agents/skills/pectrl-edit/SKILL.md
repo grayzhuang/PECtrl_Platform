@@ -29,10 +29,10 @@ python -B $impact --symbol pe_current_prepared
 
 | 改动对象 | 从哪里开始 | 要跟到哪里 |
 |---|---|---|
-| 通用 PI | [pe_pi.h](../../../A03_ControlLib/pe_pi.h)、[pe_pi.c](../../../A03_ControlLib/pe_pi.c) | 按 [PI 影响检查](references/pi.md) 区分 `pe_pi_step` 和 `PI_Axis_Calc` 的使用者，追踪状态与复位、多实例、端口和参考波形。 |
-| 双三相控制与调度 | [产品入口](../../../A00_Products/DTP/F28335/pe_target.c)、[RTE](../../../A05_RTE/pe_drive_rte.c)、[ASW](../../../A02_ASW/pe_drive.c) | 沿实际 ISR 路径核对首拍、分频、读点、状态提交和出口撤权。按影响检查单元、集成、模型和目标编译。 |
-| 电机与产品参数 | [MtrParam.c](../../../A00_Products/DTP/MtrParam.c)、[ProductConfig.c](../../../A00_Products/DTP/ProductConfig.c) 和选机入口 | 核对 Motor ID、单位、周期、派生参数和使用者。经[导出器](../../../A09_Tools/export_motor.c)验证对应主机快照，避免手改派生 JSON。 |
-| 模型与观测 | [固定顶层](../../../A06_Simulation/Simulink/PeDualHarness.slx)、[物理对象](../../../A06_Simulation/Simulink/PeDualPlant.slx)、[激励](../../../A06_Simulation/Simulink/PeDriveStimulus.m) 和 [ISR 适配器](../../../A06_Simulation/Simulink/pe_sim_isr.c) | 当前整机沿 `Controller/PWM ISR` 的唯一 `pe_sim_pwm_isr` 调用。观测变更由 [C 端口目录](../../../A06_Simulation/PC/pe_isr_host.h) 追到 [PeDriveCatalog](../../../A06_Simulation/Simulink/PeDriveCatalog.m)、Selector 和回放。核对列名、顺序、类型及单位，验证观测不改变控制结果。 |
+| 通用 PI | [PI_Reg.h](../../../A03_ControlLib/PI_Reg.h)、[PI_Reg.c](../../../A03_ControlLib/PI_Reg.c) | 按 [PI 影响检查](references/pi.md) 区分 `pe_pi_step` 和 `PI_Axis_Calc` 的使用者，追踪状态与复位、多实例、端口和参考波形。 |
+| 双三相控制与调度 | [产品入口](../../../A00_Products/DTP/F28335/F28335_Target.c)、[RTE](../../../A05_RTE/Drive_RTE.c)、[ASW](../../../A02_ASW/Drive_Ctrl.c) | 沿实际 ISR 路径核对首拍、分频、读点、状态提交和出口撤权。按影响检查单元、集成、模型和目标编译。 |
+| 电机与产品参数 | [Mtr_Param.c](../../../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../../../A00_Products/DTP/Product_Cfg.c) 和选机入口 | 核对 Motor ID、单位、周期、派生参数和使用者。经[导出器](../../../A09_Tools/Export_Mtr.c)验证对应主机快照，避免手改派生 JSON。 |
+| 模型与观测 | [固定顶层](../../../A06_Simulation/Simulink/PeDualHarness.slx)、[物理对象](../../../A06_Simulation/Simulink/PeDualPlant.slx)、[激励](../../../A06_Simulation/Simulink/PeDriveStimulus.m) 和 [ISR 适配器](../../../A06_Simulation/Simulink/Sim_PWM_ISR.c) | 当前整机沿 `Controller/PWM ISR` 的唯一 `pe_sim_pwm_isr` 调用。观测变更由 [C 端口目录](../../../A06_Simulation/PC/PC_PWM_ISR.h) 追到 [PeDriveCatalog](../../../A06_Simulation/Simulink/PeDriveCatalog.m)、Selector 和回放。核对列名、顺序、类型及单位，验证观测不改变控制结果。 |
 | 编译单元或工程清单 | [根 CMake](../../../CMakeLists.txt)、[模型子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)、[CCS 链接资源](../../../A00_Products/DTP/F28335/CCS/.project) 和 [构建选项](../../../A00_Products/DTP/F28335/CCS/.cproject) | 追踪各目标的源文件归属、包含路径与测试登记。修改受版本控制的正式来源，生成文件交给已有工具更新。 |
 
 ## 实施与交接

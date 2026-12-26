@@ -40,8 +40,8 @@ if ($ti) {
         $renew += Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($unit) + '.obj')
     }
     if ($Target -eq 'Probe') {
-        $inputs += Join-Path $root 'A07_Tests/Target/F28335/link_dtp.c'
-        $renew += "$dir/link_dtp.obj","$dir/link_dtp.out","$dir/link_dtp.map"
+        $inputs += Join-Path $root 'A07_Tests/Target/F28335/Test_DTP_Link.c'
+        $renew += "$dir/Test_DTP_Link.obj","$dir/link_dtp.out","$dir/link_dtp.map"
     }
     if ($run) {
         $compiler = & "$skills/pectrl-env/scripts/c28x.ps1" -Mode check -CompilerRoot $CompilerRoot

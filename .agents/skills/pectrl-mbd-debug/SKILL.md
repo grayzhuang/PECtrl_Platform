@@ -48,7 +48,7 @@ $mbd = './.agents/skills/pectrl-mbd-debug/scripts/mbd.ps1'
 & './.agents/skills/pectrl-mbd-debug/scripts/replay.ps1' -Samples $txt -Options '1 --isr 1 0 31' -Output $newCsv
 ```
 
-- 按[输入列定义](../../../A06_Simulation/PC/pe_replay.h)和[程序参数](../../../A00_Products/PC/pe_replay_main.c)核对原始帧。`--isr` 前是电机序号，之后依次为 `speedMode boardTiming exitTripAt`。`--raw` 在这三个参数后追加两路 `dc`、`adcMissAt rdcTimeoutAt rdcFaultAt badZeroAt` 和四个 `adcCal` 值。优先从原始 `p` 取值，缺少条件时不要猜。
+- 按[输入列定义](../../../A06_Simulation/PC/Drive_Replay.h)和[程序参数](../../../A00_Products/PC/Replay_Main.c)核对原始帧。`--isr` 前是电机序号，之后依次为 `speedMode boardTiming exitTripAt`。`--raw` 在这三个参数后追加两路 `dc`、`adcMissAt rdcTimeoutAt rdcFaultAt badZeroAt` 和四个 `adcCal` 值。优先从原始 `p` 取值，缺少条件时不要猜。
 - 原始码工况由主机用物理采样构造虚拟 ADC 和旋变帧。单独标明实测输入、仿真输入、仿真输出和 PC 输出。实测记录的解码、目标板时序、保护与下载由实机调试处理。本 Skill 不连接设备。
 
 ## 定位首个差异
@@ -57,6 +57,6 @@ $mbd = './.agents/skills/pectrl-mbd-debug/scripts/mbd.ps1'
 2. 按 `TestPeDrive.checkReplay`，`control` 第 7、16～18 列和全部事件量要求完全相等，其他列绝对误差达到 `1e-6` 即失配。`DIFF` 打印最早事件和该拍首个不同字段，随后返回失败。`first_fault` 单独报告首次非零故障。用 `-Event` 查看指定拍和相邻拍的四轴量。首拍没有前一拍时说明初态。
 3. 首先查 `MODE`、`FAULTS`、`LOOP_CALLED`。速度给定再核对 `SPEED_DUE/CALLED/UPDATED/VALID`、`SPEED_FBK` 与上拍 `SPEED_NOW`，在 `CMD_VALID` 时追溯 `CMD_EVENT`、`TORQUE_ORIGIN`、`TORQUE_HOLD` 和 `TORQUE_READ`。
 4. 同轴对照 `MD/MQ/DD/DQ` 的 `I_REF_*`、`I_FBK_*`、`U_RAW_*`、`U_FF_*`、`U_CMD_*`。结合 `LIMIT_MASK`、`UNRESOLVED`、`INTEGRATED` 比较 `INT_OLD_*`、`INT_CAND_*`、`INT_STATE_*` 和下一拍初值。候选值与拍末不同可能符合未提交条件。
-5. 查 `REQUEST`、`TRIP_EXIT`、`control(:,7)`、`CMP_*` 和 `LOAD_ID/LOAD_US`，再核对开关波形 `pwm` 与实际采样点 `phase`。当前 [Event 端口](../../../A06_Simulation/PC/pe_isr_host.h) 没有 `WRITTEN`、`ACCEPTED`，不得据请求或计划装载号断言已经写入和受理。回放一致而闭环偏离时，继续检查 ADC 原码、校零、位置、采样时刻、门极与[物理电路](../../../A08_Doc/DualThreePhase.md#simscape-electrical-物理电路)。
+5. 查 `REQUEST`、`TRIP_EXIT`、`control(:,7)`、`CMP_*` 和 `LOAD_ID/LOAD_US`，再核对开关波形 `pwm` 与实际采样点 `phase`。当前 [Event 端口](../../../A06_Simulation/PC/PC_PWM_ISR.h) 没有 `WRITTEN`、`ACCEPTED`，不得据请求或计划装载号断言已经写入和受理。回放一致而闭环偏离时，继续检查 ADC 原码、校零、位置、采样时刻、门极与[物理电路](../../../A08_Doc/DualThreePhase.md#simscape-electrical-物理电路)。
 
 报告复现命令、版本、输入来源、工况和结果路径。把首个异常及上一拍的预期、仿真值、PC 值和单位并列，标明预期依据。分开报告单工况观察、记录间一致性、本轮同输入回放和独立断言。没有独立判据时保留未验证项。仅默认原始码工况用最后 100 拍的交轴电流和转矩均值对照 2 A 与 1.2 N·m，绝对误差分别应小于 0.05 A 和 0.05 N·m。

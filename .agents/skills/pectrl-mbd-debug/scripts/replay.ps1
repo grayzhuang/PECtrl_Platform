@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #requires -Version 7.2
-# 同一入口可供 MATLAB 和只有 PC 工具链的检出使用。参数顺序见 pe_replay_main.c。
+# 同一入口可供 MATLAB 和只有 PC 工具链的检出使用。参数顺序见 Replay_Main.c。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Samples,

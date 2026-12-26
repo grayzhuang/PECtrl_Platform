@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parents[4]
 TREES = ("A00_Products", "A01_BSW", "A02_ASW", "A03_ControlLib", "A04_Interface",
          "A05_RTE", "A06_Simulation", "A07_Tests", "A09_Tools")
 PUBLIC, AXIS = "pe_pi_step", "PI_Axis_Calc"
-AXIS_HEADER = "A03_ControlLib/pe_pi_internal.h"
-PI, DTP = "A03_ControlLib/pe_pi.c", "A03_ControlLib/pe_dtp.c"
-LOOP, MOTOR = "A02_ASW/pe_loop.c", "A02_ASW/pe_motor.c"
-RTE_TEST, DRIVE_TEST = "A07_Tests/Integration/RTE/test_pe.c", "A07_Tests/Integration/Drive/test_drive.c"
+AXIS_HEADER = "A03_ControlLib/PI_Reg_Internal.h"
+PI, DTP = "A03_ControlLib/PI_Reg.c", "A03_ControlLib/DTP_Ctrl.c"
+LOOP, MOTOR = "A02_ASW/Loop_Ctrl.c", "A02_ASW/Mtr_Ctrl.c"
+RTE_TEST, DRIVE_TEST = "A07_Tests/Integration/RTE/Test_Loop_RTE.c", "A07_Tests/Integration/Drive/Test_Drive_Ctrl.c"
 CMAKE = "A07_Tests/CMakeLists.txt"
 IMPORTER = "A06_Simulation/Simulink/BuildPeLibrary.m"
 INPUTS = ["error", "kp", "ki_ts", "lower", "upper", "integral"]
@@ -150,7 +150,7 @@ def trace(graph, start, target, exclude):
 
 def check_paths(graph, result, review, use_axis):
     # 只指定需要经过的职责入口。中间函数和行号须来自实际函数体。
-    tick = ("A05_RTE/pe_rte.c", "pe_tick")
+    tick = ("A05_RTE/Loop_RTE.c", "pe_tick")
     run = (MOTOR, "MtrCtrl_Run")
     scalar = (PI, PUBLIC)
     terminal = (PI, AXIS) if use_axis else scalar
@@ -165,7 +165,7 @@ def check_paths(graph, result, review, use_axis):
         "current": (run, (MOTOR, "current_loop"), prepared, terminal),
         "current_ref": ((DTP, "pe_current_step"), (DTP, "pe_current_step_ref"), prepared, terminal),
         "independent": ((RTE_TEST, "two_channels"), tick),
-        "isolation": ((DRIVE_TEST, "isolation"), ("A05_RTE/pe_drive_rte.c", "pe_rte_fast_step"), run),
+        "isolation": ((DRIVE_TEST, "isolation"), ("A05_RTE/Drive_RTE.c", "pe_rte_fast_step"), run),
     }
     paths, sites = {}, {}
     for label, points in routes.items():
@@ -186,7 +186,7 @@ def check_paths(graph, result, review, use_axis):
 
 def check_pi(refs, review, use_axis):
     params = ["float " + name for name in INPUTS] + ["float *" + name for name in OUTPUTS]
-    signatures = [(PUBLIC, "A03_ControlLib/pe_pi.h")]
+    signatures = [(PUBLIC, "A03_ControlLib/PI_Reg.h")]
     if use_axis:
         signatures.append((AXIS, AXIS_HEADER))
     for name, header in signatures:
@@ -208,9 +208,9 @@ def check_pi(refs, review, use_axis):
 
     public = [r for r in refs[PUBLIC] if r["kind"] == "call"]
     for file, caller in ((LOOP, "pe_loop_step"), (MOTOR, "speed_step"),
-                         ("A07_Tests/Unit/ControlLib/test_pi.c", "pi_limits"),
-                         ("A07_Tests/Unit/ControlLib/test_pi.c", "bad_inputs"),
-                         ("A07_Tests/Unit/ControlLib/test_control.c", "signal")):
+                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "pi_limits"),
+                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "bad_inputs"),
+                         ("A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c", "signal")):
         if not any(r["file"] == file and r.get("caller") == caller for r in public):
             review.append(f"{file} 的 {caller} 未找到预期的 {PUBLIC} 直接调用")
     direct = [r for r in public if r["file"] == DTP and r.get("caller") == "pe_current_prepared"]
@@ -257,7 +257,7 @@ def check_mapping(files, result, review):
     result["mapping"] = {"file": importer, "argument_order": names}
     if names != INPUTS + OUTPUTS:
         review.append(f"{importer} 的 expected 参数顺序与 PI 约定不符")
-    for part in ("InterfaceHeaders='pe_pi.h'", "SourceFiles=fullfile(source,'pe_pi.c')",
+    for part in ("InterfaceHeaders='PI_Reg.h'", "SourceFiles=fullfile(source,'PI_Reg.c')",
                  "getFunctions(importer.ParseInfo,'pe_pi_step')", "isequal({args.Name},expected)",
                  "forindex=7:8", "args(index).Scope='Output'", "args(index).Size='1'",
                  "ReturnArgument.Label='valid'", "importer.import('Functions',{'pe_pi_step'})"):
@@ -356,7 +356,7 @@ def inspect(files, symbol=PUBLIC):
         result[AXIS] = refs[AXIS]
         # 只要共享轴实现留下任一标志，就检查完整声明、定义和两处调用，避免半迁移退回旧规则。
         use_axis = (AXIS_HEADER in files or any(r["kind"] != "matlab" for r in refs[AXIS])
-                    or any(re.search(r'(?m)^\s*#\s*include\s*[<"]pe_pi_internal\.h[>"]', files.get(f, ""))
+                    or any(re.search(r'(?m)^\s*#\s*include\s*[<"]PI_Reg_Internal\.h[>"]', files.get(f, ""))
                            for f in (PI, DTP)))
         result["pi_path"] = "shared_axis" if use_axis else "direct"
         check_pi(refs, review, use_axis)

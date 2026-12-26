@@ -31,14 +31,14 @@ try {
     }
 } finally { $zip.Dispose() }
 if ($plant -ne 'PeDualPlant' -or $preload -notmatch 'InitPeDriveHost\(' -or $initial -notmatch 'InitPeDrive\(' -or
-    $adapter -ne 'pe_sim_isr.c' -or $callers.Count -ne 1 -or $callers[0] -ne 'pe_sim_pwm_isr') {
+    $adapter -ne 'Sim_PWM_ISR.c' -or $callers.Count -ne 1 -or $callers[0] -ne 'pe_sim_pwm_isr') {
     throw '请核对固定顶层的 Plant 引用、加载回调、模型工作区、仿真源和唯一的 PWM C Caller。'
 }
 foreach ($path in "$root/PECtrl_Platform.prj","$src/$plant.slx","$src/$adapter","$src/InitPeDrive.m","$src/InitPeDriveHost.m") {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "固定模型依赖缺失 $path" }
 }
 # 沿用 CMakeLists.txt 中的四个文件及顺序，仅核对参数来源。逐字符校验由 InitPeDrive 执行。
-$hashes = foreach ($file in 'MtrParam.c','MtrParam.h','ProductConfig.c','ProductConfig.h') {
+$hashes = foreach ($file in 'Mtr_Param.c','Mtr_Param.h','Product_Cfg.c','Product_Cfg.h') {
     (Get-FileHash -LiteralPath "$root/A00_Products/DTP/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $revision = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($hashes -join ''))).ToLowerInvariant()

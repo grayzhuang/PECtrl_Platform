@@ -11,7 +11,7 @@
 | `event`、`sample` | `target.input.event`、`target.input.sample`。事件、有效采样和文件行号分别记录。 |
 | `time_us` | `raw.irq_us` 或 `irq_us`。外部记录换算到微秒时保留测量点定义。 |
 | `nominal_us` | `target.input.now_us`。名义控制时基，不用于证明中断耗时或外部波形对齐。 |
-| `faults`、`trip_phases` | `target.output.faults`、`target.trip_phases`。按[故障定义](../../../../A04_Interface/pe_drive_io.h)和板端相序解释。 |
+| `faults`、`trip_phases` | `target.output.faults`、`target.trip_phases`。按[故障定义](../../../../A04_Interface/Drive_IO.h)和板端相序解释。 |
 | `zero_count`、`zero_pending`、`zero_ready`、`zero_reason`、`zero_bad` | `target.zero.count`、`pending`、`ready`、`reason`、`bad_channels`，原变量均带 `target.zero.` 前缀。 |
 | `rdc_flags`、`spi_errors` | `target.rdc.fault`、`target.spi_errors`。旋变芯片低八位与板端诊断高位分别解释。 |
 | `adc_ready`、`adc_misses`、`reentries` | `raw.adc_ready`、`target.adc_misses`、`target.reentries`。后两项是累计计数。 |
@@ -38,8 +38,8 @@ python -B "$hw/trace.py" $record --source synthetic --event 2200
 
 - `first` 定位首次可见的故障、拒绝原因、坏通道、跳闸、旋变诊断、采集未就绪或非零异常累计计数。`last` 给出末条状态。`--event` 仅在唯一命中时生成 `selected`。若只有计数停滞或某个连续量偏离，需按原始记录与该工况判据另查。未识别的位保留十六进制值。
 - 默认期望相邻事件递增 1，支持 32 位事件号自然回绕。已知抽取步长时用 `--event-step`。`discontinuities` 合计事件间隔不符和实测时间不递增的次数，可能包括抽取、重复、时钟回绕、记录重启或丢失，不能直接换算成丢帧数。先确认时基和段落再分析相邻关系。
-- 当前 [PeZero](../../../../A00_Products/DTP/F28335/pe_target.h) 的八路掩码从低到高为 A、B、C、U、V、W、Idc1、Idc2。`PE_ZERO_INPUT` 还可能涉及母线电压或位置有效性，`bad_channels=0` 不能排除整帧被拒。`PE_ZERO_INTERRUPTED` 可能是其他故障后的追加标志，保留所有并发原因。
-- `count_incomplete` 只说明记录时尚未收满。`rejected_or_interrupted` 需结合拒绝位。`pending_review` 等待出口复核。`commit_unconfirmed` 表示计数已满但没有确认提交。`commit_interrupted` 还要求未就绪且有中断原因。`ready` 只说明软件记录就绪。`check_snapshot_or_version` 提示记录相互矛盾，先核对快照时点和固件。`insufficient_data` 表示字段不足。结合[实现](../../../../A00_Products/DTP/F28335/pe_target.c)核对 `pe_target_finish`，不要仅凭计数推断提交。
+- 当前 [PeZero](../../../../A00_Products/DTP/F28335/F28335_Target.h) 的八路掩码从低到高为 A、B、C、U、V、W、Idc1、Idc2。`PE_ZERO_INPUT` 还可能涉及母线电压或位置有效性，`bad_channels=0` 不能排除整帧被拒。`PE_ZERO_INTERRUPTED` 可能是其他故障后的追加标志，保留所有并发原因。
+- `count_incomplete` 只说明记录时尚未收满。`rejected_or_interrupted` 需结合拒绝位。`pending_review` 等待出口复核。`commit_unconfirmed` 表示计数已满但没有确认提交。`commit_interrupted` 还要求未就绪且有中断原因。`ready` 只说明软件记录就绪。`check_snapshot_or_version` 提示记录相互矛盾，先核对快照时点和固件。`insufficient_data` 表示字段不足。结合[实现](../../../../A00_Products/DTP/F28335/F28335_Target.c)核对 `pe_target_finish`，不要仅凭计数推断提交。
 
 ## 用共同触发点对齐示波记录
 
