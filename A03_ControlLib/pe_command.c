@@ -126,7 +126,6 @@ bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
     float imax = FLT_MAX, umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        if (!isfinite(b->dc) || b->dc <= b->dc_min) return false;
         const float u = b->dc*(b->duty.high - b->duty.low)/PE_SQRT3_F - b->reserve;
         if (!(u > 0 && u <= 1e18f)) return false;
         umax = fminf(umax, u);

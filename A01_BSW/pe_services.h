@@ -33,9 +33,14 @@ bool pe_adc_prepare(const PeAdcConfig *config, uint32_t version, PeAdcSetup *out
 bool pe_adc_current_window(const PeAdcBoard *board, float volts, uint16_t bit, PeAdcQuality *q);
 uint16_t pe_adc_decode(const PeAdcBoard *board, const PeAdcSetup *setup,
                        PeAdcData *frame, PeAdcQuality *q);
+/* 计数闭区间由最终周期与两桥 Duty 硬限确定。启动后只读，修改依赖须重新初始化。 */
+typedef struct {
+    uint16_t low[2], high[2];
+} PePwmBounds;
 typedef struct {
     uint16_t top, compare[6], written;
     bool inhibited, accepted;
+    PePwmBounds bounds;
 } PePwm;
 
 /* 异常不写出工程量。PWM 逻辑高有效，最近整数取整，需同时满足两桥区间。 */

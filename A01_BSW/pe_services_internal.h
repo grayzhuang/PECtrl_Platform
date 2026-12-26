@@ -4,8 +4,11 @@
 
 #include "pe_services.h"
 
-/* 仅供已核对活动版资格的 RTE 使用。静态桥区间已校验，六路请求仍须逐相复核。 */
-bool pe_pwm_compare_prepared(const PeActuation *request, const PeBridge bridge[2],
-                             uint16_t top, uint16_t compare[6]);
+/* 初始化独占调用。指针有效，静态区间已校验，任一桥无解时不发布。 */
+bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *out);
+
+/* submit 已准入 PWM。输入不重叠，初始化已绑定正周期和两桥边界。成功只写 compare。 */
+bool pe_pwm_compare_prepared(const PePhases *duty, const PeBridge bridge[2],
+                             PePwm *pwm);
 
 #endif

@@ -253,9 +253,12 @@ static PeStatus execute_control(PeDrive *s, const PeDriveParam *p, const PeDrive
                                 bool speed_due, PeDriveOutput *out, bool prepared)
 {
     static const PeDriveOutput empty = {0};
-    if (!out) return PE_INVALID;
+    /* 同步路径的对象与身份由 admit 保证。独立入口仍须清空无效输出。 */
+    if (!prepared && (!out || !s || !p || !in || !s->instance || !p->version)) {
+        if (out) *out = empty;
+        return PE_INVALID;
+    }
     *out = empty;
-    if (!s || !p || !in || !s->instance || !p->version) return PE_INVALID;
     const float old_rpm = s->motion.rpm.value;
     const bool healthy = CtrlSw_Check(s, p, in, out);
     CtrlSw_State(s, p, in, healthy, out);

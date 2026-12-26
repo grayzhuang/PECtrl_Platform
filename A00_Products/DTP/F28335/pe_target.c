@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_target.h"
+#include "pe_drive_rte_internal.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -35,14 +36,14 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
     if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ ||
         (config->period_us * PE_SYSCLK_MHZ) % 2UL) {
-        pe_drive_init(&t->rte, NULL, 1, 0, 1);
+        pe_drive_init_top(&t->rte, NULL, 1, 0, 1, 0);
         return PE_INVALID;
     }
     PeDriveConfig board = *config;
     if (!board.startup_timeout_us) board.startup_timeout_us = PE_STARTUP_LIMIT_US;
-    if (pe_drive_init(&t->rte, &board, 1, 0, 1) != PE_OK) return PE_INVALID;
-    t->tbprd = (uint16_t)(config->period_us * PE_SYSCLK_MHZ / 2UL);
-    t->rte.pwm.top = t->tbprd;
+    const uint16_t top = (uint16_t)(board.period_us * PE_SYSCLK_MHZ / 2UL);
+    if (pe_drive_init_top(&t->rte, &board, 1, 0, 1, top) != PE_OK) return PE_INVALID;
+    t->tbprd = top;
     t->status = PE_WAIT;
     return PE_OK;
 }

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_test.h"
-#include "pe_services.h"
+#include "pe_services_internal.h"
 
 /* 对照零点和两端码值。拒绝时保留调用方原值。 */
 static int adc(void)
@@ -43,10 +43,114 @@ static int pwm(void)
     return 0;
 }
 
+/* 直接枚举单精度商，避免原值检查掩盖整数边界错误。 */
+static int pwm_bounds(void)
+{
+    static const struct {
+        uint16_t top;
+        PeRange duty;
+        uint16_t first, last; /* 反序表示空集 */
+    } cases[] = {
+        {1,{0,1},0,1}, {65535,{0,1},0,65535},
+        {100,{0.1f,0.9f},10,90}, {100,{0.2f,0.8f},20,80},
+        {7500,{0.1f,0.9f},750,6750}, {7500,{0.2f,0.8f},1500,6000},
+        {7500,{0.10013f,0.10014f},751,751}, {7500,{0.1001f,0.10011f},1,0},
+        {7500,{0.1f,0.10008f},750,750},
+        {10000,{0.1f,0.9f},1000,9000}, {10000,{0.2f,0.8f},2000,8000},
+        {10000,{0.10013f,0.10014f},1,0}, {10000,{0.1001f,0.10011f},1001,1001},
+        {65475,{0.1f,0.9f},6548,58927}
+    };
+    const PeBridge full = {10,1,3,0,{0,1}};
+    PeBridge b[2] = {full,full};
+    const PePwmBounds old = {{11,22},{33,44}};
+    PePwmBounds t = old;
+    CHECK(!pe_pwm_bounds_prepare(b,0,&t) && !memcmp(&t,&old,sizeof t));
+    for (unsigned i=0; i<sizeof cases/sizeof cases[0]; ++i) {
+        const uint16_t top=cases[i].top;
+        const PeRange d=cases[i].duty;
+        const bool valid=cases[i].first<=cases[i].last;
+        for (int j=0; j<2; ++j) {
+            b[j].duty=d;
+            t=old;
+            CHECK(pe_pwm_bounds_prepare(b,top,&t)==valid);
+            if (valid) {
+                CHECK(t.low[j]==cases[i].first && t.high[j]==cases[i].last);
+                CHECK(t.low[1-j]==0 && t.high[1-j]==top);
+            } else CHECK(!memcmp(&t,&old,sizeof t));
+            for (uint32_t n=0; n<=top; ++n) {
+                const float q=(float)n/top;
+                CHECK((q>=d.low && q<=d.high)==(valid && n>=t.low[j] && n<=t.high[j]));
+            }
+            b[j]=full;
+        }
+    }
+    return 0;
+}
+
+/* 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。 */
+static int pwm_quantization(void)
+{
+    PeBridge b[2]={{10,1,3,0,{0.1f,0.9f}}, {10,1,3,0,{0.2f,0.8f}}};
+    const PeActuation good={.gate=PE_GATE_PWM, .valid=true, .permit=true,
+        .duty={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}}};
+    const uint16_t old[6]={11,22,33,44,55,66};
+    PePwm p={.top=7500};
+    uint16_t direct[6];
+    CHECK(pe_pwm_bounds_prepare(b,p.top,&p.bounds));
+    for (int i=0; i<6; ++i) {
+        const PeRange d=b[i>=3].duty;
+        const float x[]={d.low,d.high,nextafterf(d.low,1),nextafterf(d.high,0),
+                         nextafterf(d.low,0),nextafterf(d.high,1),NAN,INFINITY,-INFINITY};
+        for (int k=0; k<13; ++k) {
+            PeActuation a=good;
+            if (k<9) a.duty.x[i]=x[k];
+            else if (k==9) a.valid=false;
+            else if (k==10) a.permit=false;
+            else a.gate=k==11 ? PE_GATE_OFF : PE_GATE_BOOT;
+            memcpy(direct,old,sizeof old);
+            memcpy(p.compare,old,sizeof old);
+            CHECK(pe_pwm_compare(&a,b,p.top,direct)==(k<4));
+            /* 模式和许可由 submit 判定，内核只接收六相原值。 */
+            if (k<9) CHECK(pe_pwm_compare_prepared(&a.duty,b,&p)==(k<4));
+            CHECK(!memcmp(direct,p.compare,sizeof direct));
+            if (k>=4) CHECK(!memcmp(direct,old,sizeof old));
+            else CHECK(direct[i]==(k%2 ? p.bounds.high[i>=3] : p.bounds.low[i>=3]));
+        }
+    }
+    PeActuation a=good;
+    const float half[]={nextafterf(0.125f,0),0.125f,nextafterf(0.125f,1)};
+    const uint16_t values[2][3]={{12,13,13},{937,938,938}};
+    for (int j=0; j<2; ++j) {
+        p.top=j ? 7500 : 100;
+        CHECK(pe_pwm_bounds_prepare(b,p.top,&p.bounds));
+        for (int k=0; k<3; ++k) {
+            a.duty.x[2]=half[k];
+            CHECK(pe_pwm_compare(&a,b,p.top,direct) && direct[2]==values[j][k]);
+            CHECK(pe_pwm_compare_prepared(&a.duty,b,&p) && !memcmp(direct,p.compare,sizeof direct));
+        }
+    }
+    /* W 原值合法，751/7500 却高于上界。 */
+    b[1].duty=(PeRange){0.1f,0.10008f};
+    a.duty.x[3]=a.duty.x[4]=0.1f;
+    a.duty.x[5]=b[1].duty.high;
+    CHECK(pe_pwm_bounds_prepare(b,p.top,&p.bounds));
+    memcpy(direct,old,sizeof old);
+    memcpy(p.compare,old,sizeof old);
+    CHECK(!pe_pwm_compare(&a,b,p.top,direct) && !memcmp(direct,old,sizeof old));
+    CHECK(!pe_pwm_compare_prepared(&a.duty,b,&p) && !memcmp(p.compare,old,sizeof old));
+    CHECK(!pe_pwm_compare(NULL,b,100,direct) && !pe_pwm_compare(&good,NULL,100,direct));
+    CHECK(!pe_pwm_compare(&good,b,0,direct) && !pe_pwm_compare(&good,b,100,NULL));
+    b[1].duty=(PeRange){0.8f,0.2f};
+    CHECK(!pe_pwm_compare(&good,b,100,direct) && !memcmp(direct,old,sizeof old));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
     if (!strcmp(argv[1], "adc")) return adc();
     if (!strcmp(argv[1], "pwm")) return pwm();
+    if (!strcmp(argv[1], "bounds")) return pwm_bounds();
+    if (!strcmp(argv[1], "quantization")) return pwm_quantization();
     return 2;
 }

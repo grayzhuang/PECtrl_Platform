@@ -105,7 +105,6 @@ bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2], PeM
     m.scale = 1;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        if (!isfinite(b->dc) || b->dc <= b->dc_min) return false;
         const float *v = voltage->x + 3*j;
         float high = v[0], low = v[0];
         for (int i = 0; i < 3; ++i) {

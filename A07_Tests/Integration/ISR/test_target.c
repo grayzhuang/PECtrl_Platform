@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_target.h"
 #include "pe_drive_pc.h"
+#include "pe_services_internal.h"
 #include "pe_test.h"
 
 static int clock_limits(void)
@@ -11,6 +12,7 @@ static int clock_limits(void)
     c.period_us = 873;
     c.command_us = 10000;
     CHECK(pe_target_init(&t, &c) == PE_OK && t.tbprd == 65475U);
+    CHECK(t.rte.pwm.bounds.low[0]==6548 && t.rte.pwm.bounds.high[0]==58927);
     c.period_us = 874;
     CHECK(pe_target_init(&t, &c) == PE_INVALID && !t.rte.initialized && t.tbprd == 0);
     CHECK(t.rte.pwm.inhibited && t.rte.drive.latched == PE_F_CONFIG);
@@ -19,6 +21,53 @@ static int clock_limits(void)
     CHECK(pe_target_init(&t, &c) == PE_INVALID);
     c.period_us = 0;
     CHECK(pe_target_init(&t, &c) == PE_INVALID);
+    return 0;
+}
+
+/* 同一窄区间在两种计数周期下恰有一方可用，防止按默认周期提前判空。 */
+static int pwm_periods(void)
+{
+    PeTarget t;
+    PeDriveRte r;
+    PeDriveConfig c=ProductConfig_Default();
+    for (int j=0; j<2; ++j) {
+        c=ProductConfig_Default();
+        c.bridge[j].duty=(PeRange){0.10013f,0.10014f};
+        CHECK(pe_target_init(&t,&c)==PE_OK && t.tbprd==7500);
+        CHECK(t.rte.pwm.bounds.low[j]==751 && t.rte.pwm.bounds.high[j]==751);
+        CHECK(pe_drive_init(&r,&c,2,0,1)==PE_INVALID && !r.initialized);
+        CHECK(r.drive.latched==PE_F_CONFIG && r.pwm.inhibited && !r.drive.param.valid);
+        c.bridge[j].duty=(PeRange){0.1001f,0.10011f};
+        CHECK(pe_drive_init(&r,&c,2,0,1)==PE_OK && r.pwm.top==10000);
+        CHECK(r.pwm.bounds.low[j]==1001 && r.pwm.bounds.high[j]==1001);
+        CHECK(pe_target_init(&t,&c)==PE_INVALID && !t.rte.initialized && !t.tbprd);
+        CHECK(t.rte.drive.latched==PE_F_CONFIG && t.rte.pwm.inhibited && !t.rte.drive.param.valid);
+        CHECK(r.pwm.bounds.low[j]==1001 && r.pwm.bounds.high[j]==1001);
+    }
+    c=ProductConfig_Default();
+    c.bridge[0].duty=(PeRange){0.2f,0.8f};
+    CHECK(pe_drive_init(&r,&c,2,0,1)==PE_OK);
+    c.bridge[0].duty=c.bridge[1].duty;
+    c.bridge[1].duty=(PeRange){0.2f,0.8f};
+    CHECK(pe_target_init(&t,&c)==PE_OK);
+    CHECK(t.rte.pwm.bounds.low[0]==750 && t.rte.pwm.bounds.low[1]==1500);
+    CHECK(r.pwm.bounds.low[0]==2000 && r.pwm.bounds.low[1]==1000);
+    PePhases d={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}};
+    CHECK(pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
+    CHECK(t.rte.pwm.compare[0]==3750 && r.pwm.compare[0]==5000);
+    d.x[0]=0.125f;
+    CHECK(!pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(t.rte.pwm.compare[0]==938 && r.pwm.compare[0]==5000);
+    d.x[0]=0.5f;
+    d.x[5]=0.125f;
+    CHECK(!pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
+    c.period_us=200;
+    CHECK(pe_target_init(&t,&c)==PE_OK && t.tbprd==15000);
+    CHECK(t.rte.pwm.bounds.low[1]==3000 && r.pwm.bounds.low[1]==1000);
+    CHECK(r.pwm.compare[5]==1250 && r.pwm.top==10000);
     return 0;
 }
 
@@ -76,6 +125,7 @@ static int dispatch(void)
 int main(void)
 {
     CHECK(!clock_limits());
+    CHECK(!pwm_periods());
     CHECK(!wait_and_trip());
     CHECK(!dispatch());
     return 0;

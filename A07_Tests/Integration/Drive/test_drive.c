@@ -644,11 +644,70 @@ static int dynamic_limits(void)
     return 0;
 }
 
+/* 从同一份已完成 ASW 的快照分别撤销许可、切换模式或破坏单相原值。 */
+static int pwm_permission(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(!startup(&r,&o,1));
+    const uint16_t old[6]={11,22,33,44,55,66};
+    PeDriveInput in=frame(&r,4), prepared;
+    PeWindowState w=pe_pc_window(&in);
+    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
+    CHECK(o.request.gate==PE_GATE_PWM && o.request.valid && o.request.permit);
+    for (int i=0; i<10; ++i) {
+        PeDriveRte b=r;
+        PeDriveOutput q=o;
+        memcpy(b.pwm.compare,old,sizeof old);
+        if (i==0) q.request.valid=false;
+        else if (i==1) q.request.permit=false;
+        else if (i==2) q.request.gate=PE_GATE_OFF;
+        else if (i==3) q.request.gate=PE_GATE_BOOT; /* 正常有效位与自举矛盾 */
+        else q.request.duty.x[i-4]=nextafterf(0.1f,0);
+        CHECK(pe_rte_finish(&b,&prepared,&w,&q,PE_OK)==PE_OK);
+        CHECK(q.faults==(i==2 ? 0U : PE_F_DRIVER));
+        CHECK(!b.pwm.accepted && b.pwm.inhibited && !b.submissions && !b.pwm.written);
+        CHECK(!memcmp(b.pwm.compare,old,sizeof old));
+    }
+    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK && r.pwm.accepted && r.submissions==1);
+    CHECK(CtrlSw_Exec(NULL,&r.active,&in,false,&o)==PE_INVALID && !o.request.valid);
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,NULL)==PE_INVALID);
+    CHECK(!CurCmdGen_Exec(NULL,&in,o.motion,&r.drive.speed,&o.command) && !o.command.valid);
+    CHECK(!CurCmdGen_Exec(&r.active,&in,o.motion,&r.drive.speed,NULL));
+    return 0;
+}
+
+/* 17 码、100 µs。把除法改为乘预存倒数会改变单精度末位和低通首值。 */
+static int motion_division(void)
+{
+    const PeDriveConfig c=ProductConfig_Default();
+    PeDriveParam p;
+    CHECK(AswParam_Build(&c,1,&p));
+    const float gap=17.0f*(PE_TAU_F/4096.0f);
+    const float inverse=1.0f/p.period;
+    CHECK(gap*inverse==260.7767333984375f);
+    for (int sign=-1; sign<=1; sign+=2) {
+        PeMotionState history={0};
+        PeMotion m;
+        const float start=sign>0 ? 0 : gap, end=sign>0 ? gap : 0;
+        CHECK(MotionFbk_Upd(&history,&p,start,UINT32_MAX-49U,&m) && !m.ready);
+        CHECK(MotionFbk_Upd(&history,&p,end,50,&m) && m.ready);
+        CHECK(m.omega==sign*260.776763916015625f*p.machine.pairs);
+        CHECK(m.rpm==sign*2490.234619140625f);
+        CHECK(!MotionFbk_Upd(&history,&p,end,50,&m));
+        CHECK(MotionFbk_Upd(&history,&p,end,150,&m) && m.ready && m.omega==0);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc!=2) return 2;
     if (!strcmp(argv[1],"trace")) return trace();
     if (!strcmp(argv[1],"timing")) return timing();
+    if (!strcmp(argv[1],"motion_division")) return motion_division();
+    if (!strcmp(argv[1],"pwm_permission")) return pwm_permission();
     if (!strcmp(argv[1],"admission")) return admission();
     if (!strcmp(argv[1],"commands")) return commands();
     if (!strcmp(argv[1],"electrical")) return electrical();

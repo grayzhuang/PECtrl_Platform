@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "pe_drive_rte.h"
+#include "pe_drive_rte_internal.h"
 #include "pe_drive_internal.h"
 #include "pe_services_internal.h"
 #include <math.h>
@@ -8,17 +8,24 @@
 PeStatus pe_drive_init(PeDriveRte *r, const PeDriveConfig *c,
                        uint32_t instance, uint32_t now, uint32_t clock)
 {
+    return pe_drive_init_top(r, c, instance, now, clock, 10000U);
+}
+
+PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
+                           uint32_t now, uint32_t clock, uint16_t top)
+{
     if (!r) return PE_INVALID;
     const PeDriveConfig config = c ? *c : (PeDriveConfig){.motor = MTR_NONE};
     static const PeDriveRte initial = {.initialized = false};
     *r = initial;
     r->pwm.inhibited = true;
-    r->pwm.top = 10000;
     if (!clock || !AswParam_Build(&config, 1, &r->active) ||
+        !pe_pwm_bounds_prepare(r->active.config.bridge, top, &r->pwm.bounds) ||
         CtrlSw_Init(&r->drive, instance, &r->active) != PE_OK) {
         r->drive.latched = PE_F_CONFIG;
         return PE_INVALID;
     }
+    r->pwm.top = top;
     r->cal.pending = r->active;
     r->start_us = now;
     r->clock = clock;
@@ -202,7 +209,8 @@ static uint32_t submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowStat
     if (window->available_mask != 63) return PE_F_DRIVER;
     if (a->gate == PE_GATE_PWM) {
         if (a->clock != window->clock || a->load_id != window->load_id) return PE_F_DEADLINE;
-        if (!pe_pwm_compare_prepared(a, r->active.config.bridge, pwm->top, pwm->compare))
+        if (!a->valid || !a->permit ||
+            !pe_pwm_compare_prepared(&a->duty, r->active.config.bridge, pwm))
             return PE_F_DRIVER;
         if (window->write) {
             const uint32_t cause = window->write(pwm->compare, &pwm->written);

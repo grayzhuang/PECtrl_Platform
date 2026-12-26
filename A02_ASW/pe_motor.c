@@ -18,8 +18,10 @@ bool MotionFbk_Upd(PeMotionState *s, const PeDriveParam *p, float mechanical,
         if (delta > PE_PI_F) delta -= PE_TAU_F;
         if (delta < -PE_PI_F) delta += PE_TAU_F;
         if (elapsed != p->config.period_us || fabsf(delta) > p->config.max_step) return false;
-        value.omega = delta/p->period*p->machine.pairs;
-        PeScalar rpm = pe_lpf_step(delta/p->period*PE_RAD_S_TO_RPM_F, p->alpha, &s->rpm);
+        /* 两个消费者共用本拍机械角速度，乘周期倒数会改变单精度舍入。 */
+        const float mechanical_speed = delta/p->period;
+        value.omega = mechanical_speed*p->machine.pairs;
+        PeScalar rpm = pe_lpf_step(mechanical_speed*PE_RAD_S_TO_RPM_F, p->alpha, &s->rpm);
         if (!rpm.valid || !isfinite(value.omega)) return false;
         value.rpm = rpm.value;
         value.ready = true;
@@ -129,9 +131,8 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
                             PeSpeed *s, PeCurrentCommand *out, const PeRange *prepared)
 {
     static const PeCurrentCommand empty = {0};
-    if (!out) return false;
     *out = empty;
-    if (!p || !in || !s || !motion.ready || !in->command.valid ||
+    if ((!prepared && (!p || !in || !s)) || !motion.ready || !in->command.valid ||
         !in->instance || !in->command.owner || in->version != p->version ||
         in->bus_mask != 3 || in->now_us - in->command.time_us >= p->config.command_us)
         return false;
@@ -176,7 +177,7 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
 bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion motion,
                     PeSpeed *s, PeCurrentCommand *out)
 {
-    return current_command(p, in, motion, s, out, NULL);
+    return out && current_command(p, in, motion, s, out, NULL);
 }
 
 bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,

@@ -153,6 +153,45 @@ static int modulation(void)
     return 0;
 }
 
+/* 先乘后除的边界判定。倒数只在本测试中作非等价反例。 */
+static int modulation_division(void)
+{
+    const float dc[]={9,26,300,3,23};
+    const float amp[]={4,11,155,3,21};
+    const float initial[]={0.899999976f,0.945454538f,0.774193525f};
+    PeBridge b[2]={ten,ten};
+    for (int i=0; i<5; ++i) {
+        b[0].dc=b[1].dc=dc[i];
+        b[0].duty=b[1].duty=i==3 ? (PeRange){0.15f,0.85f} : ten.duty;
+        const PePhases v={{amp[i],0,-amp[i],0,0,0}};
+        PeModulation m={.scale=-1, .duty={{11,22,33,44,55,66}}};
+        CHECK(pe_modulate(&v,b,&m)==(i<3));
+        if (i>=3) {
+            CHECK(m.scale==-1 && m.duty.x[0]==11 && m.duty.x[5]==66);
+            continue;
+        }
+        CHECK(m.first==initial[i] && m.limiting==1 && m.corrected==(i==2));
+        if (i==2) {
+            CHECK(m.scale==0.774193466f && m.duty.x[2]==0.100000054f);
+        } else {
+            const float inv=1.0f/dc[i];
+            CHECK(m.first==m.scale && m.duty.x[2]==0.100000024f);
+            CHECK(0.5f-(m.first*amp[i])*inv==0.099999994f);
+            const float retry=0.5f-(nextafterf(m.first,0)*amp[i])*inv;
+            CHECK((retry>=0.1f)==(i==0));
+        }
+    }
+    b[0]=b[1]=ten;
+    const PePhases v={{0}};
+    PeModulation m;
+    CHECK(pe_modulate(&v,b,&m) && m.scale==1 && !m.corrected && m.limiting==0);
+    b[1].dc=b[1].dc_min;
+    CHECK(!pe_modulate(&v,b,&m));
+    b[1].dc=NAN;
+    CHECK(!pe_modulate(&v,b,&m));
+    return 0;
+}
+
 static int current(void)
 {
     PeAxes ff, zero = {{0}}, fb = {{-1,2,1,-2}};
@@ -247,6 +286,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1],"signal")) return signal();
     if (!strcmp(argv[1],"transform")) return transform();
     if (!strcmp(argv[1],"modulation")) return modulation();
+    if (!strcmp(argv[1],"modulation_division")) return modulation_division();
     if (!strcmp(argv[1],"current")) return current();
     if (!strcmp(argv[1],"allocation")) return allocation();
     return 2;
