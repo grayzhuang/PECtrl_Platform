@@ -175,6 +175,20 @@ $ccs = './.agents/skills/ccs-debug/scripts/ccs.ps1'
 
 ### 在 Codex 中使用 CCS MCP（可选）
 
+跨阶段任务可用 [`$pectrl-dev`](.agents/skills/pectrl-dev/SKILL.md) 选择步骤、核对结果并从中断处继续。例如，“只读检查 PI 接口和 PC 工程归属，判断现有产物能否证明本次改动已验证”。主控按需使用下列 Skill，单项任务也可直接指定对应入口。
+
+项目级 [`$pectrl-env`](.agents/skills/pectrl-env/SKILL.md) 默认只读检查开发环境。MATLAB 会话不可用时自动转用批处理查询。要求用 `setup` 配置本机时，Skill 会匹配 C28x 编译器、补齐当前用户缺失的 `C2000_CGT_ROOT`，并按需配置 CCS 工程路径变量。
+
+用 [`$pectrl-edit`](.agents/skills/pectrl-edit/SKILL.md) 审阅或修改 C 接口、控制实现、产品参数和模型映射。例如，审阅通用 PI 接口时，可同时核对 C 调用方、Simulink C Caller 端口和多实例测试。只读审阅不会生成模型或触发构建。
+
+用 [`$pectrl-project`](.agents/skills/pectrl-project/SKILL.md) 核对 PC、Simulink 主机和 CCS 工程。默认只读检查源文件归属、已有配置和模型依赖。例如，新增 C 文件后可指定目标和文件名，检查是否漏编。仅要求生成工程时，使用 `configure`，编译与测试由各目标的构建入口执行。
+
+用 [`$pectrl-build`](.agents/skills/pectrl-build/SKILL.md) 编译 PC 程序和 Simulink 主机依赖、运行 PC 回归、编译 C28x 对象或链接离线探针。也可检查已有产物、预检 CCS 构建条件和跟踪 RAM 构建任务。检查历史结果时使用 `check`，不会触发编译或下载。
+
+用 [`$pectrl-mbd-debug`](.agents/skills/pectrl-mbd-debug/SKILL.md) 只读检查已有仿真记录、用相同输入做 PC 回放、复现双三相单工况或运行 `TestPeDrive()` 完整回归。可按 `EVENT` 查看首个差异及相邻拍的四轴 PI、虚拟采集与 PWM 许可。整个过程无需连接目标板。
+
+用 [`$pectrl-hw-debug`](.agents/skills/pectrl-hw-debug/SKILL.md) 离线分析板端记录，检查校零、旋变和跳闸证据，并按共同触发点对齐示波器波形。只有获准在线观测时，才通过 `ccs-debug` 核对现有会话、内核和指定变量。当前 F28335 RAM 示例和离线链接探针均禁止下载到设备。
+
 [项目级 ccs-debug Skill](.agents/skills/ccs-debug/SKILL.md) 让 Codex 根据任务调用同一套 CLI。可直接说“查看当前 CCS 工程和活动调试会话”，也可用 `$ccs-debug` 显式指定。无需在 Codex 的用户级或项目级配置中注册 CCS 服务。加载 Skill 本身不会启动代理。
 
 ## 许可证

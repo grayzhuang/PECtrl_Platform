@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl 环境配置"
+  short_description: "检查 PC 与 MATLAB 环境，自动配置 C28x 编译器和 CCS 工程路径"
+  default_prompt: "使用 $pectrl-env 检查当前 PECtrl 开发环境，报告 C28x 编译器来源、MATLAB 查询方式和 CCS 路径变量。"
+
+policy:
+  allow_implicit_invocation: true

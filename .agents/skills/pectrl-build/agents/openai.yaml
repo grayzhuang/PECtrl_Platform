@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl 编译与链接"
+  short_description: "编译 PC、Simulink 主机和 C28x 工程，检查回归结果与 RAM 映像"
+  default_prompt: "使用 $pectrl-build 只读检查现有 PC 回归产物和 F28335 RAM 映像，指出缺失、过期或需要重新验证的内容。"
+
+policy:
+  allow_implicit_invocation: true

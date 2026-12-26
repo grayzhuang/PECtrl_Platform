@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl 代码与模型编辑"
+  short_description: "定位 C 接口、模型映射与测试的变更范围，按已批准的设计实施编辑"
+  default_prompt: "使用 $pectrl-edit 只读审查通用 PI 接口的变更影响，列出 C 调用方、C Caller 端口、多实例测试与待验证项。"
+
+policy:
+  allow_implicit_invocation: true

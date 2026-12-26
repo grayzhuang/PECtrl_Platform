@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl 开发流程"
+  short_description: "统筹 PECtrl 编辑、工程、构建和两类调试，按证据恢复中断任务"
+  default_prompt: "使用 $pectrl-dev 只读检查当前 PI 接口、PC 工程归属和已有编译产物，列出仍需验证的部分，暂不编译或启动调试。"
+
+policy:
+  allow_implicit_invocation: true

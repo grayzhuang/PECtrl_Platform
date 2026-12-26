@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl 工程配置"
+  short_description: "选择和生成 PC、Simulink 与 CCS 工程，核对编译单元和模型依赖"
+  default_prompt: "使用 $pectrl-project 只读检查当前工程配置、源清单和依赖，说明哪些可以复用、哪些需要重新生成。"
+
+policy:
+  allow_implicit_invocation: true

@@ -6,8 +6,22 @@
 - 通用算法采用 C99，由调用方保存状态。控制库不直接访问 MCU 寄存器或 MATLAB 工作区。产品定义采样周期和物理量边界。
 - 修改 PI 接口时同时检查 C 调用、Simulink 端口映射和多实例测试。新增板级实现时保留可在 PC 上运行的测试路径。
 - 使用 `pwsh -File ./A09_Tools/TestPc.ps1` 验证公开示例。修改 MATLAB 工具时检查工程加载、端口和波形。修改通用 C 时如有 TI 工具链可执行离线编译。
-- 访问 CCS IDE 工程、调试会话、TI 串口或 SysConfig 时，使用项目级 [ccs-debug](.agents/skills/ccs-debug/SKILL.md)，通过 [ccs.ps1](.agents/skills/ccs-debug/scripts/ccs.ps1) 按需调用相应角色。首次配置或切换安装时使用 [init.ps1](.agents/skills/ccs-debug/scripts/init.ps1)。只读查询可直接执行，纯离线任务无需连接 CCS。
 - 不要用硬件烧录、上电或真实功率输出替代仿真测试。
+
+## Skill 调度表
+
+按当前任务需要加载对应的 Skill。每开发完成一个项目级 Skill，在表中补充一行使用时机和入口。
+
+| Skill | 使用时机 | 调用约定 |
+|---|---|---|
+| [pectrl-dev](.agents/skills/pectrl-dev/SKILL.md) | 统筹跨阶段开发、联调验证或中断恢复，按目标选择所需的阶段和调试分支。 | 复用同轮证据，维护剩余检查项，分开报告仿真与实测。单一阶段可直接调用下表对应 Skill。 |
+| [pectrl-env](.agents/skills/pectrl-env/SKILL.md) | 检查、初始化或修复 PC、MATLAB/Simulink、C28x 或 CCS 开发环境，包括换机、移动仓库、切换工具链或 SDK、配置 CCS 路径变量。 | 只检查相关目标。需要访问 CCS IDE 时配合 `ccs-debug`。常规构建和会话查询无需先做完整环境检查。 |
+| [pectrl-edit](.agents/skills/pectrl-edit/SKILL.md) | 审阅或修改 C 接口、控制实现、产品参数和模型映射，追踪调用方及受影响的测试。 | 审阅保持只读。用 [impact.py](.agents/skills/pectrl-edit/scripts/impact.py) 定位 C 符号，默认核对 PI 接口、C Caller 端口和多实例测试。实施前按下文核对设计批准范围。 |
+| [pectrl-project](.agents/skills/pectrl-project/SKILL.md) | 检查、配置或生成 PC、Simulink 主机和 CCS 工程，核对源文件归属、模型依赖及编译条件。 | 只问能否编译时用 [inspect.ps1](.agents/skills/pectrl-project/scripts/inspect.ps1) 只读检查。按需配置或导入工程，实际编译交给 `pectrl-build`。 |
+| [pectrl-build](.agents/skills/pectrl-build/SKILL.md) | 编译 PC 程序、Simulink 主机依赖和 C28x 对象，运行 PC 回归，链接离线探针或构建 CCS RAM 映像。 | 常规构建用 [build.ps1](.agents/skills/pectrl-build/scripts/build.ps1)，CCS RAM 任务用 [ram.ps1](.agents/skills/pectrl-build/scripts/ram.ps1)。只查已有产物用 `check`。构建不加载程序。 |
+| [pectrl-mbd-debug](.agents/skills/pectrl-mbd-debug/SKILL.md) | 分析仿真记录，调试 Simulink/Simscape 闭环和虚拟采集，执行 PC 同输入回放或完整模型回归。 | 用 [mbd.ps1](.agents/skills/pectrl-mbd-debug/scripts/mbd.ps1) 按需选择 `inspect`、`replay`、`run` 或 `regression`。完整回归已包含 PC 测试，无需预跑。 |
+| [pectrl-hw-debug](.agents/skills/pectrl-hw-debug/SKILL.md) | 分析实际板卡的故障记录和示波器波形，核对已有 CCS 调试会话、内核及目标状态。 | 历史记录用 [trace.py](.agents/skills/pectrl-hw-debug/scripts/trace.py) 分析，按共同触发点用 [align.py](.agents/skills/pectrl-hw-debug/scripts/align.py) 对齐波形。在线观测按授权通过 [observe.ps1](.agents/skills/pectrl-hw-debug/scripts/observe.ps1) 调用 `ccs-debug`，不主动连接设备或下载程序。 |
+| [ccs-debug](.agents/skills/ccs-debug/SKILL.md) | 查询、导入或构建 CCS IDE 工程，访问调试会话、TI 串口或 SysConfig。 | 通过 [ccs.ps1](.agents/skills/ccs-debug/scripts/ccs.ps1) 按需调用相应角色。首次配置或切换 CCS 安装时使用 [init.ps1](.agents/skills/ccs-debug/scripts/init.ps1)。只读查询可直接执行，纯离线任务无需连接 CCS。 |
 
 ## 开发任务与文档维护
 

@@ -1,0 +1,7 @@
+interface:
+  display_name: "PECtrl MBD 调试"
+  short_description: "定位双三相模型首个异常事件，对照虚拟采集、四轴 PI 与 PC 同输入回放"
+  default_prompt: "使用 $pectrl-mbd-debug 检查指定工况的已有记录，按 EVENT 对齐 Simulink 与 PC 回放，指出首个差异和上一拍的证据。"
+
+policy:
+  allow_implicit_invocation: true
