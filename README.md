@@ -105,12 +105,20 @@ legend('给定','反馈')
 
 ## 构建 F28335 双三相 CCS 工程
 
-工程名为 `PeDtpF28335`，配置为 `RAM`。已导入且包含 `pe_f28335.c` 时直接在 CCS 中重建。仅有旧时基入口的工程需按新清单重新导入。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
+直接维护 [PeDtpF28335 原生工程](A00_Products/DTP/F28335/CCS/)，活动配置为 `RAM`，目标配置为 [F28335 + XDS100v3](A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
 
-1. 首次创建时，准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。确认 CCS 已发现该编译器。将 `C2000_CGT_ROOT` 和 `C2000WARE_ROOT` 指向对应安装根目录，或给脚本传入 `-CompilerRoot` 和 `-C2000WareRoot`。
-2. 在仓库根目录执行 `pwsh -File ./A09_Tools/NewF28335Project.ps1`。[生成脚本](A09_Tools/NewF28335Project.ps1) 核验版本及源文件，按[工程清单](A00_Products/DTP/F28335/PeDtpF28335.projectspec.in) 生成 `Build/ccs/PeDtpF28335.projectspec`。本机路径只写入构建目录。
-3. 在 CCS 中导入该 `.projectspec`，以 `Build/ccs` 为创建位置，选择 `RAM` 并执行 Rebuild。工程链接仓库和 SDK 原件。移动仓库或 SDK 后需更新本机路径并重新生成、导入工程。普通源码修改只需重建。
-4. 运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 下的映像、MAP 和链接器 XML，核对启动、对象清单、运行库、符号、寄存器地址和栈分配。若 CCS 工程在其他位置，用 `-RamDir` 指定对应的 RAM 输出目录。
+1. 准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。在 **CCStudio IDE Settings → General → Compilers** 确认编译器已被识别。
+2. 在 **File → Import Projects** 选择 `A00_Products/DTP/F28335/CCS`，按 [TI 导入说明](https://software-dl.ti.com/ccs/esd/documents/users_guide_ccs_21.1.0/ccs_getting-started.html#importing-a-ccstudio-ide-project) 保留工程原位置。若工作区仍打开 `Build/ccs` 下的旧同名工程，先将旧工程从工作区移除，保留磁盘文件。
+3. 在 **Project Properties → General → Variables** 核对下表。选择 `PeDtpF28335 / RAM`，首次构建或切换 SDK 后执行 **Re-build Project(s)**。平时直接在 CCS 修改工程、保存并构建。
+4. 在仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 中同次构建的映像、MAP 和链接器 XML，核对启动、对象清单、运行库、符号、寄存器地址和栈分配。检查其他构建目录可用 `-RamDir`。
+
+| 工程变量 | 默认来源 | 用途 |
+|---|---|---|
+| `PE_ROOT` | `${PROJECT_ROOT}/../../../..` | 从工程目录回到仓库根目录，定位产品、控制库和构建输出 |
+| `C2000WARE_ROOT` | `${CCS_INSTALL_ROOT}/../../c2000/C2000Ware_5_02_00_00` | 从 CCS 安装位置定位 SDK，链接 F2833x 驱动、启动代码和头文件 |
+| `CG_TOOL_ROOT` | CCS 为所选编译器提供 | 定位编译器头文件及运行库 |
+
+在 **CCStudio IDE Settings → General → Variables** 选择 **Show both user-defined and system variables** 可查看系统变量。若 SDK 与 CCS 分开安装，可在此定义指向 SDK 的目录变量，在工程属性中用它设置 `C2000WARE_ROOT`。同时核对链接源文件与编译器包含路径，参见 [TI 工程路径变量说明](https://software-dl.ti.com/ccs/esd/documents/ccs_portable-projects.html)。本机绝对路径不要提交到 Git。
 
 ## 通过命令行访问 CCS
 

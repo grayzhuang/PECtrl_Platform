@@ -16,7 +16,7 @@
 | `A05_RTE` | 协调一次读取、计算和写入 | 外部调度器决定何时调用 |
 | `A06_Simulation` | 提供 PC 被控对象、Simulink 导入和波形工具 | 可独立更换对象 |
 | `A07_Tests` | 单元测试、集成测试及共用测试数据 | PC 用例由 CTest 调度，目标链接探针单独构建 |
-| `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象、生成 CCS 工程并核验链接结果 | 本机安装目录由调用者提供 |
+| `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象并核验 CCS 链接结果 | 独立编译脚本由调用者提供工具路径，原生工程使用 CCS 变量 |
 
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
@@ -42,7 +42,11 @@
 
 ## F28335 双三相 RAM 工程
 
-[工程清单](../A00_Products/DTP/F28335/PeDtpF28335.projectspec.in) 选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/pe_main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/PeDtpRam.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
+原生工程随产品维护。[.project](../A00_Products/DTP/F28335/CCS/.project) 通过路径变量链接仓库与 SDK 原件，[.cproject](../A00_Products/DTP/F28335/CCS/.cproject) 保存 RAM 编译和链接选项，[.ccsproject](../A00_Products/DTP/F28335/CCS/.ccsproject) 选择手动维护的 [XDS100v3 目标配置](../A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。新增编译单元时在 CCS 中按变量链接，映像检查直接读取原生工程的文件清单和编译器版本。
+
+工程中的 `RAM` 是链接到 `Build/ccs/PeDtpF28335/RAM` 的文件夹。CCS 在此生成 Makefile，构建器用 `gmake -C` 在同一目录执行编译和清理，并读取编译器生成的 `.d_raw` 以跟踪头文件依赖。维护输出路径时同步核对文件夹链接和构建器参数。IDE 在工程目录生成的 `.clangd`、索引和 `ccsObjs.opt` 留在本机。
+
+RAM 配置选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/pe_main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/PeDtpRam.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
 
 1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环的 `pe_background_step` 累计心跳，有排队请求时调用 `pe_cal_idle`。当前板端没有外部标定请求源。
 2. [外设驱动](../A01_BSW/Drivers/F28335/pe_f28335.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/ProductConfig.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于检查入口间隔和 SPI 超时，不触发控制。

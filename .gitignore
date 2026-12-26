@@ -38,6 +38,11 @@ compile_commands.json
 /.vscode/
 /.idea/
 /.settings/
+# F28335 原生 CCS 工程只保留工程描述、编码设置和目标配置。
+/A00_Products/DTP/F28335/CCS/.clangd
+/A00_Products/DTP/F28335/CCS/.settings/*
+!/A00_Products/DTP/F28335/CCS/.settings/org.eclipse.core.resources.prefs
+/A00_Products/DTP/F28335/CCS/RAM/
 __pycache__/
 *.pyc
 *.log

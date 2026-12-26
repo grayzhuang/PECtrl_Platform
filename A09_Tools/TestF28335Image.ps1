@@ -4,22 +4,24 @@
 param([string]$RamDir = (Join-Path $PSScriptRoot '../Build/ccs/PeDtpF28335/RAM'))
 
 $ErrorActionPreference = 'Stop'
-$template = Join-Path $PSScriptRoot '../A00_Products/DTP/F28335/PeDtpF28335.projectspec.in'
-$project = ([xml](Get-Content -Raw -LiteralPath $template)).projectSpec.project
+$ccs = Join-Path $PSScriptRoot '../A00_Products/DTP/F28335/CCS'
+$project = ([xml](Get-Content -Raw -LiteralPath "$ccs/.project")).projectDescription
+$settings = [xml](Get-Content -Raw -LiteralPath "$ccs/.cproject")
+$cgt = $settings.SelectSingleNode("//configuration[@name='RAM']//option[@superClass='com.ti.ccstudio.buildDefinitions.core.OPT_CODEGEN_VERSION']")
 $base = Join-Path $RamDir $project.name
 $image = Get-Item -LiteralPath "$base.out"
 $map = Get-Content -Raw -LiteralPath "$base.map"
 $info = ([xml](Get-Content -Raw -LiteralPath "${base}_linkInfo.xml")).link_info
 if (!$image.Length -or $info.output_file -ne $image.Name -or $info.link_errors -ne '0x0' -or
-    $info.banner -ne "TMS320C2000 Linker PC v$($project.cgtVersion)" -or
+    $info.banner -ne "TMS320C2000 Linker PC v$($cgt.value)" -or
     $info.entry_point.name -ne 'code_start' -or $info.entry_point.address -ne '0x0') {
     throw '检查映像、链接器版本、错误数和 RAM 启动入口。'
 }
 
 $inputs = $info.input_file_list.input_file
 $objects = $inputs | Where-Object { $_.kind -eq 'object' -and $_.file -ne '<internal>' }
-$expected = foreach ($file in $project.file) {
-    if ($file.path -match '\.(c|asm)$') { [IO.Path]::GetFileNameWithoutExtension($file.path) + '.obj' }
+$expected = foreach ($file in $project.linkedResources.link) {
+    if ($file.name -match '\.(c|asm)$') { [IO.Path]::GetFileNameWithoutExtension($file.name) + '.obj' }
 }
 $diff = Compare-Object $expected $objects.file
 if ($diff) { throw "链接对象与工程清单不一致。$($diff | Out-String)" }
