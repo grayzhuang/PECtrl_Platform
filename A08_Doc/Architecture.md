@@ -20,7 +20,7 @@
 
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/Sim_PWM_ISR.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/PC_PWM_ISR.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/F28335_Target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[Rte_Execute](../A05_RTE/Drive_RTE.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
-产品适配层持有每个实例的采样快照。同步 RTE 调用期间，外部写者不得改动输入或事件上下文。准入成功后，ASW 和请求核对使用同一版本。独立分阶段入口使用调用者提供的准备区。给定搜索表和四轴输入只在本次调用中借用，候选与跨拍状态分开保存。各入口的初始化和失败处理见[双三相调用规则](DualThreePhase.md)。
+产品适配层持有每个实例的采样快照。同步 RTE 调用期间，外部写者不得改动输入或事件上下文。准入成功后，ASW 和请求核对使用同一版本。RTE 分阶段调用按 `pe_rte_begin`、`CtrlSw_Exec`、`pe_rte_finish` 的顺序使用同一准备区。电机控制在 `MtrCtrl_Run` 内完成给定、调节和提交，调节器直接消费本拍生成的给定。给定搜索表和四轴输入只在本次调用中借用，候选与跨拍状态分开保存。各入口的初始化和失败处理见[双三相调用规则](DualThreePhase.md)。
 
 双三相 RTE 在启动和换机时构建完整配置。后台在候选区校验改动和派生依赖，采用点只检查动态条件。活动组从发布到下次合法切换期间只读。同步和分阶段调用都遵守这个约定，独立 `CtrlSw_Exec` 在入口核对一次绑定。外部帧、实时诊断、执行请求和出口跳闸仍按各自的来源处理。详见[参数与标定](DualThreePhase.md)。整机状态布局已变，升级时需重编调用方和仿真目标，从初态启动，不能恢复旧的二进制状态。控制输入、输出与六相顺序保持不变。
 

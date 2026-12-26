@@ -11,8 +11,7 @@ void Mtr_Ctrl_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p);
 typedef enum {
     PE_PATH_ACTIVE,   /* 本地原码生成的整拍，组和采集来源均已知 */
     PE_PATH_FRAME,    /* 外部快照，含 RTE 整拍 */
-    PE_PATH_UNIT,     /* 独立电机或给定单元 */
-    PE_PATH_CURRENT   /* 外部四轴给定 */
+    PE_PATH_UNIT      /* 独立电机或给定单元 */
 } PeMotorPath;
 
 PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,

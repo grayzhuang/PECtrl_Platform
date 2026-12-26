@@ -93,23 +93,12 @@ bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion moti
                     PeSpeed *speed, PeCurrentCommand *out);
 void MtrCtrl_Exec(PeDrive *state, const PeDriveParam *p, const PeDriveInput *in,
                   bool speed_due, float old_rpm, PeDriveOutput *out);
-/* 单元回放先提供本拍完整的诊断结果，整机入口在调用前完成判据。 */
-void CurCtrl_Exec(PeCurrentState *state, const PeDriveParam *p, const PeDriveInput *in,
-                  PeGate gate, PeDriveOutput *out);
 
-/* 分阶段装配使用整机入口相同的判据。参数已初始化、输入已通过 RTE 入口检查，
- * out 从零开始。以下各阶段在同一拍内按序调用，不能与整机入口重复执行。 */
+/* 独立反馈诊断。整拍调用 CtrlSw_Exec，不重复执行各控制阶段。 */
 bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeDriveOutput *out);
-void CtrlSw_State(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                  bool healthy, PeDriveOutput *out);
-PeGate MtrCtrl_Speed(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                     bool speed_due, float old_rpm, PeDriveOutput *out);
+/* 独立给定使用本拍运动和诊断结果。提交与收尾仅消费同一次计算的结果。 */
 void MtrCtrl_Command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                      PeGate gate, PeDriveOutput *out);
-/* 返回 true 时执行角度预测与电流变换，且 previous && !waiting 时调节。
- * 任何阶段失败均须设置 faults，仍然执行提交阶段以清除失效状态。 */
-bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                   PeGate gate, PeDriveOutput *out);
 void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out);
 void MtrCtrl_Finish(PeDrive *s, PeGate gate, PeDriveOutput *out);
 void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out);

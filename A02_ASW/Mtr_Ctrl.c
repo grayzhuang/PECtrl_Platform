@@ -217,30 +217,6 @@ static bool Cur_Ctrl_Check(const PeCurrentState *s, const PeDriveParam *p, const
     return false;
 }
 
-bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                   PeGate gate, PeDriveOutput *out)
-{
-    static const PeActuation idle = {0};
-    out->request = idle;
-    out->loop_called = out->unresolved = false;
-    if (gate != PE_GATE_PWM && gate != PE_GATE_BOOT && gate != PE_GATE_OFF)
-        out->faults |= PE_F_COMMAND;
-    if (in->trip_mask) out->faults |= PE_F_TRIP;
-    if (in->bus_mask != 3) out->faults |= PE_F_BUS;
-    if (in->valid_mask != 63) out->faults |= PE_F_SENSOR;
-    if (!Cur_Ctrl_Check(s, p, in, gate, out)) return false;
-    /* 只有独立电流入口的给定可以来自外部。等待拍没有给定。 */
-    const PeCurrentCommand *cmd = &out->command;
-    if (!out->waiting && (!cmd->valid || cmd->instance != in->instance ||
-        cmd->version != p->version || in->version != p->version || cmd->event != in->event ||
-        !isfinite(cmd->point.current.x[0]) || !isfinite(cmd->point.current.x[1]) ||
-        !isfinite(cmd->point.current.x[2]) || !isfinite(cmd->point.current.x[3]))) {
-        out->faults |= PE_F_COMMAND;
-        return false;
-    }
-    return true;
-}
-
 void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out)
 {
     static const PeCurrentState idle = {0};
@@ -272,25 +248,13 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
                            PeDriveOutput *out, PeMotorPath path)
 {
     PeAngles angle;
-    if ((path == PE_PATH_CURRENT || (path != PE_PATH_ACTIVE && out->waiting)) &&
-        !out->motion.ready) return PE_GATE_OFF;
+    if (path != PE_PATH_ACTIVE && out->waiting && !out->motion.ready) return PE_GATE_OFF;
     if (!PhaseAngle_Predict(p, &in->time, out->motion, &angle)) return PE_GATE_OFF;
     if (!Cur_Fbk_Calc(&in->phase, angle.sample, &out->feedback)) {
         out->faults |= PE_F_SENSOR;
     } else if (s->previous && !out->waiting) {
         PePhases voltage;
         out->loop_called = true;
-        /* 自产给定已使用同一机器、速度和两桥。外部给定没有这层保证。 */
-        if (path == PE_PATH_CURRENT) {
-            for (int j = 0; j < 2; ++j) {
-                const PeBridge *b = &p->config.bridge[j];
-                if (!(in->dc[j] > b->dc_min) || !isfinite(in->dc[j]) ||
-                    in->dc[j]*(b->duty.high - b->duty.low) == 0) {
-                    out->faults |= PE_F_CONTROL;
-                    return PE_GATE_PWM;
-                }
-            }
-        }
         if (!pe_current_prepared(&p->machine, &p->gains, &out->command.point.current,
                                  &out->feedback, out->motion.omega, &s->integral, &out->control) ||
             !Cur_Phase_Calc(&out->control.voltage, angle.center, &voltage) ||
@@ -298,14 +262,6 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
             out->faults |= PE_F_CONTROL;
     }
     return PE_GATE_PWM;
-}
-
-void CurCtrl_Exec(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                  PeGate gate, PeDriveOutput *out)
-{
-    if (CurCtrl_Begin(s, p, in, gate, out))
-        gate = current_loop(s, p, in, out, PE_PATH_CURRENT);
-    CurCtrl_Commit(s, in, gate, out);
 }
 
 static PeGate speed_gate(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
@@ -326,16 +282,6 @@ static PeGate speed_gate(PeDrive *s, const PeDriveParam *p, const PeDriveInput *
         }
     }
     return gate;
-}
-
-PeGate MtrCtrl_Speed(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                     bool speed_due, float old_rpm, PeDriveOutput *out)
-{
-    if (s->mode == PE_RUN && !out->faults && s->source == PE_SPEED && speed_due) {
-        const PeRange limits = intersect_torque(p, in);
-        return speed_gate(s, p, in, speed_due, old_rpm, out, &limits);
-    }
-    return speed_gate(s, p, in, speed_due, old_rpm, out, NULL);
 }
 
 static void publish_command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,

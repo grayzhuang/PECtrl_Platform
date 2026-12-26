@@ -8,7 +8,7 @@
 |---|---|---|
 | 数值算法 | [坐标与调制](../A03_ControlLib/DTP_Ctrl.h)、[给定](../A03_ControlLib/Cur_Cmd_Gen.h)、[诊断](../A03_ControlLib/Flt_Diag.h)、[信号](../A03_ControlLib/Sig_Proc.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
 | 配置 | [Mtr_Param.c](../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../A00_Products/DTP/Product_Cfg.c) | `ProductConfig_Default` 取合成参数，`AswParam_Build` 生成离散系数。默认 ID 由 [CFG_MOTOR](../A00_Products/DTP/Product_Cfg.h) 选择。 |
-| 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `CtrlSw_Init` 与 `CtrlSw_Exec`。调用者提供新鲜快照与到期标志。直接调用电流单元时还要提供本拍预检、运动和给定结果。 |
+| 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `CtrlSw_Init` 与 `CtrlSw_Exec`。调用者提供新鲜快照与到期标志。`MtrCtrl_Exec` 可单独回放电机控制，调用方提供诊断和运动结果。两条路径均在本拍生成并消费四轴给定。 |
 | 接口 | [Drive_IO.h](../A04_Interface/Drive_IO.h)、[换算服务](../A01_BSW/BSW_Service.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。双位命令适配只处理已经解码、来源明确的电平和整机量。 |
 | 整机 | [Drive_RTE.h](../A05_RTE/Drive_RTE.h)、[同步交接](../A05_RTE/Drive_RTE.c) | 冷启动用 `pe_drive_init`。独立快照经 `pe_rte_fast_step` 进入，产品调度直接调用内部 `Rte_Execute`。每个采样事件仅执行一次控制。板端 RAM 工程保持功率引脚隔离。 |
 | 仿真 | [虚拟帧](../A06_Simulation/PC/Drive_PC.c)、[回放接口](../A06_Simulation/PC/Drive_Replay.h)、[双三相电路](../A06_Simulation/Simulink/PeDualPlant.slx) | PC 和 Simulink 复用 C99 控制库。固定顶层的 `Controller` 按 PWM 事件调用一个 C Caller，用 Unit Delay 独立保存控制状态。Simscape 求解电气和机械状态。 |

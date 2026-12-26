@@ -328,13 +328,6 @@ bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeD
     return healthy;
 }
 
-void CtrlSw_State(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                  bool healthy, PeDriveOutput *out)
-{
-    update_state(s, &p->config, in, healthy, out, PE_PATH_FRAME);
-    out->faults |= s->latched;
-}
-
 void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
 {
     if (out->faults && !s->first_cause) {

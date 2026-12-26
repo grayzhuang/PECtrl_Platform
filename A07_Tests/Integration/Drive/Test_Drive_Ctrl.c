@@ -274,30 +274,39 @@ static int electrical(void)
     CHECK(!memcmp(r.pwm.compare,missing.pwm.compare,sizeof r.pwm.compare));
     CHECK(step(&missing,frame(&missing,5),&o)==PE_OK && o.request.valid && !missing.pwm.inhibited);
     PeDriveRte a;
-    /* 分段给定可由外部构造，检查九个独立破坏点及正常输入。 */
+    /* 在真实发布点对照独立电机和整拍的给定与六相请求。 */
     PeDriveInput good = frame(&r,4);
     PeDriveOutput generated = {0};
     generated.motion.ready=true;
     PeDrive unit=r.drive;
     MtrCtrl_Exec(&unit,&r.active,&good,false,0,&generated);
-    CHECK(generated.request.valid && generated.command.valid && !generated.faults);
-    for (int j=0;j<=9;++j) {
+    CHECK(generated.loop_called && generated.request.valid && generated.command.valid && !generated.faults);
+    PeDriveRte normal=r;
+    CHECK(step(&normal,good,&o)==PE_OK && !o.faults && o.loop_called && o.request.permit);
+    CHECK(o.command.valid && o.command.instance==good.instance && o.command.event==good.event);
+    CHECK(o.command.version==good.version && good.version==r.active.version);
+    CHECK(generated.command.instance==good.instance && generated.command.version==good.version);
+    CHECK(generated.command.event==good.event && generated.request.permit && o.request.valid);
+    for (int j=0;j<PE_AXES;++j) {
+        CHECK(isfinite(o.command.point.current.x[j]));
+        CHECK(o.command.point.current.x[j]==generated.command.point.current.x[j]);
+    }
+    CHECK(!memcmp(&generated.request.duty,&o.request.duty,sizeof o.request.duty));
+    CHECK(step(&normal,good,&o)==PE_DUPLICATE && !o.loop_called && !o.request.valid);
+    CHECK(normal.calls==r.calls+1 && !normal.pwm.inhibited);
+    CHECK(NEAR(normal.drive.current.integral.x[1],0.2));
+    /* 只在外部帧注入错误。命令链路失效与载荷错误分别归因。 */
+    for (int j=0;j<4;++j) {
+        PeDriveRte bad=r;
         PeDriveInput v=good;
-        PeDriveOutput x=generated;
-        if (j==1) x.command.valid=false;
-        if (j==2) ++x.command.instance;
-        if (j==3) ++x.command.version;
-        if (j==4) ++v.version;
-        if (j==5) ++x.command.event;
-        if (j>5) x.command.point.current.x[j-6]=NAN;
-        PeDriveOutput split=x;
-        PeCurrentState state=r.drive.current;
-        CHECK(CurCtrl_Begin(&state,&r.active,&v,PE_GATE_PWM,&split)==(j==0));
-        CHECK(split.faults==(j ? PE_F_COMMAND : 0) && !split.request.valid);
-        CurCtrl_Exec(&state,&r.active,&v,PE_GATE_PWM,&x);
-        CHECK(x.faults==split.faults && x.loop_called==(j==0) && x.request.valid==(j==0));
-        if (j) CHECK(!x.request.permit && !state.previous);
-        else CHECK(!memcmp(&generated.request.duty,&x.request.duty,sizeof x.request.duty));
+        if (j==0) ++v.instance;
+        if (j==1) ++v.version;
+        if (j==2) v.command.valid=false;
+        if (j==3) v.command.target=NAN;
+        CHECK(step(&bad,v,&o)==PE_OK);
+        CHECK(o.faults==(j==2 ? PE_F_LINK : PE_F_COMMAND) && bad.drive.first_cause==o.faults);
+        CHECK(!o.command.valid && !o.loop_called && !o.request.valid && !o.request.permit);
+        CHECK(!bad.drive.current.previous && bad.pwm.inhibited);
     }
     for (int j=0;j<4;++j) {
         PeDrive s=r.drive;
@@ -552,7 +561,11 @@ static int snapshot(void)
     CHECK(!CurCmdGen_Exec(&r.active,&in,motion,&speed_state,&o.command));
     CHECK(!o.command.valid && !o.command.event && !o.command.point.estimate);
     CHECK(r.active.config.search.torque.high==c.search.torque.high);
-    CurCtrl_Exec(&r.drive.current,&r.active,&in,PE_GATE_OFF,&o);
+    in = frame(&r,6);
+    in.command.enable = false;
+    CHECK(step(&r,in,&o)==PE_OK && !o.faults && o.mode==PE_STANDBY);
+    CHECK(!o.loop_called && !o.command.valid && !r.drive.current.previous && r.pwm.inhibited);
+    for (int i=0;i<PE_AXES;++i) CHECK(r.drive.current.integral.x[i]==0);
     CHECK(o.request.gate==PE_GATE_OFF && !o.request.permit && !o.request.valid);
     return 0;
 }

@@ -92,7 +92,7 @@ legend('给定','反馈')
 
 ## 复用控制库
 
-双三相产品通过构建或受控切版发布参数。调用 ASW 给定、电流环和分阶段接口时保持参数及本拍快照只读。外部原始对象使用公开库入口。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
+双三相产品通过构建或受控切版发布参数。调用 ASW 时保持参数及本拍快照只读。整拍回放用 `CtrlSw_Exec`，独立电机回放用 `MtrCtrl_Exec`。外部四轴输入用控制库 `pe_current_step_ref` 或 `pe_current_step`，调用方自行处理状态提交。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
 
 从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c)，函数名和 CMake 目标名保持不变。
 
