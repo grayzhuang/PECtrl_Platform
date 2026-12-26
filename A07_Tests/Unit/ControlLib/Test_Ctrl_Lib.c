@@ -140,11 +140,11 @@ static int transform(void)
         CHECK(NEAR(i.x[0],-1) && NEAR(i.x[1],3) && NEAR(i.x[2],-2) && NEAR(i.x[3],1));
         for (int n = 0; n < 6; ++n) CHECK(NEAR(back.x[n],v.x[n]));
     }
-    /* 两桥零角同输入，5/3 与 3/sqrt(3) 均能区分直接除法和乘单精度倒数。 */
+    /* 两桥零角同输入，独立按单精度倒数及乘积分别舍入。 */
     const float zero[2] = {0,0};
     v = (PePhases){{2,1,-2,2,1,-2}};
     CHECK(pe_phase_to_axes(&v,zero,&i));
-    CHECK(i.x[PE_MD] == 1.6666666269302368f && i.x[PE_MQ] == 1.732050895690918f);
+    CHECK(i.x[PE_MD] == 1.6666667461395264f && i.x[PE_MQ] == 1.7320507764816284f);
     CHECK(i.x[PE_DD] == 0 && i.x[PE_DQ] == 0);
     PeDq currents[2] = {{-3,4},{1,2}};
     CHECK(pe_dual_to_cmdm(currents,&i) && i.x[2]==2 && i.x[3]==-1);

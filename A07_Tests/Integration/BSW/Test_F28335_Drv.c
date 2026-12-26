@@ -558,12 +558,14 @@ static int trips(void)
     return 0;
 }
 
-/* 两组独立的 binary32 结果，固定信号码 2064、实测地线 16。 */
+/* 固定信号码 2064、实测地线 16。第三组专门区分乘单精度倒数与直接除法。 */
 static int adc_sources(void)
 {
-    static const float expected[2][4] = {
+    static const uint16_t refs[] = {2816,2800,2766};
+    static const float expected[3][4] = {
         {1.4911648035049438f, 1.5086408853530884f, 1.4853626489639282f, 1.5027706623077393f},
-        {1.4911648035049438f, 1.5000201463699341f, 1.4853626489639282f, 1.4941835403442383f}
+        {1.4911648035049438f, 1.5000201463699341f, 1.4853626489639282f, 1.4941835403442383f},
+        {1.4911648035049438f, 1.4817007780075073f, 1.4853626489639282f, 1.475935459136963f}
     };
     const PeDriveConfig c = ProductConfig_Default();
     for (int i = 0; i < 4; ++i) {
@@ -575,20 +577,21 @@ static int adc_sources(void)
         PeF28335Raw raw = sample();
         raw.adc[1]=2064;
         raw.adc[10]=16;
-        for (int n=0; n<2; ++n) {
+        for (int n=0; n<3; ++n) {
             raw.irq_us=(uint32_t)(n+1)*100;
-            raw.adc[11]=n ? 2800 : 2816;
+            raw.adc[11]=refs[n];
             CHECK(pe_target_io_step(&t,&raw)==PE_OK && !t.output.faults);
             CHECK(t.input.adc.version==2 && t.input.adc.sample==t.input.sample);
             CHECK(t.adc.frame.manual==(unsigned)((i<2 ? 1 : 0)+(i%2 ? 0 : 2)));
             CHECK(t.adc.frame.volts[0]==expected[n][i]);
+            if (n==2 && i%2) CHECK(t.adc.frame.gain==0.9837167263031006f);
             CHECK(t.adc.frame.zero_code==(i<2 ? 8 : 16) && t.adc.frame.scale>0);
             CHECK(!memcmp(t.adc.frame.raw,raw.adc,sizeof raw.adc));
             pe_target_finish(&t, 0);
         }
         for (int n=0; n<2; ++n) {
             PeTarget bad=t;
-            raw.irq_us=300;
+            raw.irq_us=400;
             raw.adc[11]=n ? 4095 : 16;
             raw.adc[2]=4095;
             CHECK(pe_target_io_step(&bad,&raw)==PE_OK && bad.output.mode==PE_FAILURE);

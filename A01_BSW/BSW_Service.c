@@ -30,6 +30,7 @@ bool pe_adc_convert(uint16_t code, PeAdc cal, float *value)
 
 /* 板级兼容算法固定为 12 位、3 V、2.048 V 参考。运算顺序与原始帧路径相同。 */
 #define ADC_LSB (3.0f / 4095.0f)
+#define ADC_INV_REFERENCE_V (1.0f / 2.048f)
 
 bool pe_adc_prepare(const PeAdcConfig *c, uint32_t version, PeAdcSetup *out)
 {
@@ -81,7 +82,7 @@ uint16_t pe_adc_decode(const PeAdcBoard *b, const PeAdcSetup *setup, PeAdcData *
             f->gain = c->gain;
             f->scale = setup->manual_scale;
         } else {
-            f->gain = ((float)ref - (float)gnd)*ADC_LSB / 2.048f;
+            f->gain = ((float)ref - (float)gnd)*ADC_LSB*ADC_INV_REFERENCE_V;
             f->scale = ADC_LSB*f->gain;
         }
         if (!(f->scale > 0 && f->scale <= FLT_MAX/(4095.0f*100.0f) &&

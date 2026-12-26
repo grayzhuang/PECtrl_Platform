@@ -79,9 +79,8 @@ bool Cur_Fbk_Calc(const PePhases *phase, const float sample[2], PeAxes *axes)
     for (int j = 0; j < 2; ++j) {
         const float *v = phase->x + 3*j;
         const float theta = sample[j];
-        /* 保留直接相除的单精度舍入，避免改变坐标反馈。 */
-        const float alpha = (2.0f*v[0] - v[1] - v[2]) / 3.0f;
-        const float beta = (v[1] - v[2]) / PE_SQRT3_F;
+        const float alpha = (2.0f*v[0] - v[1] - v[2]) * PE_INV_3_F;
+        const float beta = (v[1] - v[2]) * PE_INV_SQRT3_F;
         const float c = cosf(theta), s = sinf(theta);
         pair[j] = (PeDq){alpha*c + beta*s, beta*c - alpha*s};
     }

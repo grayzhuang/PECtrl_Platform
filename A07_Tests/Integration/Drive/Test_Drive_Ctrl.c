@@ -607,6 +607,17 @@ static int qualification(void)
     CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
     c.speed_tau=0;
     CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
+    /* 9 V 乘单精度根号三倒数。构建和运行都要求扣除预留后严格为正。 */
+    c=ProductConfig_Default();
+    c.bridge[1].dc=9.0f;
+    c.bridge[1].duty=(PeRange){0,1};
+    c.bridge[1].reserve=5.1961522102355957f;
+    PePoint point;
+    CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
+    CHECK(!pe_current_command(&p.machine,&c.search,c.bridge,0,0,0,NULL,&point));
+    c.bridge[1].reserve=nextafterf(c.bridge[1].reserve,0.0f);
+    CHECK(AswParam_Build(&c,7,&p));
+    CHECK(pe_current_command(&p.machine,&c.search,c.bridge,0,0,0,NULL,&point));
     c=ProductConfig_Default();
     c.bridge[1].duty = (PeRange){0.6f,0.5f};
     CHECK(!AswParam_Build(&c,8,&p) && p.version==7 && p.derived_version==7);

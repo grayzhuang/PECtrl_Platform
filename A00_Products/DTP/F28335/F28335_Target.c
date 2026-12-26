@@ -10,6 +10,7 @@
 #define ZERO_BAND_V 0.050f
 #define ZERO_SPAN_V 0.010f
 #define ZERO_STILL_CODES 2
+#define ZERO_INV_SAMPLES (1.0f / PE_ZERO_SAMPLES)
 
 static void reset_zero(PeTarget *t);
 
@@ -242,7 +243,7 @@ static uint32_t calibrate(PeTarget *t, uint32_t faults)
     for (int i = 0; i < 8; ++i) z->sum_delta[i] += t->adc.frame.volts[i] - ZERO_NOMINAL_V;
     if (++z->count == PE_ZERO_SAMPLES) {
         for (int i = 0; i < 8; ++i)
-            z->candidate[i] = ZERO_NOMINAL_V + z->sum_delta[i] / PE_ZERO_SAMPLES;
+            z->candidate[i] = ZERO_NOMINAL_V + z->sum_delta[i]*ZERO_INV_SAMPLES;
         z->pending = true;
     }
     return 0;
