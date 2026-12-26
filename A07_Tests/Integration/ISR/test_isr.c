@@ -73,7 +73,7 @@ int main(int argc, char **argv)
     for (uint32_t k = 0; k < 42; ++k) {
         for (int i = 0; i < 2; ++i) {
             const double input[11] = {0,0,0,0,0,0,0,i ? 12 : 0.3,k>=3,63,0};
-            const double options[11] = {i,i,i ? -1 : 32,i ? 34 : -1};
+            const double options[15] = {i,i,i ? -1 : 32,i ? 34 : -1};
             const PeIsrOptions opt = {.speed_mode=i!=0,.board_timing=i!=0,
                 .exit_trip_at=options[2],.overrun_at=options[3]};
             Frame a, b;

@@ -19,6 +19,7 @@ function folder = TestPeDrive()
     fprintf('PeDualHarness results %s\n',folder);
     runSpeed(name,bin,folder);
     runRaw(name,bin,folder);
+    runAdcModes(name,bin,folder);
     runCases(name,bin,folder);
     checkCircuit(InitPeDrive(2,'Ideal'));
     runSwitching(name,bin,folder);
@@ -304,10 +305,45 @@ function runRaw(name,bin,folder)
     end
 end
 
+function runAdcModes(name,bin,folder)
+    % 默认试验已覆盖全自动。其余三种组合独立冷启动并核对单个 C Caller 的观测。
+    dest = fullfile(folder,'adc');
+    mkdir(dest);
+    for mask = 1:3
+        p = InitPeDrive(1);
+        p.adcCal = [bitget(mask,1) bitget(mask,2) 4 0.999];
+        p.count = 2208;
+        in = driveCase(name,p,1);
+        in = in.setBlockParameter([name '/Plant'],'BridgeMode','Average');
+        in = in.setModelParameter('StopTime','(plant.count-1)*plant.T');
+        out = sim(in);
+        file = fullfile(dest,sprintf('mode%d',mask));
+        [err,D,E] = checkReplay(bin,1,file,out,p);
+        assert(all(E.ADC_VERSION==2 & E.ADC_MANUAL==mask) && ~any(E.FAULTS));
+        assert(E.ZERO_READY(2201) && ~E.OFFSETS_USED(2201) && E.OFFSETS_USED(2202));
+        assert(all(E.ACCEPTED(2204:end)) && ~any(E.ADC_FIRST));
+        a = double(E{:,cellstr(compose('ADC%d',0:11))});
+        zero = a(:,11);
+        gain = (a(:,12)-a(:,11))*(3/4095)/2.048;
+        if p.adcCal(1), zero(:) = p.adcCal(3); end
+        if p.adcCal(2), gain(:) = p.adcCal(4); end
+        assert(all(double(D.ADC_ZERO_CODE)==zero) && max(abs(double(D.ADC_GAIN)-gain))<2e-7);
+        assert(max(abs(double(D.ADC_SCALE)-gain*(3/4095)))<3e-10);
+        volts = (a(:,[2 1 5 3 4 6 8 9 7 10])-zero).*(gain*(3/4095));
+        assert(max(abs(double(D{:,{'ADC_V_A','ADC_V_B','ADC_V_C','ADC_V_U','ADC_V_V',...
+            'ADC_V_W','ADC_V_IDC1','ADC_V_IDC2','ADC_V_BUS1','ADC_V_BUS2'}})-volts),[],'all')<1e-6);
+        save([file '.mat'],'D','E','p','err');
+        fprintf('adc mode=%d rows=%d max_error=%g\n',mask,height(E),err);
+    end
+end
+
 function checkRawSensors(u,y,D,E,p)
     % 从物理输入单独重建 ADC 引脚顺序、地和参考校正以及前一拍提交的偏置。
     a = double(E{:,cellstr(compose('ADC%d',0:11))});
     good = E.ADC_READY==1;
+    assert(all(E.ADC_VERSION==1) && ~any(E.ADC_MANUAL));
+    assert(all(E.ADC_RECEIVED(good)==255) && all(E.ADC_REASON(good)==0));
+    assert(all(E.ADC_REASON(~good)==1 & E.ADC_RECEIVED(~good)==0 & D.ADC_SCALE(~good)==0));
     assert(all(a(good,11)==5 & a(good,12)==2801));
     phase = [2 1 5 3 4 6];
     mid = [1.654 1.647 1.656 1.645 1.657 1.644];
@@ -316,6 +352,8 @@ function checkRawSensors(u,y,D,E,p)
     assert(isequal(a(good,phase),codes(good,:)) && all(a(good,[7 10])==5+round(1365*p.dc.'/99.920457),'all'));
     gain = (a(:,12)-a(:,11))*(3/4095)^2/2.048;
     volts = (a-a(:,11)).*gain;
+    assert(all(abs(double(D.ADC_SCALE(good))-gain(good))<3e-10));
+    assert(all(double(D.ADC_ZERO_CODE(good))==a(good,11)));
     offset = double(D{:,{'OFFSET_A','OFFSET_B','OFFSET_C','OFFSET_U','OFFSET_V','OFFSET_W','OFFSET_DC1','OFFSET_DC2'}});
     assert(all(offset(E.ZERO_READY==0,:)==double(single(1.65)),'all'));
     if any(E.ZERO_READY)
@@ -412,9 +450,9 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     fclose(fid);
     replay = fullfile(bin,'pe_replay.exe');
     if p.rawIO
-        cmd = sprintf('"%s" %d --raw %d %d %d %d %.17g %.17g %d %d %d %d < "%s.txt" > "%s.isr.csv"',...
+        cmd = sprintf('"%s" %d --raw %d %d %d %d %.17g %.17g %d %d %d %d %d %d %.17g %.17g < "%s.txt" > "%s.isr.csv"',...
             replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.overrunAt,p.dc(1),p.dc(2),...
-            p.adcMissAt,p.rdcTimeoutAt,p.rdcFaultAt,p.badZeroAt,file,file);
+            p.adcMissAt,p.rdcTimeoutAt,p.rdcFaultAt,p.badZeroAt,p.adcCal,file,file);
     else
         cmd = sprintf('"%s" %d --isr %d %d %d %d < "%s.txt" > "%s.isr.csv"',...
             replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.overrunAt,file,file);

@@ -10,6 +10,7 @@ function [names,units] = PeDriveCatalog(port,varargin)
             channels = vertcat(entries{:});
             names = channels(:,1).';
             units = strrep(channels(:,2).','rad_s','rad/s');
+            units = strrep(units,'V_code','V/code');
         case 'Event'
             entries = regexp(code,'(?m)^\s*PE_EVT_(\w+),','tokens');
             names = [entries{:}];

@@ -46,6 +46,16 @@ typedef struct {
     uint32_t load_id, clock;
 } PeTiming;
 
+/* ADC 质量随本拍快照传递。低位起为 A B C U V W Idc1 Idc2，母线电压另用两位。
+ * version 为独立的 ADC 配置版，零表示工程量直入。原码由本实例产品层保管。 */
+enum { PE_ADC_MISSING = 1, PE_ADC_REFERENCE = 2, PE_ADC_FACTOR = 4 };
+typedef struct {
+    uint32_t instance, event, sample, time_us, version;
+    uint16_t received, saturated, low, high, failed, recovery;
+    uint16_t bus_saturated, bus_failed, reason;
+    bool offsets_ready;
+} PeAdcQuality;
+
 typedef struct {
     uint32_t instance, event, sample, now_us, version;
     PeTiming time;
@@ -57,6 +67,7 @@ typedef struct {
     bool reset_authorized, service_released;
     uint32_t bootstrap_id; /* 两桥生效和退出凭据对应的请求号 */
     uint16_t charging_mask, exited_mask;
+    PeAdcQuality adc;
 } PeDriveInput;
 
 typedef struct {

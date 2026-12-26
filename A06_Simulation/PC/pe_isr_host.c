@@ -2,6 +2,19 @@
 #include "pe_isr_host.h"
 #include <math.h>
 #include <string.h>
+#include <float.h>
+
+bool pe_isr_adc_start(PeTarget *t, const double a[4])
+{
+    if (!t || !t->rte.initialized || t->entries || !a ||
+        !(a[0] == 0 || a[0] == 1) || !(a[1] == 0 || a[1] == 1) ||
+        !(a[2] >= 0 && a[2] < 4095) || !(a[3] > 0 && a[3] <= FLT_MAX)) return false;
+    if (a[0] == 0 && a[1] == 0 && a[2] == 0 && a[3] == 1 && t->adc.active.version == 1)
+        return true;
+    const PeAdcConfig c = {a[0] ? PE_ADC_MANUAL : PE_ADC_AUTO,
+                            a[1] ? PE_ADC_MANUAL : PE_ADC_AUTO, (float)a[2], (float)a[3]};
+    return pe_target_adc_configure(t, &c, t->adc.active.version, 0, true, true) == PE_OK;
+}
 
 /* 模拟前端以 0..3 V 对应 12 位 ADC。五个码的公共地偏移与通道零点均为合成值。
  * 这里只做传感器正向映射，地/参考校正及零偏扣除由固件执行。 */
@@ -154,6 +167,27 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     e[PE_EVT_SELF_TEST] = in->self_test_ok;
     e[PE_EVT_ENABLE] = in->command.enable;
     e[PE_EVT_ADC_MISSES] = t->adc_misses;
+    const PeAdcQuality *q = &in->adc;
+    const PeAdcData *f = &t->adc.frame;
+    d[PE_DIAG_ADC_ZERO_CODE] = raw ? f->zero_code : 0;
+    d[PE_DIAG_ADC_GAIN] = raw ? f->gain : 0;
+    d[PE_DIAG_ADC_SCALE] = raw ? f->scale : 0;
+    for (int i = 0; i < 10; ++i) d[PE_DIAG_ADC_V_A+i] = raw ? f->volts[i] : 0;
+    e[PE_EVT_ADC_VERSION] = q->version;
+    e[PE_EVT_ADC_MANUAL] = raw ? f->manual : 0;
+    e[PE_EVT_ADC_RECEIVED] = q->received;
+    e[PE_EVT_ADC_SATURATED] = q->saturated;
+    e[PE_EVT_ADC_LOW] = q->low;
+    e[PE_EVT_ADC_HIGH] = q->high;
+    e[PE_EVT_ADC_FAILED] = q->failed;
+    e[PE_EVT_ADC_RECOVERY] = q->recovery;
+    e[PE_EVT_ADC_BUS_SAT] = q->bus_saturated;
+    e[PE_EVT_ADC_BUS_FAIL] = q->bus_failed;
+    e[PE_EVT_ADC_REASON] = q->reason;
+    e[PE_EVT_ADC_FIRST] = t->adc.recorded;
+    e[PE_EVT_ADC_FIRST_EVENT] = t->adc.first.event;
+    e[PE_EVT_ADC_FIRST_SAMPLE] = t->adc.first.sample;
+    e[PE_EVT_ADC_FIRST_REASON] = t->adc.first.reason;
 }
 
 bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,

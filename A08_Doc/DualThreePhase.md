@@ -36,11 +36,36 @@
 
 | 观测端口 | 主要信号与读法 |
 |---|---|
-| `out.Diag`，63 列 single | `SPEED_FBK` 是速度环实调使用的拍初转速，`SPEED_NOW` 是本拍测速，单位 r/min。`TORQUE_HOLD` 是速度环保持值，`TORQUE_READ` 是转矩限幅和斜坡前的实际输入，单位 N·m。 |
+| `out.Diag`，76 列 single | `SPEED_FBK` 是速度环实调使用的拍初转速，`SPEED_NOW` 是本拍测速，单位 r/min。`TORQUE_HOLD` 是速度环保持值，`TORQUE_READ` 是转矩限幅和斜坡前的实际输入，单位 N·m。 |
 | 四轴量，顺序 Md、Mq、Dd、Dq | `I_REF_*`、`I_FBK_*` 为给定和反馈（A）。`U_RAW_*`、`U_FF_*`、`U_CMD_*` 为调节、前馈及电压指令。`INT_OLD_*`、`INT_CAND_*`、`INT_STATE_*` 分别为拍初、候选和拍末积分（V）。用 `LOOP_CALLED`、`INTEGRATED` 判断计算与提交。 |
-| `out.Event`，68 列 uint32 | `EVENT` 从 0 开始，用 `SPEED_DUE`、`SPEED_CALLED`、`SPEED_VALID`、`SPEED_UPDATED` 分辨到期、实调、保持有效和本拍更新。`CMD_VALID` 为真时核对 `CMD_EVENT` 与 `TORQUE_ORIGIN`。请求、写入掩码、退出后受理分别看 `REQUEST`、`WRITTEN`、`ACCEPTED`，物理门极另看 `pwm`。 |
+| `out.Event`，83 列 uint32 | `EVENT` 从 0 开始，用 `SPEED_DUE`、`SPEED_CALLED`、`SPEED_VALID`、`SPEED_UPDATED` 分辨到期、实调、保持有效和本拍更新。`CMD_VALID` 为真时核对 `CMD_EVENT` 与 `TORQUE_ORIGIN`。请求、写入掩码、退出后受理分别看 `REQUEST`、`WRITTEN`、`ACCEPTED`，物理门极另看 `pwm`。 |
 
 检查四轴 PI 时，在同一 PWM 事件下对照 `I_REF_*`、`I_FBK_*`、`INT_CAND_*` 和 `INT_STATE_*`。四轴调节和积分提交均在 PWM 服务内执行，观测支路只读取结果。
+
+<a id="adc-calibration"></a>
+## ADC 校正与故障观测
+
+[板级接口](../A00_Products/DTP/F28335/pe_target.h)默认使用同帧地线码与参考码。校正作用于十路信号，各电流传感器的工作零偏仍按八路整组确认。两种来源可独立选择。
+
+| 零码 / 倍率 | `plant.adcCal` 示例 | `ADC_MANUAL` |
+|---|---|---:|
+| 自动 / 自动 | `[0 0 0 1]` | 0 |
+| 手动 / 自动 | `[1 0 4 0.999]` | 1 |
+| 自动 / 手动 | `[0 1 4 0.999]` | 2 |
+| 手动 / 手动 | `[1 1 4 0.999]` | 3 |
+
+前两项分别为手动零码、手动倍率的开关，后两项为零码和无量纲倍率。零码须在 0（含）到 4095（不含）之间，倍率须有限、为正且换算范围可表示。表中数值仅供合成试验。Simulink 在原始帧模式的全零初态读取配置，更改后从初态重启。PC 回放可在原有 `--raw` 的参数末尾追加这四项，省略时保持默认。C Caller 的 `options` 由 11 个扩至 15 个元素，模型、主机库和调用方应一起更新。
+
+自动倍率沿用兼容方向。以 3 V 除以 4095 得到名义每码电压，用同帧参考码减实测地线码得到参考跨度，换算为 V 后除以 2.048 V 得到倍率。信号码减选定零码后乘公共系数。手动零码不改变自动倍率的参考跨度。所有模式都监测参考，参考失效时保留原码并使本组无效，不能沿用旧系数或自动换源。校正方向和精度须以独立标定点核实。
+
+**停机切换**　调用方先停触发、排空旧转换并确认输出禁止。独占调用 `pe_target_adc_configure`，传入配置、当前 `target.adc.active.version`、同一时基的当前微秒值和停止、禁止确认。只允许首次采集前或已禁用且无故障的待机状态。成功后 ADC 版号递增，作废原校零资格，重新等待首帧，重走 Init 与 1,000 拍校零。失败保留活动版。接口不操作硬件，板端示例没有外部参数输入通道。
+
+**诊断读法**
+
+- `target.input.adc` 与 `target.adc.frame` 同帧。原始帧通过实例、事件、样本号、采样时刻和 ADC 版本核对身份。工程量直入使用原有有效位，ADC 版本为零。首个异常的质量和原码分别存入 `target.adc.first`、`first_data`，只在 `recorded` 为真时读取。没有样本时只保留事件和缺失原因。
+- `ADC_ZERO_CODE`、`ADC_GAIN`、`ADC_SCALE` 给出本拍公共零码、倍率、每码电压。未裁剪电压按 A、B、C、U、V、W、Idc1、Idc2、Vdc1、Vdc2 排列。码 4095 仍可计算电压，板端同时标记饱和，禁止将该量作为有效电流。
+- `ADC_RECEIVED`、`ADC_SATURATED`、`ADC_LOW`、`ADC_HIGH`、`ADC_FAILED` 和 `ADC_RECOVERY` 的低八位依次对应上述八路电流。电压有效区为 (0.6, 2.8] V，恢复窗暂取 [0.65, 2.75] V。失效通道中断确认与恢复，异常位消失不直接清锁。直流电流观测必须同时检查 `IDC_VALID`，失效时数值可能保留上次读数。
+- `ADC_BUS_SAT` 和 `ADC_BUS_FAIL` 低两位对应两路母线电压。`ADC_REASON` 位 0、1、2 分别为缺帧、参考失效和系数无效。`ADC_FIRST` 标记已保存首个异常，`ADC_FIRST_EVENT` 与 `ADC_FIRST_SAMPLE` 定位该拍。首帧前坏样本留证等待，采集建立后必需相失效当拍撤销许可。
 
 ## 控制和执行时序
 
@@ -125,7 +150,7 @@
 
 [TestPeDrive](../A06_Simulation/Simulink/TestPeDrive.m) 通过 `Simulink.SimulationInput` 临时覆盖模型变量和块参数，使用固定的 [PePlantProbe.slx](../A06_Simulation/Simulink/PePlantProbe.slx) 单独检查差模与机械负载。测试结束后保留顶层原有的模式与参数，在 `driveFolder` 中为每个闭环工况保存输入文本、PC 输出 CSV 和 MAT。MAT 中的 `D`、`E` 是具名诊断与事件表，`u`、`y` 是逐拍输入与控制输出，`shaft` 两列分别为机械角速度和电磁转矩，`p` 为工况参数，`err` 为回放最大绝对误差。也可在 MATLAB 外把每行 11 个空格分隔量送入 `pe_replay 1` 或 `pe_replay 2` 的标准输入，每行得到 19 个输出。字段顺序见 [pe_replay.h](../A06_Simulation/PC/pe_replay.h)。
 
-默认原始码工况共 2,603 拍，结果为 `raw_default.mat` 和带列名的 `raw_default.csv`。逐拍核对换算、校零、装载和任务顺序，逐子步重建载波及十二路门极。最后 100 拍分别检查共模交轴电流与转矩均值相对 2 A、1.2 N·m 的绝对误差小于 0.05 A、0.05 N·m，并单列电流范围。另测采集失效、旋变超时、旋变失信号、零偏越界和第 1,000 组校零后退出跳闸。后两项均要求整组偏置保持原值。
+默认原始码工况共 2,603 拍，结果为 `raw_default.mat` 和带列名的 `raw_default.csv`。逐拍核对换算、校零、装载和任务顺序，逐子步重建载波及十二路门极。最后 100 拍分别检查共模交轴电流与转矩均值相对 2 A、1.2 N·m 的绝对误差小于 0.05 A、0.05 N·m，并单列电流范围。另测采集失效、旋变超时、旋变失信号、零偏越界和第 1,000 组校零后退出跳闸。后两项均要求整组偏置保持原值。另在 `adc/` 保存三种非默认校正模式的闭环记录，每种独立执行 2,208 拍，逐拍与 PC 回放比较并验证系数、十路电压和校零提交时序。
 
 以下为 `InitPeDrive(id,'Ideal')` 的工程量对照，保留原跟踪判据和 50 μs 峰值至装载基线。
 

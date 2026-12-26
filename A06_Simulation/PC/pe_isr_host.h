@@ -70,6 +70,19 @@ typedef enum {
     PE_DIAG_OFFSET_W, /* V */
     PE_DIAG_OFFSET_DC1, /* V */
     PE_DIAG_OFFSET_DC2, /* V */
+    PE_DIAG_ADC_ZERO_CODE, /* code */
+    PE_DIAG_ADC_GAIN, /* 1 */
+    PE_DIAG_ADC_SCALE, /* V_code */
+    PE_DIAG_ADC_V_A, /* V */
+    PE_DIAG_ADC_V_B, /* V */
+    PE_DIAG_ADC_V_C, /* V */
+    PE_DIAG_ADC_V_U, /* V */
+    PE_DIAG_ADC_V_V, /* V */
+    PE_DIAG_ADC_V_W, /* V */
+    PE_DIAG_ADC_V_IDC1, /* V */
+    PE_DIAG_ADC_V_IDC2, /* V */
+    PE_DIAG_ADC_V_BUS1, /* V */
+    PE_DIAG_ADC_V_BUS2, /* V */
     PE_DIAG_COUNT
 } PeDiagIndex;
 
@@ -142,6 +155,21 @@ typedef enum {
     PE_EVT_CMP_U,
     PE_EVT_CMP_V,
     PE_EVT_CMP_W,
+    PE_EVT_ADC_VERSION,
+    PE_EVT_ADC_MANUAL,
+    PE_EVT_ADC_RECEIVED,
+    PE_EVT_ADC_SATURATED,
+    PE_EVT_ADC_LOW,
+    PE_EVT_ADC_HIGH,
+    PE_EVT_ADC_FAILED,
+    PE_EVT_ADC_RECOVERY,
+    PE_EVT_ADC_BUS_SAT,
+    PE_EVT_ADC_BUS_FAIL,
+    PE_EVT_ADC_REASON,
+    PE_EVT_ADC_FIRST,
+    PE_EVT_ADC_FIRST_EVENT,
+    PE_EVT_ADC_FIRST_SAMPLE,
+    PE_EVT_ADC_FIRST_REASON,
     PE_EVT_COUNT
 } PeEventIndex;
 
@@ -153,6 +181,9 @@ typedef struct {
     double dc[2]; /* 理想直流电源电压，V */
     double adc_miss_at, rdc_timeout_at, rdc_fault_at, bad_zero_at;
 } PeIsrOptions;
+
+/* 原始帧启动参数依次为手动零码开关、手动倍率开关、零码、倍率。 */
+bool pe_isr_adc_start(PeTarget *target, const double options[4]);
 
 bool pe_isr_host_step(PeTarget *target, const PeIsrOptions *options,
                       const double samples[PE_REPLAY_INPUTS], double control[PE_REPLAY_OUTPUTS],

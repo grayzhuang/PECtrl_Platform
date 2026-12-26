@@ -9,6 +9,8 @@
 #define ZERO_SPAN_V 0.010f
 #define ZERO_STILL_CODES 2
 
+static void reset_zero(PeTarget *t);
+
 PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
 {
     if (!t) return PE_INVALID;
@@ -21,12 +23,15 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     t->write = NULL;
     t->nominal_us = t->last_irq_us = t->samples = 0;
     t->adc_misses = t->spi_errors = 0;
-    t->zero = (PeZero){0};
-    for (int i = 0; i < 8; ++i) t->zero.offset[i] = ZERO_NOMINAL_V;
+    static const PeTargetAdc empty_adc = {0};
+    t->adc = empty_adc;
+    const PeAdcConfig automatic = {PE_ADC_AUTO, PE_ADC_AUTO, 0, 1};
+    pe_adc_prepare(&automatic, 1, &t->adc.active);
+    t->clock_started = false;
+    reset_zero(t);
     t->rdc = (PeRdcDiag){0};
     t->isr = (PeIsrStats){0};
-    t->trip_phases = t->dc_current_valid = 0;
-    t->dc_current[0] = t->dc_current[1] = 0;
+    t->trip_phases = 0;
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
     if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ ||
         (config->period_us * PE_SYSCLK_MHZ) % 2UL) {
@@ -47,42 +52,97 @@ static uint16_t bridge_mask(uint16_t phases)
     return (uint16_t)(((phases & 7U) ? 1U : 0U) | ((phases & 56U) ? 2U : 0U));
 }
 
-static bool current_amps(PeZero *z, int i, uint16_t code, PeAdc cal, float *amps)
+/* 顺序只在这里定义。动作有效区沿用原板级判据，恢复窗为离线示例。 */
+const PeAdcBoard pe_f28335_adc_board = {
+    {1, 0, 4, 2, 3, 5, 7, 8, 6, 9}, {0.6f, 2.8f}, {0.65f, 2.75f}
+};
+
+static void reset_zero(PeTarget *t)
 {
-    float v;
-    if (code >= 4095U || !pe_adc_convert(code, cal, &v) || v <= 0.6f || v > 2.8f) return false;
-    z->volts[i] = v;
-    *amps = (v - z->offset[i]) * 24.99f;
-    return true;
+    static const PeZero initial = {0};
+    t->zero = initial;
+    for (int i = 0; i < 8; ++i) t->zero.offset[i] = ZERO_NOMINAL_V;
+    t->dc_current_valid = 0;
+    t->dc_current[0] = t->dc_current[1] = 0;
 }
 
-static void convert_adc(PeTarget *t, const uint16_t a[12])
+PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_t base,
+                                 uint32_t now, bool stopped, bool inhibited)
 {
-    /* 按实际采样对给结果编号，改线关系只应用一次。 */
-    enum { IB, IA, IU, IV, IC, IW, VDC1, IDC1, IDC2, VDC2, GND, REF };
-    static const uint16_t phase[6] = {IA, IB, IC, IU, IV, IW};
-    static const uint16_t bus[2] = {VDC1, VDC2}, current[2] = {IDC1, IDC2};
+    if (!t || !config || !t->rte.initialized) return PE_INVALID;
+    PeDriveRte *r = &t->rte;
+    const bool startup = !t->entries && r->drive.mode == PE_SLEEP;
+    if (!stopped || !inhibited || t->busy || !r->pwm.inhibited || r->pwm.accepted ||
+        (!startup && (r->drive.mode != PE_STANDBY || !t->input.inhibited || t->input.command.enable)) ||
+        t->trip_phases || r->drive.latched || !CtrlSw_ParamValid(&r->drive, &r->active) ||
+        r->cal.status == PE_QUEUED || r->cal.status == PE_READY ||
+        base != t->adc.active.version || base == UINT32_MAX) return PE_REJECTED;
+    PeAdcSetup next;
+    if (!pe_adc_prepare(config, base+1U, &next)) return PE_INVALID;
+    /* 停触发后独占重建，保留控制参数、事件计数和首因。 */
+    PeDrive drive;
+    if (CtrlSw_Init(&drive, r->drive.instance, &r->active) != PE_OK) return PE_INVALID;
+    drive.first_cause = r->drive.first_cause;
+    drive.first_event = r->drive.first_event;
+    drive.adc_version = next.version;
+    r->drive = drive;
+    r->counter = 0;
+    r->acquired = r->seen_event = r->speed_due = false;
+    r->start_us = now;
+    r->pwm.written = 0;
+    t->adc.active = next;
+    t->adc.frame = (PeAdcData){0};
+    t->input = (PeDriveInput){0};
+    t->output = (PeDriveOutput){0};
+    t->rdc.history = false;
+    t->clock_started = false;
+    reset_zero(t);
+    t->status = PE_WAIT;
+    return PE_OK;
+}
+
+static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
+{
     PeDriveInput *in = &t->input;
-    const uint16_t gnd = a[GND], ref = a[REF];
-    if (ref <= gnd || ref >= 4095U) return;
-    /* 保持原模型的乘法修正方向。使用浮点差，避免 C28x 无符号下溢。 */
-    const float lsb = 3.0f / 4095.0f;
-    const float gain = ((float)ref - (float)gnd) * lsb / 2.048f;
-    const PeAdc cal = {4095, (float)gnd, lsb * gain};
-    float v;
-    for (uint16_t i = 0; i < 6; ++i) {
-        in->identity[i] = i;
-        if (current_amps(&t->zero, i, a[phase[i]], cal, &in->phase.x[i]))
-            in->valid_mask |= (uint16_t)(1U << i);
-    }
-    for (int j = 0; j < 2; ++j) {
-        const uint16_t code = a[bus[j]];
-        if (code >= gnd && code < 4095U && pe_adc_convert(code, cal, &v)) {
-            in->dc[j] = v * 99.920457f;
-            in->bus_mask |= (uint16_t)(1U << j);
+    PeAdcQuality *q = &in->adc;
+    PeAdcData *f = &t->adc.frame;
+    q->instance = in->instance;
+    q->event = in->event;
+    q->version = t->adc.active.version;
+    q->offsets_ready = t->zero.ready;
+    if (!t->rte.acquired) t->rte.drive.adc_version = q->version;
+    t->dc_current_valid = 0;
+    if (!raw->adc_ready) {
+        static const PeAdcData empty = {0};
+        *f = empty;
+        q->reason = PE_ADC_MISSING;
+        ++t->adc_misses;
+    } else {
+        in->present = true;
+        q->sample = in->sample = ++t->samples;
+        q->time_us = in->time.sample_us[0];
+        for (unsigned i = 0; i < 12; ++i) f->raw[i] = raw->adc[i];
+        const uint16_t mask = pe_adc_decode(&pe_f28335_adc_board, &t->adc.active, f, q);
+        in->valid_mask = mask & 63U;
+        t->dc_current_valid = mask >> 6;
+        in->bus_mask = (uint16_t)(3U & ~q->bus_failed);
+        for (unsigned i = 0; i < 6; ++i) {
+            in->identity[i] = (uint16_t)i;
+            if (mask & (1U << i))
+                in->phase.x[i] = (f->volts[i] - t->zero.offset[i])*24.99f;
         }
-        if (current_amps(&t->zero, j + 6, a[current[j]], cal, &t->dc_current[j]))
-            t->dc_current_valid |= (uint16_t)(1U << j);
+        for (unsigned j = 0; j < 2; ++j) {
+            if (in->bus_mask & (1U << j)) in->dc[j] = f->volts[8U+j]*99.920457f;
+            if (t->dc_current_valid & (1U << j))
+                t->dc_current[j] = (f->volts[6U+j] - t->zero.offset[6U+j])*24.99f;
+        }
+    }
+    /* 首次异常同时冻结全部通道。没有 ADC 帧时只留事件，不沿用旧原码或系数。 */
+    if (!t->adc.recorded && (q->reason || q->bus_failed || in->valid_mask != 63U ||
+                             t->dc_current_valid != 3U)) {
+        t->adc.first = *q;
+        t->adc.first_data = *f;
+        t->adc.recorded = true;
     }
 }
 
@@ -157,7 +217,7 @@ static uint32_t calibrate(PeTarget *t, uint32_t faults)
     const int16_t move = delta_codes(t->rdc.last_good, z->anchor);
     if (move < -ZERO_STILL_CODES || move > ZERO_STILL_CODES) z->reason |= PE_ZERO_MOVING;
     for (int i = 0; i < 8; ++i) {
-        const float v = z->volts[i];
+        const float v = t->adc.frame.volts[i];
         if (!z->count || v < z->low[i]) z->low[i] = v;
         if (!z->count || v > z->high[i]) z->high[i] = v;
         uint16_t reason = 0;
@@ -170,7 +230,7 @@ static uint32_t calibrate(PeTarget *t, uint32_t faults)
     }
     if (z->reason) return PE_F_CONFIG;
     /* 累计相对名义中点的差，减少单精度累加误差。最后一拍仍用原工作组。 */
-    for (int i = 0; i < 8; ++i) z->sum_delta[i] += z->volts[i] - ZERO_NOMINAL_V;
+    for (int i = 0; i < 8; ++i) z->sum_delta[i] += t->adc.frame.volts[i] - ZERO_NOMINAL_V;
     if (++z->count == PE_ZERO_SAMPLES) {
         for (int i = 0; i < 8; ++i)
             z->candidate[i] = ZERO_NOMINAL_V + z->sum_delta[i] / PE_ZERO_SAMPLES;
@@ -186,11 +246,12 @@ static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
     const uint32_t period = c->period_us;
     uint32_t faults = 0;
     /* 使用载波零点为名义时基。实测入口间隔只检查错拍，避免量化抖动进入差分。 */
-    if (event || t->rte.seen_event) {
+    if (t->clock_started) {
         const uint32_t elapsed = raw->irq_us - t->last_irq_us;
         if (elapsed <= period/2U || elapsed >= period + period/2U) faults |= PE_F_DEADLINE;
         t->nominal_us += period;
     } else {
+        t->clock_started = true;
         t->nominal_us = raw->irq_us;
     }
     t->last_irq_us = raw->irq_us;
@@ -213,12 +274,7 @@ static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
     }
     t->trip_phases |= raw->trip_phases;
     in->trip_mask = bridge_mask(t->trip_phases);
-    t->dc_current_valid = 0;
-    if (raw->adc_ready) {
-        in->present = true;
-        in->sample = ++t->samples;
-        convert_adc(t, raw->adc);
-    } else ++t->adc_misses;
+    convert_adc(t, raw);
     const bool gap = (faults & PE_F_DEADLINE) != 0;
     faults |= resolver(t, raw, gap);
     const uint32_t zero_faults = calibrate(t, faults);

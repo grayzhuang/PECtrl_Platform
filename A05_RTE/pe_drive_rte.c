@@ -151,8 +151,12 @@ PeCalStatus pe_calibrate(PeDriveRte *r, PeCalibration q)
     return result == PE_QUEUED ? pe_cal_idle(r) : result;
 }
 
-static bool frame_valid(const PeDriveInput *in, const PeDriveConfig *c)
+static bool frame_valid(const PeDrive *s, const PeDriveInput *in, const PeDriveConfig *c)
 {
+    const PeAdcQuality *q = &in->adc;
+    if (!CtrlSw_AdcMatches(s, in) || (s->adc_version &&
+        (q->reason || q->received != 0xffU || q->saturated || q->low || q->high ||
+         q->failed || q->bus_failed || q->bus_saturated))) return false;
     if (!in->present || !in->position_valid || in->valid_mask != 63 || in->bus_mask != 3 ||
         !(in->mechanical >= 0 && in->mechanical < PE_TAU_F) ||
         in->now_us - in->time.position_us >= c->period_us) return false;
@@ -236,7 +240,7 @@ static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, 
         (q->action == PE_APPLY && r->drive.mode == PE_STANDBY && r->pwm.inhibited &&
          in->inhibited && !cmd->enable);
     if (!allowed || faults || r->drive.latched || !in->service_released || !cmd->valid ||
-        !cmd->owner || in->now_us - cmd->time_us >= c->command_us || !frame_valid(in, c) ||
+        !cmd->owner || in->now_us - cmd->time_us >= c->command_us || !frame_valid(&r->drive, in, c) ||
         !q->authorized || !q->id || q->id != cal->id || q->instance != r->drive.instance ||
         q->base != cal->base || cal->base != r->active.version || cal->base == UINT32_MAX ||
         cal->pending.config.motor != c->motor || cal->pending.version != cal->base + 1U ||
@@ -303,7 +307,7 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
     r->pwm.accepted = false;
     r->pwm.written = 0;
     if (!r->acquired) {
-        const bool complete = frame_valid(in, c);
+        const bool complete = frame_valid(&r->drive, in, c);
         /* 首帧前尚无 ASW 调用。故障后只接受另一次禁用、健康且授权的新复位沿。 */
         if (r->drive.latched) {
             *out = empty_output;

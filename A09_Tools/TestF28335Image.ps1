@@ -30,7 +30,7 @@ $symbols = $info.symbol_table.symbol
 foreach ($name in 'code_start','_c_int00','_main','_InitPll','_InitPieCtrl','_InitPieVectTable',
          '_Isr_PwmIsr','_pe_target_init','_pe_target_io_step','_pe_target_record_isr','_pe_target_finish','_pe_rte_fast_step',
          '_pe_f28335_init','_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit',
-         '_pe_f28335_write','_pe_adc_convert','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
+         '_pe_f28335_write','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
          '_pe_cal_idle','_CtrlSw_ParamValid','_pe_command_prepared','_pe_current_prepared',
          '_pe_pi_step','_pe_modulate_prepared') {
     if (@($symbols | Where-Object name -CEQ $name).Count -ne 1) { throw "符号缺失或重复。$name" }

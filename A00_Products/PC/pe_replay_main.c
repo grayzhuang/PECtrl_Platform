@@ -9,7 +9,7 @@
 
 int main(int argc, char **argv)
 {
-    const bool raw = argc == 13 && !strcmp(argv[2],"--raw");
+    const bool raw = (argc == 13 || argc == 17) && !strcmp(argv[2],"--raw");
     const bool isr = raw || (argc == 7 && !strcmp(argv[2],"--isr"));
     if (argc != 2 && !isr) return 2;
     PeDriveConfig config = ProductConfig_Default();
@@ -47,6 +47,17 @@ int main(int argc, char **argv)
             }
         }
         if (pe_target_init(&target,&config) != PE_OK) return 3;
+        if (raw && argc == 17) {
+            double adc[4];
+            for (int i = 0; i < 4; ++i) {
+                char *end;
+                const char *arg = argv[i+13];
+                errno = 0;
+                adc[i] = strtod(arg, &end);
+                if (end == arg || *end || errno) return 2;
+            }
+            if (!pe_isr_adc_start(&target, adc)) return 2;
+        }
     } else if (pe_drive_init(&r,&config,1,0,1) != PE_OK) return 3;
     double u[PE_REPLAY_INPUTS], y[PE_REPLAY_OUTPUTS];
     uint32_t k = 0;

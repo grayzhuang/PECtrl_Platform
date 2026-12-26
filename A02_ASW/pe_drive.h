@@ -58,6 +58,9 @@ typedef struct {
     PeCurrentState current;
     bool published;
     PeParamPermit param;
+    uint32_t adc_version; /* 原始采集时由产品层在首帧前绑定，工程量入口为零 */
+    uint32_t adc_sample;
+    bool adc_seen;
 } PeDrive;
 typedef struct {
     PeActuation request;
@@ -76,6 +79,7 @@ typedef struct {
  * 仅在零初始化或已获准的完整重建时调用 Init。正常复位通过 Exec。 */
 PeStatus CtrlSw_Init(PeDrive *state, uint32_t instance, const PeDriveParam *p);
 bool CtrlSw_ParamValid(const PeDrive *state, const PeDriveParam *p);
+bool CtrlSw_AdcMatches(const PeDrive *state, const PeDriveInput *in);
 PeStatus CtrlSw_Exec(PeDrive *state, const PeDriveParam *p, const PeDriveInput *in,
                      bool speed_due, PeDriveOutput *out);
 bool MotionFbk_Upd(PeMotionState *state, const PeDriveParam *p, float mechanical,

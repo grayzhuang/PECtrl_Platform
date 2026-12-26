@@ -7,7 +7,7 @@ typedef char StateFits[(sizeof(PeTarget) <= PE_ISR_STATE) ? 1 : -1];
 typedef char DiagFits[(PE_ISR_DIAG == PE_DIAG_COUNT && PE_ISR_EVENT == PE_EVT_COUNT) ? 1 : -1];
 
 /* C Caller 只交换主机快照。一次离散事件只反馈一份状态，重复求值不修改拍初值。 */
-void pe_sim_pwm_isr(const double samples[11], double motor, const double options[11],
+void pe_sim_pwm_isr(const double samples[11], double motor, const double options[15],
                     const uint8_t previous[PE_ISR_STATE], double control[19],
                     float Diag[PE_ISR_DIAG], uint32_t event[PE_ISR_EVENT],
                     uint8_t next[PE_ISR_STATE], uint16_t *ok)
@@ -21,6 +21,7 @@ void pe_sim_pwm_isr(const double samples[11], double motor, const double options
         PeDriveConfig c = ProductConfig_Default();
         c.motor = id;
         pe_target_init(&t, &c);
+        if (opt.raw_io && !pe_isr_adc_start(&t, options+11)) t.rte.initialized = false;
     }
     *ok = t.rte.initialized && t.rte.active.config.motor == id &&
           pe_isr_host_step(&t, &opt, samples, control, Diag, event);

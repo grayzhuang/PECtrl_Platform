@@ -15,6 +15,8 @@ function [plant,stimulus,motorId] = InitPeDrive(motorId,profile)
     plant.rdcTimeoutAt = -1;
     plant.rdcFaultAt = -1;
     plant.badZeroAt = -1;
+    % 只在原始帧启动时读取，依次为手动零码、手动倍率的选择位，零码和倍率。
+    plant.adcCal = [0 0 0 1];
     plant.count = 400;
     if plant.rawIO
         % 120 ms 自检等待、1000 个无流样本、复核进入待机，随后给一次启动沿。

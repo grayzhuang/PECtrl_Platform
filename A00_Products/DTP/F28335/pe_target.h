@@ -18,10 +18,19 @@ enum {
 };
 typedef struct {
     /* 电压单位 V，通道依次为 A、B、C、U、V、W、Idc1、Idc2。 */
-    float offset[8], volts[8], sum_delta[8], low[8], high[8], candidate[8];
+    float offset[8], sum_delta[8], low[8], high[8], candidate[8];
     uint16_t count, anchor, bad_channels, reason;
     bool pending, ready;
 } PeZero;
+
+typedef struct {
+    PeAdcSetup active;
+    PeAdcData frame; /* 与 input.adc 同帧，只读至下次采集 */
+    PeAdcQuality first;
+    PeAdcData first_data;
+    bool recorded;
+} PeTargetAdc;
+extern const PeAdcBoard pe_f28335_adc_board;
 
 /* 低八位保留 AD2S1210 原码，高位为链路和运动诊断。 */
 enum {
@@ -50,6 +59,8 @@ typedef struct {
     uint32_t nominal_us, last_irq_us, samples;
     uint32_t adc_misses, spi_errors;
     PeZero zero;
+    PeTargetAdc adc;
+    bool clock_started;
     PeRdcDiag rdc;
     PeIsrStats isr;
     uint16_t trip_phases;
@@ -63,6 +74,10 @@ typedef struct {
 
 /* 仅用于禁止输出的 RAM 工程。每个实例由一个非嵌套的中断源拥有。 */
 PeStatus pe_target_init(PeTarget *target, const PeDriveConfig *config);
+/* 独占停机入口。调用方须停触发、排空旧转换并确认禁止。成功后从新首帧重新校零。
+ * base 为当前 ADC 配置版，now_us 与采集时基相同，旧控制参数和事件号保留。 */
+PeStatus pe_target_adc_configure(PeTarget *target, const PeAdcConfig *config, uint32_t base,
+                                 uint32_t now_us, bool triggers_stopped, bool inhibited);
 /* now_us 从开放触发前的零点起计。调度器给出事件号，快照携带独立采样号。
  * NULL 表示无帧。PE_OK 只代表完成控制调用，仍需检查故障与受理状态。 */
 PeStatus pe_target_pwm_step(PeTarget *target, uint32_t now_us, const PeDriveInput *frame);

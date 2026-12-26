@@ -31,11 +31,35 @@ static void change_mode(PeDrive *s, PeDriveMode mode, uint32_t now)
     s->entered_us = now;
 }
 
+bool CtrlSw_AdcMatches(const PeDrive *s, const PeDriveInput *in)
+{
+    const PeAdcQuality *q = &in->adc;
+    if (!s->adc_version) return !q->version;
+    return q->version == s->adc_version && q->instance == s->instance &&
+           q->instance == in->instance && q->event == in->event && q->sample == in->sample &&
+           q->time_us == in->time.sample_us[0] && q->time_us == in->time.sample_us[1] &&
+           (!s->adc_seen || q->sample != s->adc_sample);
+}
+
 static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                                PeMotion *motion, bool *healthy)
 {
     const PeDriveConfig *c = &p->config;
     uint32_t faults = 0;
+    const PeAdcQuality *q = &in->adc;
+    const bool raw = s->adc_version != 0 || q->version != 0;
+    const bool matched = !raw || (in->present && CtrlSw_AdcMatches(s, in));
+    if (!matched) faults |= PE_F_FRAME;
+    if (raw && matched) {
+        s->adc_sample = in->sample;
+        s->adc_seen = true;
+    }
+    /* 工程量入口以既有有效位声明质量。原码入口还须核对同帧证据，坏相不屏蔽好相。 */
+    const uint16_t usable = !matched || (raw && q->reason) ? 0U : in->valid_mask;
+    const uint16_t currents = raw ? (uint16_t)(usable & q->received &
+        ~(q->failed | q->saturated | q->low | q->high)) : usable;
+    const uint16_t buses = !matched || (raw && q->reason) ? 0U :
+        (raw ? (uint16_t)(in->bus_mask & ~(q->bus_failed | q->bus_saturated)) : in->bus_mask);
     if (!in->service_released) faults |= PE_F_SERVICE;
     if (in->trip_mask) {
         s->trip_bridge |= in->trip_mask;
@@ -43,35 +67,38 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
     }
     if (!in->present) faults |= PE_F_FRAME;
     if (in->instance != s->instance || in->version != p->version) faults |= PE_F_COMMAND;
-    if (in->bus_mask != 3) faults |= PE_F_BUS;
+    if (buses != 3) faults |= PE_F_BUS;
     for (int j = 0; j < 2; ++j) {
-        if (!(in->bus_mask & (1U << j))) continue;
+        if (!(buses & (1U << j))) continue;
         if (!isfinite(in->dc[j])) faults |= PE_F_BUS;
         else if (in->dc[j] <= c->bridge[j].dc_min) faults |= PE_F_UNDER;
         else if (in->dc[j] >= c->dc_high) faults |= PE_F_OVER;
     }
-    if (in->valid_mask != 63) faults |= PE_F_SENSOR;
-    const bool calibrating = !in->offsets_ok &&
+    if (currents != 63) faults |= PE_F_SENSOR;
+    const bool calibrating = raw ? !q->offsets_ready : !in->offsets_ok &&
         (s->mode == PE_SLEEP || s->mode == PE_INIT || s->mode == PE_CALIB);
+    if (raw && calibrating && (s->mode == PE_RUN || s->mode == PE_BOOTSTRAP ||
+                               s->mode == PE_STANDBY)) faults |= PE_F_CONFIG;
     /* 同一桥共用采样时刻，故障位和计时器仍按 ABC、UVW 六相独立维护。 */
     for (unsigned j = 0; j < 2; ++j) {
         for (unsigned k = 0; k < 3; ++k) {
             const unsigned i = 3U*j + k;
             const uint16_t bit = (uint16_t)(1U << i);
             const float amp = fabsf(in->phase.x[i]);
-            const bool valid = in->present && (in->valid_mask & bit) &&
+            const bool valid = in->present && (currents & bit) &&
                                in->identity[i] == i && isfinite(amp);
             if (!valid) {
                 faults |= PE_F_SENSOR;
                 s->bad_phase |= bit;
             }
             /* 未校正的电流不累计过流或恢复证据。 */
-            if (calibrating) {
+            if (calibrating && valid) {
                 *healthy = false;
                 continue;
             }
             const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[j],
-                valid && amp >= c->sustained, valid && amp < c->release, true, true,
+                valid && amp >= c->sustained,
+                valid && amp < c->release && (!raw || (q->recovery & bit)), true, true,
                 false, valid && amp >= c->instant};
             pe_fault_confirm(&s->phase[i], sample, c->on_us, c->off_us);
             if (s->phase[i].confirmed) {
