@@ -128,7 +128,7 @@ bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *
     PePwmBounds bounds;
     for (unsigned j = 0; j < 2; ++j) {
         const PeRange d = bridge[j].duty;
-        /* 按原单精度商找首末计数。乘积取整会误判端点。用宽中点避免 C28x 回绕。 */
+        /* 按本机单精度商找首末计数。乘积取整会误判端点。用宽中点避免 C28x 回绕。 */
         uint32_t lo = 0, hi = top;
         while (lo < hi) {
             const uint32_t mid = (lo + hi) >> 1;
@@ -150,48 +150,43 @@ bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *
     return true;
 }
 
-static inline bool pwm_quantize(float duty, const PeRange *range, uint16_t top, uint16_t *count)
-{
-    /* 先拒绝非有限或越界原值。闭区间保证取整后在 0～top 内。 */
-    if (!(duty >= range->low && duty <= range->high)) return false;
-    *count = (uint16_t)floorf(duty*top + 0.5f);
-    return true;
-}
-
-bool pe_pwm_compare(const PeActuation *r, const PeBridge bridge[2],
-                    uint16_t top, uint16_t compare[6])
+static bool pwm_quantize(const PePhases *duty, const PeBridge bridge[2], uint16_t top,
+                         const PePwmBounds *bounds, uint16_t compare[6])
 {
     uint16_t next[6];
-    if (!r || !compare || !bridge || !top || !r->valid || !r->permit ||
-        r->gate != PE_GATE_PWM || !pe_bridge_valid(&bridge[0]) ||
-        !pe_bridge_valid(&bridge[1])) return false;
-    /* 独立入口没有跨调用冻结的配置，保留直接回读。 */
     for (unsigned j = 0; j < 2; ++j) {
-        const PeRange *d = &bridge[j].duty;
+        const PeRange range = bridge[j].duty;
+        const uint16_t low = bounds->low[j], high = bounds->high[j];
         for (unsigned k = 0; k < 3; ++k) {
             const unsigned i = 3U*j + k;
-            if (!pwm_quantize(r->duty.x[i], d, top, &next[i])) return false;
-            const float actual = (float)next[i]/top;
-            if (!(actual >= d->low && actual <= d->high)) return false;
+            const float d = duty->x[i];
+            if (!isfinite(d)) return false;
+            /* 越界值直接取端计数，避免大数参与乘法和无符号转换。 */
+            if (d <= range.low) next[i] = low;
+            else if (d >= range.high) next[i] = high;
+            else {
+                const uint16_t n = (uint16_t)floorf(d*top + 0.5f);
+                next[i] = n < low ? low : n > high ? high : n;
+            }
         }
     }
     for (int i = 0; i < 6; ++i) compare[i] = next[i];
     return true;
 }
 
+bool pe_pwm_compare(const PeActuation *r, const PeBridge bridge[2],
+                    uint16_t top, uint16_t compare[6])
+{
+    PePwmBounds bounds;
+    if (!r || !compare || !bridge || !r->valid || !r->permit ||
+        r->gate != PE_GATE_PWM || !pe_bridge_valid(&bridge[0]) ||
+        !pe_bridge_valid(&bridge[1])) return false;
+    /* 独立入口没有跨调用冻结的配置。 */
+    return pe_pwm_bounds_prepare(bridge, top, &bounds) &&
+           pwm_quantize(&r->duty, bridge, top, &bounds, compare);
+}
+
 bool pe_pwm_compare_prepared(const PePhases *duty, const PeBridge bridge[2], PePwm *pwm)
 {
-    uint16_t next[6];
-    const uint16_t top = pwm->top;
-    for (unsigned j = 0; j < 2; ++j) {
-        const PeRange *d = &bridge[j].duty;
-        const uint16_t low = pwm->bounds.low[j], high = pwm->bounds.high[j];
-        for (unsigned k = 0; k < 3; ++k) {
-            const unsigned i = 3U*j + k;
-            if (!pwm_quantize(duty->x[i], d, top, &next[i]) ||
-                next[i] < low || next[i] > high) return false;
-        }
-    }
-    for (int i = 0; i < 6; ++i) pwm->compare[i] = next[i];
-    return true;
+    return pwm_quantize(duty, bridge, pwm->top, &pwm->bounds, pwm->compare);
 }

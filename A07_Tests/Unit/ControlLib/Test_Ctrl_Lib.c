@@ -187,18 +187,28 @@ static int modulation(void)
     bridge[0].dc = bridge[1].dc = 300;
     v = (PePhases){{155,0,-155,0,0,0}};
     CHECK(pe_modulate(&v,bridge,&m) && m.corrected);
-    CHECK(m.first==0.774193525f && m.scale==0.774193466f && m.duty.x[2]==0.100000054f);
+    CHECK(m.first==0.774193525f && m.scale==m.first && m.duty.x[2]==0.1f);
     v.x[0] = FLT_MAX;
     CHECK(!pe_modulate(&v,bridge,&m));
     v = (PePhases){{0}};
     CHECK(pe_modulate(&v,bridge,&m) && m.scale==1 && m.duty.x[5]==0.5f);
 
-    /* 让最后一相 W 触发回退，先算完的 ABC 也必须改用第二次比例。 */
+    /* W 触发限幅，不改变已计算的 ABC 和共同电压比例。 */
     bridge[0] = (PeBridge){10,1,3,0,{0.125f,0.875f}};
     v = (PePhases){{3,0,-3,155,0,-155}};
     CHECK(pe_modulate(&v,bridge,&m) && m.corrected && m.limiting==2);
-    CHECK(m.duty.x[5]==0.100000054f && m.duty.x[0]==0.5f + (m.scale*3.0f)/10.0f);
-    CHECK(m.duty.x[0]!=0.5f + (m.first*3.0f)/10.0f);
+    CHECK(m.duty.x[5]==0.1f && m.first==0.774193525f && m.scale==m.first);
+    CHECK(m.duty.x[0]==0.5f + (m.first*3.0f)/10.0f);
+    const PeModulation saved=m;
+    v.x[5]=NAN;
+    CHECK(!pe_modulate(&v,bridge,&m) && !memcmp(&m.duty,&saved.duty,sizeof m.duty));
+    /* 非对称区间，上下两端同时外溢。未受限桥仍保持自己的中点。 */
+    bridge[0]=(PeBridge){3,1,3,0,{0.2f,0.7f}};
+    v=(PePhases){{21,0,-21,0,0,0}};
+    CHECK(pe_modulate(&v,bridge,&m) && m.corrected && m.limiting==1);
+    CHECK(m.first==0.0357142873f && m.scale==m.first);
+    CHECK(m.duty.x[0]==0.7f && m.duty.x[1]==0.45f && m.duty.x[2]==0.2f);
+    for (int i=3; i<6; ++i) CHECK(m.duty.x[i]==0.5f);
     /* 异母线、异区间、异中心。ABC 限幅时 UVW 仍用本桥中心和公共比例。 */
     bridge[0] = (PeBridge){8,1,3,0,{0.125f,0.875f}};
     bridge[1] = (PeBridge){16,1,3,0,{0.375f,0.875f}};
@@ -214,21 +224,19 @@ static int modulation_division(void)
 {
     const float dc[]={9,26,300,3,23};
     const float amp[]={4,11,155,3,21};
-    const float initial[]={0.899999976f,0.945454538f,0.774193525f};
+    const float initial[]={0.899999976f,0.945454538f,0.774193525f,0.350000024f,0.438095242f};
     PeBridge b[2]={ten,ten};
     for (int i=0; i<5; ++i) {
         b[0].dc=b[1].dc=dc[i];
         b[0].duty=b[1].duty=i==3 ? (PeRange){0.15f,0.85f} : ten.duty;
         const PePhases v={{amp[i],0,-amp[i],0,0,0}};
         PeModulation m={.scale=-1, .duty={{11,22,33,44,55,66}}};
-        CHECK(pe_modulate(&v,b,&m)==(i<3));
-        if (i>=3) {
-            CHECK(m.scale==-1 && m.duty.x[0]==11 && m.duty.x[5]==66);
-            continue;
-        }
-        CHECK(m.first==initial[i] && m.limiting==1 && m.corrected==(i==2));
-        if (i==2) {
-            CHECK(m.scale==0.774193466f && m.duty.x[2]==0.100000054f);
+        CHECK(pe_modulate(&v,b,&m));
+        CHECK(m.first==initial[i] && m.scale==m.first && m.limiting==1 && m.corrected==(i>=2));
+        CHECK(m.duty.x[0]==b[0].duty.high && m.duty.x[1]==0.5f);
+        for (int k=3; k<6; ++k) CHECK(m.duty.x[k]==0.5f);
+        if (i>=2) {
+            CHECK(m.duty.x[2]==b[0].duty.low);
         } else {
             const float inv=1.0f/dc[i];
             CHECK(m.first==m.scale && m.duty.x[2]==0.100000024f);

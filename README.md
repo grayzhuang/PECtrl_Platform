@@ -98,11 +98,11 @@ legend('给定','反馈')
 - 双三相算法可用 [`pe_current_step_ref`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`pe_current_command_in_range`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。升级时重新编译全部调用方，重新初始化整机状态。
-- [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `PePwm` 的旧状态不能跨版本复用。
+- [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。有限占空比和舍入后的计数分别按桥限幅，六路整组交付。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `PePwm` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [BSP_Intf.h](A04_Interface/BSP_Intf.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
-- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/Target/F28335/Test_DTP_Link.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
+- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 标准 RTS 链接[离线探针](A07_Tests/Target/F28335/Test_DTP_Link.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
 - 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
 
 ## 构建 F28335 双三相 CCS 工程
@@ -112,12 +112,14 @@ legend('给定','反馈')
 1. 准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。在 **CCStudio IDE Settings → General → Compilers** 确认编译器已被识别。
 2. 在 **File → Import Projects** 选择 `A00_Products/DTP/F28335/CCS`，按 [TI 导入说明](https://software-dl.ti.com/ccs/esd/documents/users_guide_ccs_21.1.0/ccs_getting-started.html#importing-a-ccstudio-ide-project) 保留工程原位置。若工作区仍打开 `Build/ccs` 下的旧同名工程，先将旧工程从工作区移除，保留磁盘文件。
 3. 在 **Project Properties → General → Variables** 核对下表。选择 `PeDtpF28335 / RAM`，首次构建或切换 SDK 后执行 **Re-build Project(s)**。平时直接在 CCS 修改工程、保存并构建。
-4. 在仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 中同次构建的映像、MAP 和链接器 XML，核对启动、对象清单、运行库、符号、寄存器地址和栈分配。检查其他构建目录可用 `-RamDir`。
+4. 在仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 中同次构建的映像、MAP 和链接器 XML，核对启动、对象清单、数学函数所属的库成员、两张查找表的 RAM 分配、寄存器地址和栈分配。检查其他构建目录可用 `-RamDir`。
+
+RAM 工程在 `libc.a` 之前链接 TI FastRTS 整库 `rts2800_fpu32_fast_supplement_coff.lib`。CCS 使用 C2000Ware 的 `libraries/math/FPUfastRTS/c28/lib` 搜索路径。链接器按引用抽取成员，单精度除法、开方、指数、正弦和余弦来自 FastRTS，启动代码及其余未覆盖函数由标准 RTS 提供。PC、Simulink 和离线探针的数学库保持各自配置。
 
 | 工程变量 | 默认来源 | 用途 |
 |---|---|---|
 | `PE_ROOT` | `${PROJECT_ROOT}/../../../..` | 从工程目录回到仓库根目录，定位产品、控制库和构建输出 |
-| `C2000WARE_ROOT` | `${CCS_INSTALL_ROOT}/../../c2000/C2000Ware_5_02_00_00` | 从 CCS 安装位置定位 SDK，链接 F2833x 驱动、启动代码和头文件 |
+| `C2000WARE_ROOT` | `${CCS_INSTALL_ROOT}/../../c2000/C2000Ware_5_02_00_00` | 从 CCS 安装位置找到 SDK，提供 F2833x 驱动、启动代码、头文件和 FastRTS 库 |
 | `CG_TOOL_ROOT` | CCS 为所选编译器提供 | 定位编译器头文件及运行库 |
 
 在 **CCStudio IDE Settings → General → Variables** 选择 **Show both user-defined and system variables** 可查看系统变量。若 SDK 与 CCS 分开安装，可在此定义指向 SDK 的目录变量，在工程属性中用它设置 `C2000WARE_ROOT`。同时核对链接源文件与编译器包含路径，参见 [TI 工程路径变量说明](https://software-dl.ti.com/ccs/esd/documents/ccs_portable-projects.html)。本机绝对路径不要提交到 Git。

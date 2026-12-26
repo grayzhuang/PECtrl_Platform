@@ -48,6 +48,8 @@
 
 RAM 配置选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/F28335_Main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/DTP_RAM.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
 
+CCS 的 RAM 配置优先使用 TI FastRTS FPU32 COFF 库。`FPUmathTables.obj` 与 `exptable_f32.obj` 随映像装入 L0～L5，按两个 16 位字对齐。C2000Ware 5.02.00.00 的两张表共占 1866 个 16 位字。[参数构建](../A00_Products/DTP/Product_Cfg.c)在采样周期达到速度滤波时间常数的 18 倍时直接采用单精度系数 1，避免大自变量超出指数表。可核对同版 SDK 的 `libraries/math/FPUfastRTS/c28/source/fpu32/exp_f32.asm` 和 `exptable_f32.asm`。
+
 1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环的 `pe_background_step` 累计心跳，有排队请求时调用 `pe_cal_idle`。当前板端没有外部标定请求源。
 2. [外设驱动](../A01_BSW/Drivers/F28335/F28335_Drv.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/Product_Cfg.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于检查入口间隔和 SPI 超时，不触发控制。
 3. `Isr_PwmIsr` 清事件，读取位置、ADC 和跳闸，经 [pe_target_io_step](../A00_Products/DTP/F28335/F28335_Target.c) 进入一次 [pe_rte_fast_step](../A05_RTE/Drive_RTE.c)。RTE 统一分频、调用 ASW 并复核请求。ISR 按许可写比较值或强制禁止。出口读取 OST，必要时立即撤权，调用 `pe_target_finish` 后应答 PIE 第 3 组。
@@ -102,7 +104,7 @@ GPIO48、49 拉低，GPIO59 拉高，GPIO60 拉低。GPIO54～56 为 SPI-A 数�
 
 ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V、W 顺序写 CMPA。上数比较清零、下数比较置位，上升沿和下降沿延时各 300 个时基计数（2 μs）。内部正常模式采用高有效互补，普通禁止使用独立的连续软件强制低。寄存器定义见 [TI SPRUI07 第 1、3、7、9 章](https://www.ti.com/lit/ug/sprui07/sprui07.pdf)。
 
-目标适配层把最终 TBPRD 传给 RTE 初始化。BSW 按两桥各自的 Duty 硬限准备[可用计数范围](DualThreePhase.md#pwm-counts)。整机运行时由 RTE 判定请求模式、有效位、许可、事件标识和六相配置，BSW 检查六相原值及取整后的比较值，整组通过才交给写入函数。
+目标适配层把最终 TBPRD 和驱动端点要求传给 RTE 初始化。BSW 按桥计算[可用计数范围](DualThreePhase.md#pwm-counts)，RTE 与 1 至 TBPRD−1 取交集。运行时由 RTE 判定请求模式、有效位、许可、事件标识和六相配置。BSW 将有限占空比及量化计数按桥限幅，六路整组交付。非有限数不交付。驱动仍独立核对隔离、非法计数和跳闸。
 
 `PeWindowState` 描述时钟域、目标装载编号、通道配置和既有故障。调用方需按当前头文件重编。ISR 按 `PE_OK` 和 `!rte.pwm.inhibited` 选择普通写入。驱动整组预检 GPIO 隔离和各相硬件端点，在每相写前读取异步跳闸，发现锁存即停止后续比较值写入。出口负责撤权和 F01 记录，保留跳闸相与桥号。上数、下数都可写，本周期计算，下一零点装载。方向、零点标志、影子满标志均不参与软件许可。六次访问、内部命令和仿真门极都无法证明外设实际装载。
 

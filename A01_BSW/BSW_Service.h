@@ -43,11 +43,13 @@ typedef struct {
     PePwmBounds bounds;
 } PePwm;
 
-/* 异常不写出工程量。PWM 逻辑高有效，最近整数取整，需同时满足两桥区间。 */
+/* 异常不写出工程量。 */
 bool pe_adc_convert(uint16_t code, PeAdc calibration, float *value);
 /* 仅适配已解码的双位电平。目标、整机限矩及来源须由上游显式映射。
  * 冲突时撤销有效位，调用者仍须把失效命令送往沿判定。 */
 bool pe_command_pair(uint16_t enable, uint16_t reset, bool mapped, PeDriveCommand *command);
+/* PWM 逻辑高有效。有限占空比按桥限幅，最近整数取整后限制在可用计数内。
+ * 六相一次写出。非有限数、配置无解或没有许可时保留调用方原值。 */
 bool pe_pwm_compare(const PeActuation *request, const PeBridge bridge[2],
                     uint16_t top, uint16_t compare[6]);
 

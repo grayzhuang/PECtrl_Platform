@@ -21,9 +21,9 @@ typedef struct {
 } PeBridge;
 typedef struct {
     PePhases duty;
-    float span[2], first, scale;
+    float span[2], first, scale; /* 各桥跨度 V，first 与 scale 均为共同电压比例 */
     uint16_t limiting; /* 位 0、1 对应 ABC、UVW */
-    bool corrected;
+    bool corrected; /* 至少一相占空比触及区间外并被限幅 */
 } PeModulation;
 typedef struct {
     PeAxes kp, ki_ts;

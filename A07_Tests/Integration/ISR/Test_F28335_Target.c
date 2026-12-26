@@ -58,17 +58,35 @@ static int pwm_periods(void)
     CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
     CHECK(t.rte.pwm.compare[0]==3750 && r.pwm.compare[0]==5000);
     d.x[0]=0.125f;
-    CHECK(!pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
     CHECK(pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
-    CHECK(t.rte.pwm.compare[0]==938 && r.pwm.compare[0]==5000);
+    CHECK(t.rte.pwm.compare[0]==938 && r.pwm.compare[0]==2000);
     d.x[0]=0.5f;
     d.x[5]=0.125f;
-    CHECK(!pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(t.rte.pwm.compare[5]==1500);
     CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
     c.period_us=200;
     CHECK(pe_target_init(&t,&c)==PE_OK && t.tbprd==15000);
     CHECK(t.rte.pwm.bounds.low[1]==3000 && r.pwm.bounds.low[1]==1000);
     CHECK(r.pwm.compare[5]==1250 && r.pwm.top==10000);
+    /* 板级只允许内部计数。通用实例的完整区间不受影响。 */
+    c=ProductConfig_Default();
+    c.bridge[0].duty=c.bridge[1].duty=(PeRange){0,1};
+    CHECK(pe_target_init(&t,&c)==PE_OK && pe_drive_init(&r,&c,2,0,1)==PE_OK);
+    d=(PePhases){{-1,0,0.5f,0.5f,1,2}};
+    CHECK(pe_pwm_compare_prepared(&d,t.rte.active.config.bridge,&t.rte.pwm));
+    CHECK(pe_pwm_compare_prepared(&d,r.active.config.bridge,&r.pwm));
+    const uint16_t board[6]={1,1,3750,3750,7499,7499};
+    const uint16_t full[6]={0,0,5000,5000,10000,10000};
+    CHECK(!memcmp(board,t.rte.pwm.compare,sizeof board));
+    CHECK(!memcmp(full,r.pwm.compare,sizeof full));
+    for (int j=0; j<2; ++j) {
+        c.bridge[j].duty=j ? (PeRange){0.99995f,1} : (PeRange){0,0.00005f};
+        CHECK(pe_target_init(&t,&c)==PE_INVALID && !t.tbprd && !t.rte.initialized);
+        CHECK(t.rte.drive.latched==PE_F_CONFIG && t.rte.pwm.inhibited && !t.rte.drive.param.valid);
+        c.bridge[j].duty=(PeRange){0,1};
+    }
     return 0;
 }
 

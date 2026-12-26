@@ -132,7 +132,7 @@ bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
 bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
                           const float dc[2], PeModulation *out)
 {
-    /* 两桥跨度、首次比例和六路占空比在发布前全部赋值。 */
+    /* 两桥共用一个电压比例，六路占空比算齐后一次发布。 */
     PeModulation m;
     float center[2];
     m.scale = 1;
@@ -160,34 +160,29 @@ bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
             }
         }
     }
+    if (!(m.scale > 0 && m.scale <= 1)) return false;
     m.first = m.scale;
-    for (int pass = 0; pass < 2; ++pass) {
-        if (!(m.scale > 0 && m.scale <= 1)) return false;
-        bool retry = false;
-        for (unsigned j = 0; j < 2; ++j) {
-            const PeBridge *b = &bridge[j];
-            const float mid = (b->duty.high + b->duty.low) * 0.5f;
-            for (unsigned k = 0; k < 3; ++k) {
-                const unsigned i = 3U*j + k;
-                /* 按 binary32 先乘后除，任一相需要修正时两桥整组重算。 */
-                const float scaled = m.scale * (voltage->x[i] - center[j]);
-                const float duty = mid + scaled / dc[j];
-                if (!(duty >= b->duty.low && duty <= b->duty.high)) {
-                    if (pass || !isfinite(duty) || duty < nextafterf(b->duty.low, -1.0f) ||
-                        duty > nextafterf(b->duty.high, 2.0f)) return false;
-                    retry = true;
-                }
-                m.duty.x[i] = duty;
+    for (unsigned j = 0; j < 2; ++j) {
+        const PeRange range = bridge[j].duty;
+        const float mid = (range.high + range.low) * 0.5f;
+        for (unsigned k = 0; k < 3; ++k) {
+            const unsigned i = 3U*j + k;
+            const float scaled = m.scale * (voltage->x[i] - center[j]);
+            float duty = mid + scaled / dc[j];
+            if (!isfinite(duty)) return false;
+            /* 有限越界只限本相，不改变两桥共同电压比例。 */
+            if (duty < range.low) {
+                duty = range.low;
+                m.corrected = true;
+            } else if (duty > range.high) {
+                duty = range.high;
+                m.corrected = true;
             }
+            m.duty.x[i] = duty;
         }
-        if (!retry) {
-            *out = m;
-            return true;
-        }
-        m.corrected = true;
-        m.scale = nextafterf(m.scale, 0);
     }
-    return false;
+    *out = m;
+    return true;
 }
 
 static bool decouple(const PeMachine *m, const PeAxes *feedback, float omega, PeAxes *out)

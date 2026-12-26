@@ -600,6 +600,14 @@ static int qualification(void)
     PeDriveOutput o;
     PeDriveParam p;
     CHECK(AswParam_Build(&c,7,&p) && p.derived_version==7);
+    CHECK(fabsf(p.alpha-0.39346934f)<1e-6f);
+    c.speed_tau=100e-6f/18.0f;
+    CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
+    c.speed_tau=1e-6f;
+    CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
+    c.speed_tau=0;
+    CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
+    c=ProductConfig_Default();
     c.bridge[1].duty = (PeRange){0.6f,0.5f};
     CHECK(!AswParam_Build(&c,8,&p) && p.version==7 && p.derived_version==7);
     CHECK(pe_drive_init(&r,&c,1,0,1)==PE_INVALID && (r.drive.latched&PE_F_CONFIG));
@@ -919,7 +927,7 @@ static int dynamic_limits(void)
     return 0;
 }
 
-/* 从同一份已完成 ASW 的快照分别撤销许可、切换模式或破坏单相原值。 */
+/* 同一份 ASW 快照下，有限越界正常交付，身份、许可或非有限数异常保持禁止。 */
 static int pwm_permission(void)
 {
     PeDriveRte r;
@@ -931,7 +939,8 @@ static int pwm_permission(void)
     CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
     CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
     CHECK(o.request.gate==PE_GATE_PWM && o.request.valid && o.request.permit);
-    for (int i=0; i<15; ++i) {
+    const uint16_t expected[6]={5000,6732,3268,6500,6500,3500};
+    for (int i=0; i<27; ++i) {
         PeDriveRte b=r;
         PeDriveOutput q=o;
         memcpy(b.pwm.compare,old,sizeof old);
@@ -944,13 +953,20 @@ static int pwm_permission(void)
         else if (i==6) ++q.request.event;
         else if (i==7) ++q.request.version;
         else if (i==8) ++q.request.instance;
-        else q.request.duty.x[i-9]=nextafterf(0.1f,0);
+        else if (i<15) q.request.duty.x[i-9]=nextafterf(0.1f,0);
+        else if (i<21) q.request.duty.x[i-15]=nextafterf(0.9f,1);
+        else q.request.duty.x[i-21]=NAN;
         CHECK(pe_rte_finish(&b,&prepared,&w,&q,PE_OK)==PE_OK);
-        CHECK(!q.faults && !b.drive.first_cause && b.pwm.inhibited);
-        CHECK(!memcmp(b.pwm.compare,old,sizeof old));
+        CHECK(!q.faults && !b.drive.first_cause);
+        if (i>=9 && i<21) {
+            CHECK(!b.pwm.inhibited);
+            for (int k=0; k<6; ++k) {
+                const uint16_t n = k==(i-9)%6 ? (i<15 ? 1000 : 9000) : expected[k];
+                CHECK(b.pwm.compare[k]==n);
+            }
+        } else CHECK(b.pwm.inhibited && !memcmp(b.pwm.compare,old,sizeof old));
     }
     CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK && !r.pwm.inhibited);
-    const uint16_t expected[6]={5000,6732,3268,6500,6500,3500};
     CHECK(!memcmp(r.pwm.compare,expected,sizeof expected));
     CHECK(CtrlSw_Exec(NULL,&r.active,&in,false,&o)==PE_INVALID && !o.request.valid);
     CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,NULL)==PE_INVALID);

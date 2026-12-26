@@ -8,11 +8,11 @@
 PeStatus pe_drive_init(PeDriveRte *r, const PeDriveConfig *c,
                        uint32_t instance, uint32_t now, uint32_t clock)
 {
-    return pe_drive_init_top(r, c, instance, now, clock, 10000U);
+    return pe_drive_init_top(r, c, instance, now, clock, 10000U, false);
 }
 
 PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
-                           uint32_t now, uint32_t clock, uint16_t top)
+                           uint32_t now, uint32_t clock, uint16_t top, bool interior)
 {
     if (!r) return PE_INVALID;
     const PeDriveConfig config = c ? *c : (PeDriveConfig){.motor = MTR_NONE};
@@ -20,9 +20,15 @@ PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t insta
     *r = initial;
     r->pwm.inhibited = true;
     if (!instance || !clock || !AswParam_Build(&config, 1, &r->active) ||
-        !pe_pwm_bounds_prepare(r->active.config.bridge, top, &r->pwm.bounds)) {
-        r->drive.latched = PE_F_CONFIG;
-        return PE_INVALID;
+        !pe_pwm_bounds_prepare(r->active.config.bridge, top, &r->pwm.bounds)) goto invalid;
+    if (interior) {
+        /* 初始化时与驱动允许的计数取交集，快环直接使用本实例的上下界。 */
+        PePwmBounds *bounds = &r->pwm.bounds;
+        for (int j = 0; j < 2; ++j) {
+            if (bounds->low[j] == 0) bounds->low[j] = 1;
+            if (bounds->high[j] == top) bounds->high[j] = top - 1U;
+            if (bounds->low[j] > bounds->high[j]) goto invalid;
+        }
     }
     Mtr_Ctrl_Init(&r->drive, instance, &r->active);
     r->pwm.top = top;
@@ -31,6 +37,9 @@ PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t insta
     r->clock = clock;
     r->initialized = true;
     return PE_OK;
+invalid:
+    r->drive.latched = PE_F_CONFIG;
+    return PE_INVALID;
 }
 
 PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,

@@ -25,11 +25,54 @@ $expected = foreach ($file in $project.linkedResources.link) {
 }
 $diff = Compare-Object $expected $objects.file
 if ($diff) { throw "链接对象与工程清单不一致。$($diff | Out-String)" }
-$libraries = $inputs | Where-Object kind -eq 'archive' | Select-Object -ExpandProperty file -Unique
-if (($libraries -join ',') -ne 'rts2800_fpu32.lib') { throw "运行库不匹配。$libraries" }
+$fast = 'rts2800_fpu32_fast_supplement_coff.lib'
+$rts = 'rts2800_fpu32.lib'
+$libraries = @($inputs | Where-Object kind -eq 'archive' | Select-Object -ExpandProperty file -Unique)
+if (Compare-Object @($fast,$rts) $libraries) { throw "运行库不匹配。$libraries" }
 
 $symbols = $info.symbol_table.symbol
-foreach ($name in 'code_start','_c_int00','_main','_InitPll','_InitPieCtrl','_InitPieVectTable',
+# 链接 XML 中归档成员出现的次序不代表解析优先级。按符号追溯到实际提供者。
+$files = @{}
+foreach ($file in $inputs) { $files[$file.id] = $file }
+$components = @{}
+foreach ($part in $info.object_component_list.object_component) { $components[$part.id] = $part }
+$providers = @{
+    'FS$$DIV' = @($fast,'div_f32.obj')
+    _sinf = @($fast,'sin_f32.obj')
+    _cosf = @($fast,'cos_f32.obj')
+    _sqrtf = @($fast,'sqrt_f32.obj')
+    _expf = @($fast,'exp_f32.obj')
+    _c_int00 = @($rts,'boot28.asm.obj')
+    _floorf = @($rts,'s_floorf.c.obj')
+    _fmodf = @($rts,'e_fmodf.c.obj')
+}
+foreach ($name in $providers.Keys) {
+    $symbol = @($symbols | Where-Object name -CEQ $name)
+    if ($symbol.Count -ne 1) { throw "运行库符号缺失或重复。$name" }
+    $part = $components[$symbol[0].object_component_ref.idref]
+    $file = $files[$part.input_file_ref.idref]
+    if ($file.file -cne $providers[$name][0] -or $file.name -cne $providers[$name][1]) {
+        throw "$name 来源不符。$($file.file) / $($file.name)"
+    }
+}
+
+# 本版 SDK 的三角与指数表随 RAM 映像装入，地址和大小均为 16 位字。
+$tables = @{ 'FPUmathTables.obj' = 1676; 'exptable_f32.obj' = 190 }
+foreach ($part in $info.object_component_list.object_component | Where-Object name -CEQ 'FPUmathTables') {
+    $file = $files[$part.input_file_ref.idref]
+    $address = [int]$part.run_address
+    $size = [int]$part.size
+    if ($file.file -cne $fast -or $size -ne $tables[$file.name] -or
+        $address -ne [int]$part.load_address -or $address % 2 -ne 0 -or
+        $address -lt 0x8000 -or $address + $size -gt 0xe000) {
+        throw "FastRTS 表来源、长度或 RAM 地址不符。$($file.name)"
+    }
+    $tables.Remove($file.name)
+}
+if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0000074a[ \t]*\r?$') {
+    throw '检查 FastRTS 两张表是否完整装入 RAML0_5，不能使用 NOLOAD。'
+}
+foreach ($name in 'code_start','_main','_InitPll','_InitPieCtrl','_InitPieVectTable',
          '_Isr_PwmIsr','_pe_target_init','_pe_target_io_step','_pe_target_finish','_pe_rte_fast_step',
          '_pe_f28335_init','_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit',
          '_pe_f28335_write','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',

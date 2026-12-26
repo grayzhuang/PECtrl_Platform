@@ -21,6 +21,7 @@ SECTIONS
     .pinit      : > RAML0_5, PAGE = 0
     .switch     : > RAML0_5, PAGE = 0
     .econst     : > RAML0_5, PAGE = 0
+    FPUmathTables : > RAML0_5, PAGE = 0, ALIGN(2)
     .reset      : > RESET,   PAGE = 0, TYPE = DSECT
     .adc_cal    : > ADC_CAL, PAGE = 0, TYPE = NOLOAD
     .ebss       : > RAML6,   PAGE = 1

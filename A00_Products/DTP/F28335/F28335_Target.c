@@ -24,7 +24,7 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     t->input = (PeDriveInput){0};
     t->nominal_us = t->samples = 0;
     t->adc_misses = t->spi_errors = 0;
-    static const PeTargetAdc empty_adc = {0};
+    static const PeTargetAdc empty_adc = {.recorded = false};
     t->adc = empty_adc;
     const PeAdcConfig automatic = {PE_ADC_AUTO, PE_ADC_AUTO, 0, 1};
     pe_adc_prepare(&automatic, 1, &t->adc.active);
@@ -35,13 +35,13 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
     if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ ||
         (config->period_us * PE_SYSCLK_MHZ) % 2UL) {
-        pe_drive_init_top(&t->rte, NULL, 1, 0, 1, 0);
+        pe_drive_init_top(&t->rte, NULL, 1, 0, 1, 0, true);
         return PE_INVALID;
     }
     PeDriveConfig board = *config;
     if (!board.startup_timeout_us) board.startup_timeout_us = PE_STARTUP_LIMIT_US;
     const uint16_t top = (uint16_t)(board.period_us * PE_SYSCLK_MHZ / 2UL);
-    if (pe_drive_init_top(&t->rte, &board, 1, 0, 1, top) != PE_OK) return PE_INVALID;
+    if (pe_drive_init_top(&t->rte, &board, 1, 0, 1, top, true) != PE_OK) return PE_INVALID;
     t->tbprd = top;
     t->status = PE_WAIT;
     return PE_OK;

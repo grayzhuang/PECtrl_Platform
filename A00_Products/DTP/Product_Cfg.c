@@ -82,7 +82,8 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     p.period = (float)c->period_us * 1e-6f;
     p.speed_period = p.period*c->speed_div;
     p.speed_ki_ts = c->speed_ki*p.speed_period;
-    p.alpha = 1.0f - expf(-p.period/c->speed_tau);
+    /* 周期达到 18 倍时间常数时，单精度系数已舍入为 1，避免 FastRTS 指数表越界。 */
+    p.alpha = c->speed_tau <= p.period/18.0f ? 1.0f : 1.0f - expf(-p.period/c->speed_tau);
     if (!positive(p.period) || !positive(p.speed_period) || !positive(p.alpha) || p.alpha > 1 ||
         !isfinite(p.speed_ki_ts) || !positive(c->speed_rate*p.speed_period) ||
         (c->torque_rate > 0 && !positive(c->torque_rate*p.period))) return false;
