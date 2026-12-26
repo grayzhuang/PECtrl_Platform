@@ -8,13 +8,13 @@
 PeStatus pe_drive_init(PeDriveRte *r, const PeDriveConfig *c,
                        uint32_t instance, uint32_t now, uint32_t clock)
 {
+    if (!r) return PE_INVALID;
     return pe_drive_init_top(r, c, instance, now, clock, 10000U, false);
 }
 
 PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
                            uint32_t now, uint32_t clock, uint16_t top, bool interior)
 {
-    if (!r) return PE_INVALID;
     const PeDriveConfig config = c ? *c : (PeDriveConfig){.motor = MTR_NONE};
     static const PeDriveRte initial = {.initialized = false};
     *r = initial;
@@ -49,16 +49,27 @@ PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
         r->cal.status == PE_READY || r->cal.status == PE_QUEUED ||
         r->drive.mode != PE_STANDBY || !r->pwm.inhibited ||
         r->active.version == UINT32_MAX) return PE_REJECTED;
-    PeDriveConfig c = r->active.config;
-    c.motor = motor;
-    PeDriveParam next;
-    if (!AswParam_Build(&c, r->active.version + 1U, &next)) return PE_INVALID;
+    const MtrParam_t *record = MtrParam_Find(motor);
+    PeMachine machine;
+    if (!MtrParam_Convert(record, &machine)) return PE_INVALID;
+    /* 只重算与新机组合的固定点分母。失败前不改活动组。 */
+    const PeSearch *search = &r->active.config.search;
+    const float *l = machine.inductance.x;
+    for (unsigned i = 0; i < search->count; ++i) {
+        const float factor = 3.0f*machine.pairs*
+            (machine.flux + (l[PE_MD] - l[PE_MQ])*search->points[i]);
+        if (!(factor > search->min_factor) || !isfinite(factor)) return PE_INVALID;
+    }
     const uint32_t instance = r->drive.instance;
     const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
-    r->active = next;
+    r->active.machine = machine;
+    r->active.config.motor = motor;
+    r->active.shift = record->shift;
+    ++r->active.version;
+    r->active.derived_version = r->active.version;
     static const PeCalState empty = {0};
     r->cal = empty;
-    r->cal.pending = next;
+    r->cal.pending = r->active;
     r->acquired = r->speed_due = false;
     r->counter = 0;
     r->start_us = now;
@@ -97,9 +108,7 @@ static bool speed_rate_only(const PeCalibration *q)
 /* 仅后台写未占用区。QUEUED 期间 ISR 继续读旧版，不能换机或覆盖请求。 */
 PeCalStatus pe_cal_idle(PeDriveRte *r)
 {
-    if (!r || !r->initialized) return PE_DENIED;
     PeCalState *cal = &r->cal;
-    if (cal->status != PE_QUEUED) return cal->status;
     const PeCalibration *q = &cal->request;
     const PeDriveParam *active = &r->active;
     PeCalStatus result = PE_DENIED;
@@ -115,15 +124,19 @@ PeCalStatus pe_cal_idle(PeDriveRte *r)
     case PE_DEFAULTS:
     case PE_EDIT: {
         cal->pending.derived_version = 0;
-        PeDriveConfig c = active->config;
         if (q->action == PE_EDIT) {
             if (!isfinite(q->resistance) || q->resistance <= 0) break;
-            c.kp = q->kp;
+            for (unsigned i = 0; i < PE_AXES; ++i)
+                if (!isfinite(q->kp.x[i]) || q->kp.x[i] < 0) goto finish;
+            cal->pending = *active;
+            cal->pending.machine.resistance = q->resistance;
+            cal->pending.config.kp = q->kp;
         } else {
-            c.kp = ProductConfig_Default().kp;
+            cal->pending = *active;
+            cal->pending.machine.resistance = MtrParam_Find(active->config.motor)->resistance;
+            cal->pending.config.kp = ProductConfig_Default().kp;
         }
-        if (!AswParam_Build(&c, q->base, &cal->pending)) break;
-        if (q->action == PE_EDIT) cal->pending.machine.resistance = q->resistance;
+        cal->pending.gains.kp = cal->pending.config.kp;
         result = PE_IDLE;
         break;
     }
@@ -139,16 +152,18 @@ PeCalStatus pe_cal_idle(PeDriveRte *r)
         if (q->base == UINT32_MAX || r->drive.latched || r->drive.mode != PE_RUN ||
             r->drive.source != PE_SPEED || !speed_rate_only(q) ||
             !(q->speed_rate > 0 && q->speed_rate <= active->config.speed_rate)) break;
-        PeDriveConfig c = active->config;
-        c.speed_rate = q->speed_rate;
-        if (!AswParam_Build(&c, q->base + 1U, &cal->pending)) break;
-        cal->pending.machine.resistance = active->machine.resistance;
+        /* 旧斜率的步长已有限，收紧只可能下溢。 */
+        if (q->speed_rate*active->speed_period == 0) break;
+        cal->pending = *active;
+        cal->pending.config.speed_rate = q->speed_rate;
+        cal->pending.version = cal->pending.derived_version = q->base + 1U;
         result = PE_READY;
         break;
     }
     default:
         break;
     }
+finish:
     cal->status = result;
     return result;
 }
@@ -195,15 +210,12 @@ void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t 
 }
 
 /* 形成软件命令。板级 ISR 在控制返回后才访问 ePWM。 */
-static void submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *window,
-                   const PeActuation *a)
+static void submit(PeDriveRte *r, const PeWindowState *window, const PeActuation *a)
 {
-    if (a->gate != PE_GATE_PWM || !a->valid || !a->permit) return;
-    if (a->instance != r->drive.instance || a->event != in->event ||
-        a->version != r->active.version || a->clock != window->clock ||
-        a->load_id != window->load_id || window->available_mask != 63) return;
-    if (pe_pwm_compare_prepared(&a->duty, r->active.config.bridge, &r->pwm))
-        r->pwm.inhibited = false;
+    /* permit 仅由同拍调节提交写入，资源窗口由调度者提供。 */
+    if (!a->permit || window->available_mask != 63) return;
+    pe_pwm_compare_prepared(&a->duty, &r->pwm);
+    r->pwm.inhibited = false;
 }
 
 static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, uint32_t *version)
@@ -220,7 +232,7 @@ static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, 
             cmd->owner != r->drive.owner || !cmd->enable || cmd->reset ||
             !isfinite(cmd->target) || !pe_in_range(0, cmd->torque)) goto denied;
     } else if (r->drive.mode != PE_STANDBY || !in->inhibited || cmd->enable) goto denied;
-    if (!frame_valid(&r->drive, in)) goto denied;
+    if (r->acquired && !frame_valid(&r->drive, in)) goto denied;
     for (int i = 0; i < 6; ++i)
         if (fabsf(in->phase.x[i]) >= c->release) goto denied;
     for (int j = 0; j < 2; ++j)
@@ -246,23 +258,20 @@ typedef struct {
 static const PeDriveOutput empty_output = {0};
 
 static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                      PeDriveOutput *out, PeFrameStamp *stamp)
+                      PeDriveOutput *out, PeFrameStamp *stamp, PeMotorPath path)
 {
-    if (!r || !r->initialized) {
-        if (out) *out = empty_output;
-        return PE_INVALID;
-    }
-    if (!in || !w || !out || !stamp) {
-        if (out) *out = empty_output;
-        r->pwm.inhibited = true;
-        return PE_INVALID;
-    }
     const PeDriveConfig *c = &r->active.config;
-    uint32_t faults = w->faults | (in->trip_mask ? PE_F_TRIP : 0);
-    if (in->instance != r->drive.instance || in->version != r->active.version) faults |= PE_F_COMMAND;
-    if (!in->service_released) faults |= PE_F_SERVICE;
+    uint32_t faults = in->trip_mask ? PE_F_TRIP : 0;
+    if (path == PE_PATH_FRAME) {
+        if (in->instance != r->drive.instance || in->version != r->active.version)
+            faults |= PE_F_COMMAND;
+        if (!in->service_released) faults |= PE_F_SERVICE;
+    }
+    /* 只把本拍输入的故障交给 ASW，外部窗口原因仍按原顺序锁存。 */
+    *out = empty_output;
+    out->faults = faults;
+    faults |= w->faults;
     if (r->acquired && in->event == r->event) {
-        *out = empty_output;
         if (faults) {
             if (r->cal.status == PE_READY) r->cal.status = PE_DENIED;
             pe_rte_inhibit(r, out, faults, in->event);
@@ -271,13 +280,15 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
     }
     r->pwm.inhibited = true;
     if (!r->acquired) {
-        const bool complete = in->present &&
-            in->now_us - in->time.position_us < c->period_us &&
+        const bool complete = path == PE_PATH_ACTIVE ?
+            in->bus_mask == 3 && in->position_valid &&
+            in->adc.received == 0xffU && !in->adc.failed && !in->adc.saturated &&
+            !in->adc.low && !in->adc.high :
+            in->present && in->now_us - in->time.position_us < c->period_us &&
             in->now_us - in->time.sample_us[0] < c->period_us &&
             in->now_us - in->time.sample_us[1] < c->period_us && frame_valid(&r->drive, in);
         /* 首帧前尚无 ASW 调用。故障后只接受另一次禁用、健康且授权的新复位沿。 */
         if (r->drive.latched) {
-            *out = empty_output;
             PeEdges *edge = &r->drive.edges;
             const PeDriveCommand *cmd = &in->command;
             const bool ok = !faults && !(r->drive.latched & (PE_F_CONFIG | PE_F_SERVICE)) &&
@@ -302,33 +313,33 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
         }
         if (pe_fault_timeout(in->now_us, r->start_us, c->timeout_us)) faults |= PE_F_FRAME;
         if (faults) {
-            *out = empty_output;
             pe_rte_inhibit(r, out, faults, in->event);
             return PE_REJECTED;
         }
         if (!complete || !in->inhibited) {
-            *out = empty_output;
             out->mode = PE_SLEEP;
             out->waiting = true;
             return PE_WAIT;
         }
     } else {
         if (!in->present || in->sample != r->sample + 1U) faults |= PE_F_FRAME;
-        for (int j = 0; j < 2; ++j)
-            if (in->now_us - in->time.sample_us[j] >= c->period_us) faults |= PE_F_FRAME;
-        if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;
+        if (path == PE_PATH_FRAME) {
+            for (int j = 0; j < 2; ++j)
+                if (in->now_us - in->time.sample_us[j] >= c->period_us) faults |= PE_F_FRAME;
+            if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;
+        }
     }
-    if (in->time.clock != r->clock || w->clock != r->clock || in->time.load_id != w->load_id ||
-        in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us) {
-        *out = empty_output;
+    if (path == PE_PATH_ACTIVE ? c->period_us > c->prediction_us :
+        (in->time.clock != r->clock || w->clock != r->clock || in->time.load_id != w->load_id ||
+         in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us)) {
         if (faults) pe_rte_inhibit(r, out, faults, in->event);
         return PE_REJECTED;
     }
-    r->acquired = true;
     r->sample = in->sample;
     r->event = in->event;
     stamp->version = in->version;
     if (r->cal.status == PE_READY) apply_ready(r, in, faults, &stamp->version);
+    r->acquired = true;
     stamp->reset_authorized = !faults && in->reset_authorized;
     r->drive.latched |= faults;
     r->speed_due = r->counter == c->speed_phase;
@@ -348,9 +359,14 @@ PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowSt
                       PeDriveOutput *out, PeDriveInput *prepared)
 {
     PeFrameStamp stamp;
-    const PeStatus ready = admit(r, input, w, out, prepared ? &stamp : NULL);
+    if (!r || !r->initialized || !input || !w || !out || !prepared) {
+        if (out) *out = empty_output;
+        if (r && r->initialized) r->pwm.inhibited = true;
+        return PE_INVALID;
+    }
+    const PeStatus ready = admit(r, input, w, out, &stamp, PE_PATH_FRAME);
     if (ready == PE_OK) {
-        *out = empty_output;
+        out->faults = 0;
         prepare_frame(prepared, input, &stamp);
     }
     return ready;
@@ -359,35 +375,40 @@ PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowSt
 PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
                        PeDriveOutput *out, PeStatus status)
 {
+    (void)in;
     if (status != PE_OK) return status;
-    if (!out->faults) submit(r, in, w, &out->request);
+    if (!out->faults) submit(r, w, &out->request);
     return PE_OK;
 }
 
-static PeStatus execute(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                        PeDriveOutput *out)
-{
-    const PeStatus status = CtrlSw_ExecActive(&r->drive, &r->active, in, r->speed_due, out);
-    return pe_rte_finish(r, in, w, out, status);
-}
-
-/* 仅切版或撤销复位授权时生成私有帧，调用方持有的采样快照始终只读。 */
-static PeStatus execute_adjusted(PeDriveRte *r, const PeDriveInput *input, const PeWindowState *w,
-                                 PeDriveOutput *out, const PeFrameStamp *stamp)
+/* 仅切版或撤销复位授权时生成私有帧。正常拍不分配副本。 */
+static PeStatus execute_adjusted(PeDriveRte *r, const PeDriveInput *input,
+                                 PeDriveOutput *out, const PeFrameStamp *stamp, PeMotorPath path)
 {
     PeDriveInput in;
     prepare_frame(&in, input, stamp);
-    return execute(r, &in, w, out);
+    return CtrlSw_ExecActive(&r->drive, &r->active, &in, r->speed_due, out, path);
+}
+
+PeStatus Rte_Execute(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
+                     PeDriveOutput *out, PeMotorPath path)
+{
+    PeFrameStamp stamp;
+    const PeStatus ready = admit(r, in, w, out, &stamp, path);
+    if (ready != PE_OK) return ready;
+    const PeStatus status = stamp.version != in->version || stamp.reset_authorized != in->reset_authorized ?
+        execute_adjusted(r, in, out, &stamp, path) :
+        CtrlSw_ExecActive(&r->drive, &r->active, in, r->speed_due, out, path);
+    return pe_rte_finish(r, in, w, out, status);
 }
 
 PeStatus pe_rte_fast_step(PeDriveRte *r, const PeDriveInput *input,
                           const PeWindowState *w, PeDriveOutput *out)
 {
-    PeFrameStamp stamp;
-    const PeStatus ready = admit(r, input, w, out, &stamp);
-    if (ready != PE_OK) return ready;
-    /* 同步入口成功时，整组输出只由 ASW 初始化。 */
-    if (stamp.version != input->version || stamp.reset_authorized != input->reset_authorized)
-        return execute_adjusted(r, input, w, out, &stamp);
-    return execute(r, input, w, out);
+    if (!r || !r->initialized || !input || !w || !out) {
+        if (out) *out = empty_output;
+        if (r && r->initialized) r->pwm.inhibited = true;
+        return PE_INVALID;
+    }
+    return Rte_Execute(r, input, w, out, PE_PATH_FRAME);
 }

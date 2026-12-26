@@ -17,9 +17,10 @@ static bool finite_axes(const PeAxes *a)
 bool pe_machine_valid(const PeMachine *m)
 {
     if (!m || !m->pairs || !isfinite(m->flux) || !(m->flux > 0) ||
-        !isfinite(m->resistance) || !(m->resistance > 0) || !finite_axes(&m->inductance))
+        !isfinite(m->resistance) || !(m->resistance > 0))
         return false;
-    for (int i = 0; i < PE_AXES; ++i) if (m->inductance.x[i] <= 0) return false;
+    for (int i = 0; i < PE_AXES; ++i)
+        if (!(m->inductance.x[i] > 0 && m->inductance.x[i] <= FLT_MAX)) return false;
     return true;
 }
 
@@ -91,26 +92,28 @@ bool pe_axes_to_phase(const PeAxes *axes, const float angle[2], PePhases *phase)
 {
     if (!axes || !angle || !phase) return false;
     const float center[2] = {pe_angle_wrap(angle[0]), pe_angle_wrap(angle[1])};
-    return isfinite(center[0]) && isfinite(center[1]) && Cur_Phase_Calc(axes, center, phase);
+    PePhases result;
+    if (!isfinite(center[0]) || !isfinite(center[1]) || !Cur_Phase_Calc(axes, center, &result))
+        return false;
+    for (int i = 0; i < 6; ++i) if (!isfinite(result.x[i])) return false;
+    *phase = result;
+    return true;
 }
 
 bool Cur_Phase_Calc(const PeAxes *axes, const float center[2], PePhases *phase)
 {
     PeDq pair[2];
-    PePhases result;
     if (!Axes_Dual_Calc(axes, pair)) return false;
     for (int j = 0; j < 2; ++j) {
         const float theta = center[j];
         const float c = cosf(theta), s = sinf(theta);
         const float alpha = pair[j].d*c - pair[j].q*s;
         const float beta = pair[j].d*s + pair[j].q*c;
-        float *v = result.x + 3*j;
+        float *v = phase->x + 3*j;
         v[0] = alpha;
         v[1] = (-alpha + PE_SQRT3_F*beta) * 0.5f;
         v[2] = (-alpha - PE_SQRT3_F*beta) * 0.5f;
-        if (!isfinite(v[0]) || !isfinite(v[1]) || !isfinite(v[2])) return false;
     }
-    *phase = result;
     return true;
 }
 
@@ -124,7 +127,10 @@ bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2], PeModulation
 bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
                    const float dc[2], PeModulation *out)
 {
-    for (int j = 0; j < 2; ++j) if (!PWM_Bridge_Check(&bridge[j], dc[j])) return false;
+    for (int j = 0; j < 2; ++j) {
+        const PeBridge *b = &bridge[j];
+        if (!PWM_Bridge_Check(b, dc[j]) || dc[j]*(b->duty.high - b->duty.low) == 0) return false;
+    }
     return pe_modulate_prepared(voltage, bridge, dc, out);
 }
 
@@ -149,7 +155,6 @@ bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
         center[j] = (high + low) * 0.5f;
         m.span[j] = high - low;
         const float available = dc[j] * (b->duty.high - b->duty.low);
-        if (available <= 0) return false;
         if (m.span[j] > available) {
             const float scale = available / m.span[j];
             if (scale < m.scale) m.limiting = 0;
@@ -159,7 +164,7 @@ bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
             }
         }
     }
-    if (!(m.scale > 0 && m.scale <= 1)) return false;
+    if (!(m.scale > 0)) return false;
     m.first = m.scale;
     for (unsigned j = 0; j < 2; ++j) {
         const PeRange range = bridge[j].duty;

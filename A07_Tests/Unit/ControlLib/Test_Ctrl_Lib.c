@@ -326,6 +326,17 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    /* 表可非单调。最小 d 在中间，必须在取首个可行点以前淘汰坏组合。 */
+    s.count=3;
+    s.points[1]=-2;
+    s.points[2]=-0.25f;
+    m.inductance.x[PE_MD]=0.03f;
+    CHECK(pe_search_valid(&s) && !pe_current_command(&m,&s,b,0,0,0,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-1,1},b,0,0,0,NULL,&p));
+    m=machine;
+    CHECK(pe_current_command(&m,&s,b,0,0,0,NULL,&p));
+    s.count=1;
+    s.points[1]=s.points[2]=0;
     /* 先回绕输入角会错误地放过超过 128 周的谐波新角。 */
     PeSearch harmonic=s;
     harmonic.harmonic_count=1;
@@ -370,7 +381,16 @@ static int allocation(void)
     CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated && NEAR(p.estimate,0.9));
     PeDq direct = {0,2};
     CHECK(!pe_current_command(&m,&s,b,0,0,0,&direct,&p));
-    b[1] = ten; s.derate = false;
+    /* 两桥电压半径均恰为 1 V。第二组的首根回代超界一格。 */
+    b[0]=b[1]=(PeBridge){1.732050895690918f,1,2,0,{0,1}};
+    m.resistance=1;
+    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated &&
+          p.current.x[PE_MQ]==1);
+    m.resistance=1.05f;
+    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated &&
+          p.current.x[PE_MQ]==0.9523810148239136f);
+    m=machine;
+    b[0]=b[1]=ten; s.derate=false;
     s.count = s.weakening_start = 2; s.points[1] = -0.5f;
     m.inductance.x[0] = 0.005f; m.inductance.x[1] = 0.015f;
     CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p));

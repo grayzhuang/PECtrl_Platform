@@ -146,7 +146,7 @@ static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
         }
     }
     /* 首次异常同时冻结全部通道。没有 ADC 帧时只留事件，不沿用旧原码或系数。 */
-    if (!t->adc.recorded && (q->reason || q->bus_failed || in->valid_mask != 63U ||
+    if (!t->adc.recorded && (in->bus_mask != 3U || in->valid_mask != 63U ||
                              t->dc_current_valid != 3U)) {
         t->adc.first = *q;
         t->adc.first_data = *f;
@@ -208,8 +208,8 @@ static uint32_t calibrate(PeTarget *t, uint32_t faults)
     PeDriveInput *in = &t->input;
     const PeDrive *s = &t->rte.drive;
     const uint32_t age = in->now_us - s->entered_us;
-    const bool complete = in->present && in->valid_mask == 63 && in->bus_mask == 3 &&
-                          t->dc_current_valid == 3 && in->position_valid;
+    const bool complete = in->valid_mask == 63 && in->bus_mask == 3 &&
+                          t->dc_current_valid == 3;
     const bool safe = in->inhibited && !in->trip_mask && !s->latched && !faults;
     in->self_test_ok = complete && safe && (s->mode == PE_INIT ? age >= PE_ZERO_SETTLE_US :
                                              s->mode != PE_SLEEP);
@@ -217,7 +217,7 @@ static uint32_t calibrate(PeTarget *t, uint32_t faults)
     if (z->ready || s->mode != PE_CALIB) return 0;
     if (age >= t->rte.active.config.startup_timeout_us) z->reason |= PE_ZERO_EXPIRED;
     if (!safe || z->pending) z->reason |= PE_ZERO_INTERRUPTED;
-    if (!complete) {
+    if (!complete || faults) {
         z->bad_channels = (uint16_t)(0xffU & ~(in->valid_mask | (t->dc_current_valid << 6)));
         z->reason |= PE_ZERO_INPUT;
     }
@@ -330,7 +330,8 @@ static PeStatus dispatch(PeTarget *t, uint32_t now, const PeDriveInput *frame,
         t->input.event = event;
         t->input.now_us = now;
     }
-    t->status = pe_rte_fast_step(&t->rte, &t->input, &window, &t->output);
+    t->status = Rte_Execute(&t->rte, &t->input, &window, &t->output,
+                            raw ? PE_PATH_ACTIVE : PE_PATH_FRAME);
     if (t->status == PE_OK) ++t->completed;
     t->busy = false;
     return t->status;
@@ -364,7 +365,7 @@ void pe_target_finish(PeTarget *t, uint16_t trips)
     if (z->pending) {
         z->pending = false;
         if (z->reason || t->status != PE_OK || t->rte.drive.mode != PE_CALIB ||
-            !t->input.inhibited || !t->rte.pwm.inhibited || t->trip_phases) {
+            !t->rte.pwm.inhibited || t->trip_phases) {
             z->reason |= PE_ZERO_INTERRUPTED;
             return;
         }

@@ -12,9 +12,6 @@ bool Axes_Dual_Calc(const PeAxes *axes, PeDq pair[2]);
 /* 独立输入在边界分担校验。电压和桥配置按相同桥号取用，运行中不读取配置的 dc。 */
 bool PWM_Bridge_Check(const PeBridge *b, float dc);
 bool Cur_Gains_Check(const PeCurrentGains *g, const PeAxes *old);
-bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, PeRange limits,
-                   const PeBridge bridge[2], const float dc[2], float w, float angle,
-                   float torque, const PeDq *direct, PePoint *out);
 bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
                    const float dc[2], PeModulation *out);
 

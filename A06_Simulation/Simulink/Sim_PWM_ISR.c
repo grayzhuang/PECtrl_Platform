@@ -20,11 +20,15 @@ void pe_sim_pwm_isr(const double samples[11], double motor, const double options
     if (!t.rte.initialized) {
         PeDriveConfig c = ProductConfig_Default();
         c.motor = id;
-        pe_target_init(&t, &c);
-        if (opt.raw_io && !pe_isr_adc_start(&t, options+10)) t.rte.initialized = false;
+        *ok = pe_target_init(&t, &c) == PE_OK;
+        if (*ok && opt.raw_io && !pe_isr_adc_start(&t, options+10)) {
+            *ok = 0;
+            t.rte.initialized = false;
+        }
+    } else {
+        *ok = t.rte.active.config.motor == id;
     }
-    *ok = t.rte.initialized && t.rte.active.config.motor == id &&
-          pe_isr_host_step(&t, &opt, samples, control, Diag, event);
+    if (*ok) *ok = pe_isr_host_step(&t, &opt, samples, control, Diag, event);
     if (!*ok) {
         memset(control, 0, sizeof(double)*PE_REPLAY_OUTPUTS);
         memset(Diag, 0, sizeof(float)*PE_ISR_DIAG);

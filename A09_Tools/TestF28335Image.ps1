@@ -73,12 +73,17 @@ if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0
     throw '检查 FastRTS 两张表是否完整装入 RAML0_5，不能使用 NOLOAD。'
 }
 foreach ($name in 'code_start','_main','_InitPll','_InitPieCtrl','_InitPieVectTable',
-         '_Isr_PwmIsr','_pe_target_init','_pe_target_io_step','_pe_target_finish','_pe_rte_fast_step',
+         '_Isr_PwmIsr','_pe_target_init','_pe_target_io_step','_pe_target_finish','_Rte_Execute',
          '_pe_f28335_init','_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit',
          '_pe_f28335_write','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
-         '_pe_cal_idle','_CtrlSw_ParamValid','_pe_command_prepared','_pe_current_prepared',
-         '_pe_pi_step','_pe_modulate_prepared') {
+         '_pe_cal_idle','_MtrCtrl_Run','_pe_command_prepared','_pe_current_prepared',
+         '_PI_Axis_Calc','_pe_modulate_prepared') {
     if (@($symbols | Where-Object name -CEQ $name).Count -ne 1) { throw "符号缺失或重复。$name" }
+}
+# 独立原始接口不参与本板 ISR，检查实际运算入口和被排除的包装。
+foreach ($name in '_pe_rte_fast_step','_CtrlSw_ParamValid','_pe_pi_step',
+         '_Cur_Cmd_Check','_Cur_Gains_Check','_PWM_Mod_Check') {
+    if (@($symbols | Where-Object name -CEQ $name).Count) { throw "RAM 意外链接独立入口。$name" }
 }
 $registers = @{
     _CpuTimer2Regs = 0xc10; _PieCtrlRegs = 0xce0; _PieVectTable = 0xd00

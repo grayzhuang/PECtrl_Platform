@@ -30,6 +30,7 @@ typedef struct {
 /* 只在停机准备时检查设置。板级入口使用已核对的固定通道表，单帧失败仍交付原因。
  * 传入的质量对象已清零并写好本帧身份。返回电流可信掩码，母线另查 bus_failed。 */
 bool pe_adc_prepare(const PeAdcConfig *config, uint32_t version, PeAdcSetup *out);
+/* 电流窗只接收已换算的有限电压、有效通道位与板级映射。 */
 bool pe_adc_current_window(const PeAdcBoard *board, float volts, uint16_t bit, PeAdcQuality *q);
 uint16_t pe_adc_decode(const PeAdcBoard *board, const PeAdcSetup *setup,
                        PeAdcData *frame, PeAdcQuality *q);

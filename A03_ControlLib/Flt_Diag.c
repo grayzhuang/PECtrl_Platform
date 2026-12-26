@@ -35,13 +35,14 @@ bool pe_fault_timeout(uint32_t now, uint32_t start, uint32_t limit)
 bool pe_fault_confirm(PeConfirm *state, PeEvidence in, uint32_t on, uint32_t off)
 {
     if (!state) return false;
+    if (in.trip && in.healthy) in.kind = PE_BREAK;
     return Flt_Prot_Step(state, &in, on, off);
 }
 
 bool Flt_Prot_Step(PeConfirm *state, const PeEvidence *input, uint32_t on, uint32_t off)
 {
     PeConfirm next = *state;
-    const bool valid = (input->kind == PE_NEW || input->kind == PE_HOLD) && !(input->trip && input->healthy);
+    const bool valid = input->kind == PE_NEW || input->kind == PE_HOLD;
     if (input->force_trip || !valid || input->gap_before) {
         next.timer = PE_TIMER_IDLE;
         next.release_ok = false;

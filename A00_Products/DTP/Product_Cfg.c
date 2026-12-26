@@ -55,7 +55,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
         !c->period_us || c->period_us >= c->timeout_us || !c->speed_div ||
         (c->startup_timeout_us && c->startup_timeout_us <= c->period_us) ||
         c->speed_phase >= c->speed_div || c->command_us / c->speed_div < c->period_us ||
-        !c->prediction_us || c->skew_us > c->prediction_us || !isfinite(pe_angle_wrap(c->zero)) ||
+        !c->prediction_us || c->skew_us > c->prediction_us || !(fabsf(c->zero) <= 128.0f*PE_TAU_F) ||
         !(c->max_step > 0 && c->max_step < PE_PI_F) || !positive(c->speed_tau) ||
         !positive(c->speed_rate) || !positive(c->rpm_max) || !positive(c->voltage_max) ||
         !isfinite(c->speed_kp) || c->speed_kp < 0 || !isfinite(c->speed_ki) || c->speed_ki < 0 ||
@@ -87,7 +87,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     /* 周期达到 18 倍时间常数时，单精度系数已舍入为 1，避免 FastRTS 指数表越界。 */
     p.alpha = c->speed_tau <= p.period*SPEED_FILTER_INV_LIMIT
               ? 1.0f : 1.0f - expf(-p.period/c->speed_tau);
-    if (!positive(p.period) || !positive(p.speed_period) || !positive(p.alpha) || p.alpha > 1 ||
+    if (!positive(p.alpha) || p.alpha > 1 ||
         !isfinite(p.speed_ki_ts) || !positive(c->speed_rate*p.speed_period) ||
         (c->torque_rate > 0 && !positive(c->torque_rate*p.period))) return false;
     p.gains.decouple = c->decouple;

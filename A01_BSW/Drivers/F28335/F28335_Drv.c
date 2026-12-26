@@ -273,7 +273,7 @@ void pe_f28335_write(const uint16_t compare[6])
         return;
     }
     for (int i = 0; i < 6; ++i) {
-        if (!compare[i] || compare[i] >= pwm[i]->TBPRD) {
+        if (compare[i] >= pwm[i]->TBPRD) {
             pe_f28335_inhibit();
             return;
         }

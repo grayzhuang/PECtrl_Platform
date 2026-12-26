@@ -57,6 +57,7 @@ void pe_rte_inhibit(PeDriveRte *rte, PeDriveOutput *out, uint32_t cause, uint32_
  * 无并发调度时可在两拍间直接调用 pe_calibrate 完成入队和准备。
  * 活动版、已就绪的候选和相应资格只读。换机还需独占、停机并确认输出禁止。 */
 PeCalStatus pe_cal_request(PeDriveRte *rte, PeCalibration request);
+/* 仅由同一后台写者在请求已为 PE_QUEUED 时调用。轮询直接读取 cal.status。 */
 PeCalStatus pe_cal_idle(PeDriveRte *rte);
 PeCalStatus pe_calibrate(PeDriveRte *rte, PeCalibration request);
 PeStatus pe_motor_select(PeDriveRte *rte, MtrId_t motor, uint32_t now_us,

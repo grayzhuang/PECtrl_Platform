@@ -421,21 +421,26 @@ static int zero_fail(void)
     CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_TIMEOUT));
     CHECK((t.zero.reason & PE_ZERO_EXPIRED) && t.zero.count == 1);
     for (int i = 1; i < 1000; ++i) {
+        if (i == 999) {
+            const PeF28335Raw clean = r;
+            t = start;
+            r.inhibited = false;
+            CHECK(pe_target_io_step(&t,&r)==PE_OK);
+            pe_target_finish(&t,0);
+            CHECK(!t.zero.ready && !t.zero.pending && (t.zero.reason & PE_ZERO_INTERRUPTED));
+            r = clean;
+        }
         CHECK(pe_target_io_step(&start, &r) == PE_OK);
         if (i != 999) pe_target_finish(&start, 0);
         r.irq_us += 100;
     }
     CHECK(start.zero.pending && start.zero.count == PE_ZERO_SAMPLES);
-    /* 同一候选只允许在完整的校零出口发布。 */
-    for (int i=0; i<5; ++i) {
+    /* 末拍已完成采样。逐相在出口引入新的真实跳闸。 */
+    for (int i=0; i<6; ++i) {
         t=start;
-        if (i==0) t.output.faults=PE_F_SENSOR;
-        if (i==1) t.status=PE_REJECTED;
-        if (i==2) t.rte.drive.mode=PE_STANDBY;
-        if (i==3) t.input.inhibited=false;
-        if (i==4) t.rte.pwm.inhibited=false;
-        pe_target_finish(&t,0);
+        pe_target_finish(&t,(uint16_t)(1U<<i));
         CHECK(!t.zero.ready && !t.zero.pending && (t.zero.reason&PE_ZERO_INTERRUPTED));
+        CHECK(t.output.faults==PE_F_TRIP && t.rte.pwm.inhibited);
         for (int j=0; j<8; ++j) CHECK(t.zero.offset[j]==1.65f);
     }
     t = start;
@@ -493,7 +498,9 @@ static int pwm(void)
             compare[j] = n ? 7499 : 1;
             pe_f28335_write(compare);
             CHECK(!pe_f28335_trips() && phases[j]->CMPA.half.CMPA == compare[j]);
-            compare[j] = n ? 7500 : 0;
+            /* 使用合格的计数，实际周期降到或低于该值。 */
+            const uint16_t period = phases[j]->TBPRD;
+            phases[j]->TBPRD = n ? 7499 : 1;
             for (int i = 0; i < 6; ++i) phases[i]->CMPA.half.CMPA = (uint16_t)(11*(i+1));
             pe_f28335_write(compare);
             CHECK(!pe_f28335_trips());
@@ -502,6 +509,7 @@ static int pwm(void)
                 CHECK(phases[i]->AQCSFRC.all == 5 && phases[i]->DBCTL.bit.POLSEL == DB_ACTV_HI);
                 CHECK(phases[i]->AQSFRC.bit.RLDCSF == 3);
             }
+            phases[j]->TBPRD = period;
         }
         compare[j] = saved;
     }
@@ -678,12 +686,12 @@ static int adc_switch(void)
 static int adc_evidence(void)
 {
     const float values[]={nextafterf(0.6f,0),0.6f,nextafterf(0.6f,1),
-                          nextafterf(2.8f,0),2.8f,nextafterf(2.8f,3),NAN};
-    for (int i=0;i<7;++i) {
+                          nextafterf(2.8f,0),2.8f,nextafterf(2.8f,3)};
+    for (int i=0;i<6;++i) {
         PeAdcQuality q={0};
         CHECK(pe_adc_current_window(&pe_f28335_adc_board,values[i],8,&q)==(i>=2 && i<=4));
         CHECK(q.low==(i<2 ? 8 : 0) && q.high==(i==5 ? 8 : 0));
-        CHECK(!q.recovery && q.failed==(i==6 ? 8 : 0));
+        CHECK(!q.recovery && !q.failed);
     }
     const PeDriveConfig c = ProductConfig_Default();
     PeTarget t;

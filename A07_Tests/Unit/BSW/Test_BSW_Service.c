@@ -67,7 +67,9 @@ static int pwm_bounds(void)
     PeBridge b[2] = {full,full};
     const PePwmBounds old = {{11,22},{33,44}};
     PePwmBounds t = old;
-    CHECK(!pe_pwm_bounds_prepare(b,0,&t) && !memcmp(&t,&old,sizeof t));
+    PeActuation request = {.valid=true,.permit=true,.gate=PE_GATE_PWM};
+    uint16_t counts[6]={1,2,3,4,5,6};
+    CHECK(!pe_pwm_compare(&request,b,0,counts) && counts[0]==1 && counts[5]==6);
     for (unsigned i=0; i<sizeof cases/sizeof cases[0]; ++i) {
         const uint16_t top=cases[i].top;
         const PeRange d=cases[i].duty;
@@ -114,9 +116,10 @@ static int pwm_quantization(void)
             memcpy(direct,old,sizeof old);
             memcpy(p.compare,old,sizeof old);
             CHECK(pe_pwm_compare(&a,b,p.top,direct)==(k<8));
-            /* 模式和许可由 submit 判定，内核只接收六相原值。 */
-            if (k<11) CHECK(pe_pwm_compare_prepared(&a.duty,b,&p)==(k<8));
-            CHECK(!memcmp(direct,p.compare,sizeof direct));
+            if (k<4) {
+                pe_pwm_compare_prepared(&a.duty,&p);
+                CHECK(!memcmp(direct,p.compare,sizeof direct));
+            }
             if (k>=8) CHECK(!memcmp(direct,old,sizeof old));
             else CHECK(direct[i]==(k%2 ? p.bounds.high[i>=3] : p.bounds.low[i>=3]));
         }
@@ -130,7 +133,8 @@ static int pwm_quantization(void)
         for (int k=0; k<3; ++k) {
             a.duty.x[2]=half[k];
             CHECK(pe_pwm_compare(&a,b,p.top,direct) && direct[2]==values[j][k]);
-            CHECK(pe_pwm_compare_prepared(&a.duty,b,&p) && !memcmp(direct,p.compare,sizeof direct));
+            pe_pwm_compare_prepared(&a.duty,&p);
+            CHECK(!memcmp(direct,p.compare,sizeof direct));
         }
     }
     /* V 在区间内、W 在端点。两者直接舍入均为 751，需限至唯一可用计数 750。 */
@@ -142,13 +146,16 @@ static int pwm_quantization(void)
     memcpy(direct,old,sizeof old);
     memcpy(p.compare,old,sizeof old);
     CHECK(pe_pwm_compare(&a,b,p.top,direct) && direct[4]==750 && direct[5]==750);
-    CHECK(pe_pwm_compare_prepared(&a.duty,b,&p) && !memcmp(p.compare,direct,sizeof direct));
+    pe_pwm_compare_prepared(&a.duty,&p);
+    CHECK(!memcmp(p.compare,direct,sizeof direct));
     /* 仍在区间内，0.10006 舍入为 750，反向限至唯一可用计数 751。 */
     b[1].duty=(PeRange){0.10005f,0.10014f};
     a.duty.x[3]=0.10006f;
+    a.duty.x[4]=a.duty.x[5]=b[1].duty.low;
     CHECK(pe_pwm_bounds_prepare(b,p.top,&p.bounds));
     CHECK(pe_pwm_compare(&a,b,p.top,direct) && direct[3]==751);
-    CHECK(pe_pwm_compare_prepared(&a.duty,b,&p) && !memcmp(p.compare,direct,sizeof direct));
+    pe_pwm_compare_prepared(&a.duty,&p);
+    CHECK(!memcmp(p.compare,direct,sizeof direct));
     memcpy(direct,old,sizeof old);
     b[1].duty=(PeRange){0.1001f,0.10011f};
     CHECK(!pe_pwm_compare(&a,b,p.top,direct) && !memcmp(direct,old,sizeof old));

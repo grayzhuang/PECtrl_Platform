@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Drive_Ctrl_Internal.h"
 #include "DTP_Ctrl_Internal.h"
-#include "PI_Reg.h"
+#include "PI_Reg_Internal.h"
 #include <math.h>
 #include <stddef.h>
 
 bool MotionFbk_Upd(PeMotionState *s, const PeDriveParam *p, float mechanical,
                    uint32_t time_us, PeMotion *out)
 {
-    if (!s || !p || !out || !(mechanical >= 0 && mechanical < PE_TAU_F)) return false;
+    if (!(mechanical >= 0 && mechanical < PE_TAU_F)) return false;
     PeMotion value = {0};
     value.angle = pe_angle_wrap(mechanical*p->machine.pairs + p->config.zero);
     if (!isfinite(value.angle)) return false;
@@ -21,9 +21,13 @@ bool MotionFbk_Upd(PeMotionState *s, const PeDriveParam *p, float mechanical,
         /* 两个消费者共用本拍机械角速度，乘周期倒数会改变单精度舍入。 */
         const float mechanical_speed = delta/p->period;
         value.omega = mechanical_speed*p->machine.pairs;
-        PeScalar rpm = pe_lpf_step(mechanical_speed*PE_RAD_S_TO_RPM_F, p->alpha, &s->rpm);
-        if (!rpm.valid || !isfinite(value.omega)) return false;
-        value.rpm = rpm.value;
+        /* 系数已在构建时确认。新转速和滤波结果有效后再一起提交。 */
+        const float rpm = mechanical_speed*PE_RAD_S_TO_RPM_F;
+        value.rpm = s->rpm.valid && p->alpha < 1 ?
+                    s->rpm.value + p->alpha*(rpm - s->rpm.value) : rpm;
+        if (!isfinite(value.rpm) || !isfinite(value.omega)) return false;
+        s->rpm.value = value.rpm;
+        s->rpm.valid = true;
         value.ready = true;
     }
     s->started = true;
@@ -34,14 +38,9 @@ bool MotionFbk_Upd(PeMotionState *s, const PeDriveParam *p, float mechanical,
 }
 
 /* 允许跨 uint32_t 回绕，要求各时刻在同一局部时间窗。 */
-static bool angle_at(uint32_t time, uint32_t origin, uint32_t bound, PeMotion m,
-                     float shift, float *angle)
+static float angle_at(float seconds, PeMotion m, float shift)
 {
-    const uint32_t ahead = time - origin, behind = origin - time;
-    if (ahead > bound && behind > bound) return false;
-    const float dt = ahead <= bound ? (float)ahead : -(float)behind;
-    *angle = pe_angle_wrap(m.angle + m.omega*(dt*1e-6f) - shift);
-    return isfinite(*angle);
+    return pe_angle_wrap(m.angle + m.omega*seconds - shift);
 }
 
 static bool PhaseAngle_Predict(const PeDriveParam *p, const PeTiming *t, PeMotion motion, PeAngles *out)
@@ -52,10 +51,16 @@ static bool PhaseAngle_Predict(const PeDriveParam *p, const PeTiming *t, PeMotio
     PeAngles angles;
     for (int j = 0; j < 2; ++j) {
         const float shift = j ? p->shift : 0;
-        if (t->center_us[j] - t->load_us > bound ||
-            !angle_at(t->sample_us[j], t->position_us, bound, motion, shift, &angles.sample[j]) ||
-            !angle_at(t->center_us[j], t->position_us, bound, motion, shift, &angles.center[j]))
-            return false;
+        if (t->center_us[j] - t->load_us > bound) return false;
+        const uint32_t ahead = t->sample_us[j] - t->position_us;
+        const uint32_t center = t->center_us[j] - t->position_us;
+        if ((ahead > bound && 0U - ahead > bound) ||
+            (center > bound && 0U - center > bound)) return false;
+        const float a = ahead <= bound ? (float)ahead : -(float)(0U - ahead);
+        const float b = center <= bound ? (float)center : -(float)(0U - center);
+        angles.sample[j] = angle_at(a*1e-6f, motion, shift);
+        angles.center[j] = angle_at(b*1e-6f, motion, shift);
+        if (!isfinite(angles.sample[j]) || !isfinite(angles.center[j])) return false;
     }
     *out = angles;
     return true;
@@ -66,57 +71,62 @@ bool PhaseAngle_Calc(const PeDriveParam *p, const PeTiming *t, PeMotion motion, 
     return p && t && out && motion.ready && PhaseAngle_Predict(p, t, motion, out);
 }
 
+/* 速度、转矩共用已构建的对称步长。目标、增量和更新值是三个不同的量。 */
+static PeScalar torque_step(float request, PeRange range, float step, float *state)
+{
+    const float target = request < range.low ? range.low : request > range.high ? range.high : request;
+    if (step == 0) return (PeScalar){target, true, target != request};
+    const float delta = target - *state;
+    if (!isfinite(delta)) return (PeScalar){0};
+    const float change = delta < -step ? -step : delta > step ? step : delta;
+    const float updated = *state + change;
+    if (!isfinite(updated)) return (PeScalar){0};
+    *state = updated < range.low ? range.low : updated > range.high ? range.high : updated;
+    return (PeScalar){*state, true, target != request || change != delta || updated != *state};
+}
+
 static bool speed_step(PeSpeed *s, const PeDriveParam *p, const PeDriveInput *in,
                        PeRange limits, float old_rpm)
 {
-    if (!isfinite(old_rpm)) return false;
     const PeDriveConfig *c = &p->config;
-    PeSpeed next = *s;
-    PeScalar ramp = pe_ramp_step(in->command.target, (PeRange){-c->rpm_max, c->rpm_max},
-                                 c->speed_rate, c->speed_rate, p->speed_period, &next.ramp);
+    float next = s->ramp;
+    const PeScalar ramp = torque_step(in->command.target, (PeRange){-c->rpm_max, c->rpm_max},
+                                      c->speed_rate*p->speed_period, &next);
     if (!ramp.valid) return false;
-    const float error = ramp.value - old_rpm;
     if (limits.low == limits.high) {
-        next.torque = 0;
-        next.limited = true;
+        s->torque = 0;
+        s->limited = true;
     } else {
-        if (!pe_pi_step(error, c->speed_kp, p->speed_ki_ts, limits.low, limits.high,
-                        s->integral, &next.torque, &next.integral)) return false;
-        next.limited = ramp.limited || next.torque != c->speed_kp*error + s->integral;
+        float raw;
+        if (!PI_Axis_Calc(ramp.value - old_rpm, c->speed_kp, p->speed_ki_ts, limits.low,
+                          limits.high, s->integral, &s->torque, &s->integral, &raw)) return false;
+        s->limited = ramp.limited || s->torque != raw;
     }
-    next.valid = true;
-    next.event = in->event;
-    next.time_us = in->now_us;
-    *s = next;
+    s->ramp = next;
+    s->valid = true;
+    s->event = in->event;
+    s->time_us = in->now_us;
     return true;
 }
 
 bool SpdCtrl_Exec(PeSpeed *s, const PeDriveParam *p, const PeDriveInput *in,
                   PeRange limits, float old_rpm)
 {
-    return s && p && in && pe_in_range(0, limits) && speed_step(s, p, in, limits, old_rpm);
-}
-
-static bool torque_step(PeSpeed *s, const PeDriveParam *p, PeRange limits,
-                        float request, float *torque)
-{
-    const float rate = p->config.torque_rate;
-    const PeScalar value = rate > 0 ?
-        pe_ramp_step(request, limits, rate, rate, p->period, &s->torque_ramp) :
-        pe_limit(request, limits);
-    if (!value.valid) return false;
-    *torque = value.value;
-    return true;
+    return s && p && in && pe_in_range(0, limits) && isfinite(old_rpm) &&
+           isfinite(in->command.target) && speed_step(s, p, in, limits, old_rpm);
 }
 
 bool TrqCmd_Exec(PeSpeed *s, const PeDriveParam *p, PeRange limits,
                  float request, float *torque)
 {
-    return s && p && torque && pe_in_range(0, limits) &&
-           torque_step(s, p, limits, request, torque);
+    if (!s || !p || !torque || !pe_in_range(0, limits) || !isfinite(request)) return false;
+    const PeScalar result = torque_step(request, limits, p->config.torque_rate*p->period,
+                                        &s->torque_ramp);
+    if (!result.valid) return false;
+    *torque = result.value;
+    return true;
 }
 
-/* 两个区间已分别确认有限且含零。交集可以退化为合法的零转矩。 */
 static PeRange intersect_torque(const PeDriveParam *p, const PeDriveInput *in)
 {
     const PeRange hard = p->config.search.torque, cmd = in->command.torque;
@@ -132,10 +142,9 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
     if (path == PE_PATH_UNIT) {
         if (!cmd->valid || !in->instance || !cmd->owner || in->version != p->version ||
             in->now_us - cmd->time_us >= p->config.command_us ||
-            !pe_in_range(0, cmd->torque) || !isfinite(motion.omega) ||
-            !isfinite(pe_angle_wrap(motion.angle))) return false;
+            !motion.ready || (!prepared && !pe_in_range(0, cmd->torque))) return false;
     }
-    if (!prepared && (!motion.ready || !pe_in_range(0, p->config.search.torque))) return false;
+    if (path == PE_PATH_FRAME && !motion.ready) return false;
     const PeRange limits = prepared ? *prepared : intersect_torque(p, in);
     uint32_t origin = in->event;
     float torque = 0, request = 0;
@@ -153,15 +162,20 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
             if (path == PE_PATH_UNIT && cmd->source != PE_TORQUE) return false;
             request = cmd->target;
         }
-        if (!torque_step(s, p, limits, request, &torque)) return false;
+        if (path == PE_PATH_UNIT && !isfinite(request)) return false;
+        const PeScalar result = torque_step(request, limits, p->config.torque_rate*p->period,
+                                            &s->torque_ramp);
+        if (!result.valid) return false;
+        torque = result.value;
     }
-    /* 求解器在整组检查成功后才写 point。其余字段随后一次发布。 */
-    const bool ok = prepared ?
-        pe_command_prepared(&p->machine, &p->config.search, limits, p->config.bridge, in->dc,
-                            motion.omega, motion.angle, torque, direct, &out->point) :
-        Cur_Cmd_Check(&p->machine, &p->config.search, limits, p->config.bridge, in->dc,
-                      motion.omega, motion.angle, torque, direct, &out->point);
-    if (!ok) return false;
+    /* 独立给定按历史顺序先推进斜坡，外来运动异常只阻止本次求解。 */
+    if (path == PE_PATH_UNIT) {
+        if (!isfinite(motion.omega) || !(fabsf(motion.angle) <= 128.0f*PE_TAU_F)) return false;
+        for (int j = 0; j < 2; ++j)
+            if (!(in->dc[j] > p->config.bridge[j].dc_min)) return false;
+    }
+    if (!pe_command_prepared(&p->machine, &p->config.search, limits, p->config.bridge, in->dc,
+                             motion.omega, motion.angle, torque, direct, &out->point)) return false;
     out->point.derated |= torque != request;
     out->torque_read = request;
     out->origin = origin;
@@ -189,7 +203,6 @@ static bool Cur_Ctrl_Check(const PeCurrentState *s, const PeDriveParam *p, const
     out->request.instance = in->instance;
     out->request.version = p->version;
     out->old = s->integral;
-    if (in->valid_mask != 63) out->faults |= PE_F_SENSOR;
     if (out->faults) return false;
     if (gate == PE_GATE_BOOT) {
         if (p->config.bootstrap) out->request.gate = PE_GATE_BOOT;
@@ -214,6 +227,7 @@ bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDrive
         out->faults |= PE_F_COMMAND;
     if (in->trip_mask) out->faults |= PE_F_TRIP;
     if (in->bus_mask != 3) out->faults |= PE_F_BUS;
+    if (in->valid_mask != 63) out->faults |= PE_F_SENSOR;
     if (!Cur_Ctrl_Check(s, p, in, gate, out)) return false;
     /* 只有独立电流入口的给定可以来自外部。等待拍没有给定。 */
     const PeCurrentCommand *cmd = &out->command;
@@ -258,7 +272,7 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
                            PeDriveOutput *out, PeMotorPath path)
 {
     PeAngles angle;
-    if (path != PE_PATH_ACTIVE && (path == PE_PATH_CURRENT || out->waiting) &&
+    if ((path == PE_PATH_CURRENT || (path != PE_PATH_ACTIVE && out->waiting)) &&
         !out->motion.ready) return PE_GATE_OFF;
     if (!PhaseAngle_Predict(p, &in->time, out->motion, &angle)) return PE_GATE_OFF;
     if (!Cur_Fbk_Calc(&in->phase, angle.sample, &out->feedback)) {
@@ -267,15 +281,20 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
         PePhases voltage;
         out->loop_called = true;
         /* 自产给定已使用同一机器、速度和两桥。外部给定没有这层保证。 */
-        if ((path == PE_PATH_CURRENT &&
-             (!pe_machine_valid(&p->machine) || !isfinite(out->motion.omega))) ||
-            (path != PE_PATH_ACTIVE && !Cur_Gains_Check(&p->gains, &s->integral)) ||
-            !pe_current_prepared(&p->machine, &p->gains, &out->command.point.current,
+        if (path == PE_PATH_CURRENT) {
+            for (int j = 0; j < 2; ++j) {
+                const PeBridge *b = &p->config.bridge[j];
+                if (!(in->dc[j] > b->dc_min) || !isfinite(in->dc[j]) ||
+                    in->dc[j]*(b->duty.high - b->duty.low) == 0) {
+                    out->faults |= PE_F_CONTROL;
+                    return PE_GATE_PWM;
+                }
+            }
+        }
+        if (!pe_current_prepared(&p->machine, &p->gains, &out->command.point.current,
                                  &out->feedback, out->motion.omega, &s->integral, &out->control) ||
             !Cur_Phase_Calc(&out->control.voltage, angle.center, &voltage) ||
-            !(path == PE_PATH_CURRENT ?
-              PWM_Mod_Check(&voltage, p->config.bridge, in->dc, &out->modulation) :
-              pe_modulate_prepared(&voltage, p->config.bridge, in->dc, &out->modulation)))
+            !pe_modulate_prepared(&voltage, p->config.bridge, in->dc, &out->modulation))
             out->faults |= PE_F_CONTROL;
     }
     return PE_GATE_PWM;
@@ -301,10 +320,7 @@ static PeGate speed_gate(PeDrive *s, const PeDriveParam *p, const PeDriveInput *
             if (speed_due) {
                 out->speed_called = true;
                 out->speed_feedback = old_rpm;
-                if (prepared) {
-                    if (!speed_step(&s->speed, p, in, *prepared, old_rpm)) out->faults |= PE_F_COMMAND;
-                } else if (!pe_in_range(0, in->command.torque) ||
-                           !SpdCtrl_Exec(&s->speed, p, in, intersect_torque(p, in), old_rpm))
+                if (!prepared || !speed_step(&s->speed, p, in, *prepared, old_rpm))
                     out->faults |= PE_F_COMMAND;
             } else if (!s->published && !s->speed.valid) out->waiting = true;
         }
@@ -315,6 +331,10 @@ static PeGate speed_gate(PeDrive *s, const PeDriveParam *p, const PeDriveInput *
 PeGate MtrCtrl_Speed(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                      bool speed_due, float old_rpm, PeDriveOutput *out)
 {
+    if (s->mode == PE_RUN && !out->faults && s->source == PE_SPEED && speed_due) {
+        const PeRange limits = intersect_torque(p, in);
+        return speed_gate(s, p, in, speed_due, old_rpm, out, &limits);
+    }
     return speed_gate(s, p, in, speed_due, old_rpm, out, NULL);
 }
 
@@ -374,15 +394,17 @@ void MtrCtrl_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
 void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                  bool speed_due, float old_rpm, PeDriveOutput *out, PeMotorPath path)
 {
-    /* 仅在 InvState 已接受本拍命令后复用交集。独立单元仍检查外部参数。 */
+    /* 整拍已接收命令。独立速度拍共用一次交集，其他独立给定由首次消费者处理。 */
     PeRange limits;
     const PeRange *shared = NULL;
-    if (path == PE_PATH_ACTIVE && s->mode == PE_RUN && !out->faults) {
+    if (s->mode == PE_RUN && !out->faults &&
+        (path != PE_PATH_UNIT || (s->source == PE_SPEED && speed_due &&
+         isfinite(in->command.target) && isfinite(old_rpm) && pe_in_range(0, in->command.torque)))) {
         limits = intersect_torque(p, in);
         shared = &limits;
     }
     const PeGate gate = speed_gate(s, p, in, speed_due, old_rpm, out, shared);
-    if (in->bus_mask == 3) {
+    if (path == PE_PATH_ACTIVE || in->bus_mask == 3) {
         publish_command(s, p, in, gate, out, shared, path);
     } else {
         /* 原掩码只读一次。保留本来要发布给定时的并发指令故障。 */
@@ -401,6 +423,8 @@ void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
         out->loop_called = out->unresolved = false;
         if (in->trip_mask) out->faults |= PE_F_TRIP;
     }
+    /* 外来原值可能含高位，不能用诊断合成后的六位代替。 */
+    if (path != PE_PATH_ACTIVE && in->valid_mask != 63) out->faults |= PE_F_SENSOR;
     PeGate commit = gate;
     if (Cur_Ctrl_Check(&s->current, p, in, gate, out))
         commit = current_loop(&s->current, p, in, out, path);
