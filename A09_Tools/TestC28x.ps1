@@ -40,7 +40,7 @@ if ($C2000WareRoot) {
     $rts = Join-Path $CompilerRoot 'lib/rts2800_fpu32.lib'
     $map = Join-Path $dest 'link_dtp.map'
     $image = Join-Path $dest 'link_dtp.out'
-    & $compiler @flags (Join-Path $root 'A07_Tests/link_dtp.c')
+    & $compiler @flags (Join-Path $root 'A07_Tests/Target/F28335/link_dtp.c')
     if ($LASTEXITCODE) { throw '链接探针编译失败。' }
     & $compiler --silicon_version=28 --float_support=fpu32 --abi=coffabi --run_linker --rom_model `
         --stack_size=0x380 "--map_file=$map" "--output_file=$image" `

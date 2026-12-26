@@ -1,9 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-# 运行 PC 测试并导出两组示例波形。可从任意工作目录执行。
+# 默认运行全量回归并导出两组示例波形。指定标签时仅运行匹配的 CTest。
 [CmdletBinding()]
-param()
+param(
+    [string[]]$Label
+)
 
 $ErrorActionPreference = 'Stop'
+$filters = @()
+if ($PSBoundParameters.ContainsKey('Label')) {
+    # 兼容 PowerShell 数组与 pwsh -File 传入的逗号分隔字符串。
+    if (!$Label) { throw '请指定至少一个 CTest 标签。' }
+    foreach ($item in ($Label -split ',')) {
+        $name = $item.Trim()
+        if ($name -notmatch '^[A-Za-z0-9_]+$') { throw "无效的 CTest 标签：$name" }
+        $filters += @('-L', ('^{0}$' -f $name))
+    }
+}
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'Build/pc'
 $cmake = Get-Command cmake -CommandType Application -ErrorAction SilentlyContinue |
@@ -27,8 +39,9 @@ if (-not $IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja', 'NMake Makefiles', 'Mi
 if ($LASTEXITCODE) { throw 'CMake 配置失败。' }
 & $cmake --build $out --config Release --parallel
 if ($LASTEXITCODE) { throw '编译失败。' }
-& $ctest --test-dir $out -C Release --no-tests=error --output-on-failure
+& $ctest --test-dir $out -C Release --no-tests=error --output-on-failure @filters
 if ($LASTEXITCODE) { throw 'PC 测试未通过。' }
+if ($filters.Count) { return }
 
 $demo = if ($IsWindows) { 'pe_demo.exe' } else { 'pe_demo' }
 $exe = @((Join-Path $out "Release/$demo"), (Join-Path $out $demo)) |

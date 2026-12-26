@@ -23,12 +23,27 @@ pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 
 每个 CSV 的第一列是时间（秒），其余三列依次是给定、反馈和控制量。参数、控制时序和判据见 [架构与验证说明](A08_Doc/Architecture.md)。
 
-也可以直接运行 CMake。以下命令执行构建和测试，不导出 CSV。
+### 按标签运行测试
+
+[测试清单](A07_Tests/CMakeLists.txt)中的每项用例属于 `Unit` 或 `Integration`，同时标记 `Regression`。含故障注入的用例另加 `FaultInjection`。可按被测对象进一步筛选，例如 `BSW`、`ADC`、`PWM`、`Resolver` 或 `ISR`。
+
+```powershell
+pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label Unit
+pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'Unit,BSW'
+pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'BSW,FaultInjection'
+```
+
+多个标签取交集，区分大小写。指定标签时只运行匹配的 CTest，未匹配任何用例会报错。需要闭环自检和两份 CSV 时，运行不带参数的脚本。目录职责见[测试组织](A08_Doc/Architecture.md#测试组织)。
+
+### 直接使用 CMake
+
+若 CMake 和 CTest 已在命令搜索路径中，以下命令依次构建工程、列出可选标签并运行全量测试。此方式不导出 CSV。
 
 ```sh
 cmake -S . -B Build/pc
 cmake --build Build/pc --config Release
-ctest --test-dir Build/pc -C Release --no-tests=error
+ctest --test-dir Build/pc -C Release --print-labels
+ctest --test-dir Build/pc -C Release --no-tests=error --output-on-failure
 ```
 
 ## 接入 MATLAB 和 Simulink
@@ -81,7 +96,7 @@ legend('给定','反馈')
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [pe_board.h](A04_Interface/pe_board.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
-- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
+- 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/Target/F28335/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。
 - 私有算法和板卡工程由独立仓库管理。私有工程按需引用本平台的接口与控制库。公开示例可独立运行。
 
 ## 构建 F28335 双三相 CCS 工程

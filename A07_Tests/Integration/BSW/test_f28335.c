@@ -3,6 +3,7 @@
 #include "pe_target.h"
 #include "pe_drive_pc.h"
 #include "pe_test.h"
+#include "f28335_adc.h"
 
 struct EPWM_REGS EPwm1Regs, EPwm2Regs, EPwm3Regs, EPwm4Regs, EPwm5Regs, EPwm6Regs;
 static struct EPWM_REGS *const phases[] = {
@@ -30,19 +31,20 @@ TestTimer *test_timer(void)
 
 static PeF28335Raw sample(void)
 {
-    /* 按 CPU 页改线注释注入 A3/B3、A1/B1、A2/B2、A0/B0、A4/B4、A7/B7。 */
-    AdcRegs.ADCRESULT0 = 2210U << 4;
-    AdcRegs.ADCRESULT1 = 2200U << 4;
-    AdcRegs.ADCRESULT2 = 2230U << 4;
-    AdcRegs.ADCRESULT3 = 2240U << 4;
-    AdcRegs.ADCRESULT4 = 2220U << 4;
-    AdcRegs.ADCRESULT5 = 2250U << 4;
-    AdcRegs.ADCRESULT6 = 142U << 4;
-    AdcRegs.ADCRESULT7 = 2260U << 4;
-    AdcRegs.ADCRESULT8 = 2270U << 4;
-    AdcRegs.ADCRESULT9 = 155U << 4;
-    AdcRegs.ADCRESULT10 = 5U << 4;
-    AdcRegs.ADCRESULT11 = 2801U << 4;
+    /* 真实驱动读取左对齐寄存器。测试原码与工程量判据分别维护。 */
+    const uint16_t *codes = adc_vectors[ADC_PHASE_ORDER];
+    AdcRegs.ADCRESULT0 = (uint16_t)(codes[0] << 4);
+    AdcRegs.ADCRESULT1 = (uint16_t)(codes[1] << 4);
+    AdcRegs.ADCRESULT2 = (uint16_t)(codes[2] << 4);
+    AdcRegs.ADCRESULT3 = (uint16_t)(codes[3] << 4);
+    AdcRegs.ADCRESULT4 = (uint16_t)(codes[4] << 4);
+    AdcRegs.ADCRESULT5 = (uint16_t)(codes[5] << 4);
+    AdcRegs.ADCRESULT6 = (uint16_t)(codes[6] << 4);
+    AdcRegs.ADCRESULT7 = (uint16_t)(codes[7] << 4);
+    AdcRegs.ADCRESULT8 = (uint16_t)(codes[8] << 4);
+    AdcRegs.ADCRESULT9 = (uint16_t)(codes[9] << 4);
+    AdcRegs.ADCRESULT10 = (uint16_t)(codes[10] << 4);
+    AdcRegs.ADCRESULT11 = (uint16_t)(codes[11] << 4);
     AdcRegs.ADCST.bit.INT_SEQ1 = EPwm1Regs.ETFLG.bit.SOCA = 1;
     rx[0] = 4025;
     rx[1] = 0xb00; /* 位置字低四位故意非零，帧尾故障字为零。 */

@@ -100,7 +100,7 @@
 
 ## 复现与判据
 
-打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元向量见 [test_control.c](../A07_Tests/test_control.c)，整机向量见 [test_drive.c](../A07_Tests/test_drive.c)。原有 Ideal 回放中两桥均为 10 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
+打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元向量见 [test_control.c](../A07_Tests/Unit/ControlLib/test_control.c)，整机向量见 [test_drive.c](../A07_Tests/Integration/Drive/test_drive.c)。原有 Ideal 回放中两桥均为 10 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
 
 [TestPeDrive](../A06_Simulation/Simulink/TestPeDrive.m) 通过 `Simulink.SimulationInput` 临时覆盖模型变量和块参数，使用固定的 [PePlantProbe.slx](../A06_Simulation/Simulink/PePlantProbe.slx) 单独检查差模与机械负载。测试结束后保留顶层原有的模式与参数，在 `driveFolder` 中为每个闭环工况保存输入文本、PC 输出 CSV 和 MAT。MAT 中的 `D`、`E` 是具名诊断与事件表，`u`、`y` 是逐拍输入与控制输出，`shaft` 两列分别为机械角速度和电磁转矩，`p` 为工况参数，`err` 为回放最大绝对误差。也可在 MATLAB 外把每行 11 个空格分隔量送入 `pe_replay 1` 或 `pe_replay 2` 的标准输入，每行得到 19 个输出。字段顺序见 [pe_replay.h](../A06_Simulation/PC/pe_replay.h)。
 
@@ -127,6 +127,6 @@
 
 开关模式另存 `pwm`、`phase`、`steps`、`deadUs` 和 `ticks`。步长从 `p.T/steps` 取得。脚本按控制输出独立重建谷值装载与连续开通窗口，逐个物理子步比对十二路门极，检查上下管互斥和反馈锁存时刻。
 
-原始码工况使用 `pe_replay <电机号> --raw <速度模式> 1 <跳闸拍> <超期拍> <母线1电压> <母线2电压> <丢样拍> <旋变超时拍> <失信号拍> <零偏异常拍>`。工程量工况使用 `pe_replay <电机号> --isr <速度模式> <过零中断> <跳闸拍> <超期拍>` 回放，两个模式开关用 0 或 1，故障拍用 -1 禁用。输出 `*.isr.csv` 的列序为控制、Diag、Event。事件与标志要求完全相同，连续量最大绝对误差小于 1e-6。原 12 组另用直接 RTE 入口复核 19 路结果。[PC 单测](../A07_Tests/test_isr.c) 检查重复求值、交错实例和关闭观测后的控制输出。
+原始码工况使用 `pe_replay <电机号> --raw <速度模式> 1 <跳闸拍> <超期拍> <母线1电压> <母线2电压> <丢样拍> <旋变超时拍> <失信号拍> <零偏异常拍>`。工程量工况使用 `pe_replay <电机号> --isr <速度模式> <过零中断> <跳闸拍> <超期拍>` 回放，两个模式开关用 0 或 1，故障拍用 -1 禁用。输出 `*.isr.csv` 的列序为控制、Diag、Event。事件与标志要求完全相同，连续量最大绝对误差小于 1e-6。原 12 组另用直接 RTE 入口复核 19 路结果。[PC 集成测试](../A07_Tests/Integration/ISR/test_isr.c) 检查重复求值、交错实例和关闭观测后的控制输出。
 
 PC 回放重用仿真采样，检查接口与时序一致性。平均开关无法解析载波纹波和死区。开关模式采用理想器件和离散时间网格，不包含真实驱动传播延迟、寄生参数或二极管反向恢复。测试不覆盖硬件关断、最坏执行时间、连续联合饱和或实机稳定裕量。

@@ -15,12 +15,26 @@
 | `A04_Interface` | 定义快照、输出和板级接口 | 明确单位、有效性和时序约定 |
 | `A05_RTE` | 协调一次读取、计算和写入 | 外部调度器决定何时调用 |
 | `A06_Simulation` | 提供 PC 被控对象、Simulink 导入和波形工具 | 可独立更换对象 |
-| `A07_Tests` | 检查数值、状态和多实例行为 | 与产品闭环自检一起由 CTest 执行 |
+| `A07_Tests` | 单元测试、集成测试及共用测试数据 | PC 用例由 CTest 调度，目标链接探针单独构建 |
 | `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象、生成 CCS 工程并核验链接结果 | 本机安装目录由调用者提供 |
 
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
 <a id="f28335"></a>
+
+## 测试组织
+
+[CTest 清单](../A07_Tests/CMakeLists.txt)按调用边界组织源码，同一个用例只注册一次。只有 `PE_BUILD_PC` 和 `BUILD_TESTING` 同时开启时才进入该目录。
+
+| 目录 | 职责 |
+|---|---|
+| `Unit/` | 分别验证 ControlLib 算法、ASW 适配器、BSW 的 ADC 换算与 PWM 比较值服务。 |
+| `Integration/` | RTE 检查状态与实例隔离，Drive 检查整机，ISR 检查调度和回放，BSW 检查 F28335 驱动。配置导出器和闭环示例直接复用产品程序。 |
+| `Common/`、`Vectors/` | 共享断言和固定输入。相序映射和启动校零使用各自的原始码向量，预期值由测试独立给出。 |
+| `Mock/F28335/` | 仅供 `test_f28335` 在 PC 上编译真实驱动。寄存器替身不进入目标构建。 |
+| `Target/F28335/` | 由 `TestC28x.ps1` 单独链接的离线探针，不计入 PC 测试数。 |
+
+`Unit` 和 `Integration` 表示层级。含异常激励的用例同时带 `FaultInjection`，`Regression` 选中整套 PC 用例。按模块和层级可组合筛选，例如 `-Label 'Unit,BSW'` 只检查公共服务，`-Label 'Integration,BSW'` 则覆盖驱动及跨层调用。筛选的是整项用例，同一用例中的正常拍与故障拍一并执行。
 
 ## F28335 双三相 RAM 工程
 
@@ -83,7 +97,7 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 **RAM 工程固定下发禁用命令，GPIO0～11 保持输入，不输出功率脉冲。** 实际改线、标定、门极极性、外部联锁和时序尚未验证。板端两路过流网络的上拉和有效性待核实，当前 TZ 选择不含 TZ3/6。看门狗按 TI 示例关闭，未实现独立停调监视。
 
-[调度测试](../A07_Tests/test_target.c) 和 [驱动测试](../A07_Tests/test_f28335.c) 在 PC 上覆盖首帧、通道顺序、整组校零及拒绝、AD2S1210 八位故障和断帧、回绕和跳变、计时窗口与超期、跳闸及比较值交接。测试用寄存器替身不模拟芯片副作用或真实延迟。目标离线链接检查地址、运行库和分配空间，未测栈峰值及最坏执行时间。
+[调度测试](../A07_Tests/Integration/ISR/test_target.c) 和 [驱动测试](../A07_Tests/Integration/BSW/test_f28335.c) 在 PC 上覆盖首帧、通道顺序、整组校零及拒绝、AD2S1210 八位故障和断帧、回绕和跳变、计时窗口与超期、跳闸及比较值交接。测试用寄存器替身不模拟芯片副作用或真实延迟。目标离线链接检查地址、运行库和分配空间，未测栈峰值及最坏执行时间。
 
 ## 离散控制器
 

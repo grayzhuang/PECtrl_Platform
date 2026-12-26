@@ -2,6 +2,7 @@
 #include "pe_sim_isr.h"
 #include "pe_isr_host.h"
 #include "pe_test.h"
+#include "f28335_adc.h"
 
 typedef struct {
     double y[19];
@@ -17,8 +18,8 @@ static int raw_startup(void)
     const PeDriveConfig c = ProductConfig_Default();
     PeTarget board, host;
     CHECK(pe_target_init(&board,&c) == PE_OK && pe_target_init(&host,&c) == PE_OK);
-    PeF28335Raw raw = {.inhibited=true, .adc_ready=true, .position_word=4025U<<4,
-        .adc={2253,2263,2250,2267,2265,2249,142,2260,2256,142,5,2801}};
+    PeF28335Raw raw = {.inhibited=true, .adc_ready=true, .position_word=4025U<<4};
+    memcpy(raw.adc, adc_vectors[ADC_ZERO_STARTUP], sizeof raw.adc);
     PeIsrOptions opt = {.board_timing=true, .raw_io=true, .dc={10,10}, .exit_trip_at=-1,
         .overrun_at=-1, .adc_miss_at=-1, .rdc_timeout_at=-1, .rdc_fault_at=-1, .bad_zero_at=-1};
     double u[11] = {0,0,0,0,0,0,0,0,0,63,0};
@@ -32,7 +33,7 @@ static int raw_startup(void)
         CHECK(host.input.sample==k+1 && host.input.sample==board.input.sample);
         CHECK(host.output.mode==board.output.mode && !host.output.faults && !board.output.faults);
         CHECK(host.zero.count==board.zero.count && host.zero.ready==board.zero.ready);
-        CHECK(host.zero.ready==(k>=2200) && f.event[PE_EVT_OFFSETS_USED]==(k>=2201));
+        CHECK(host.zero.ready==(k>=2200) && f.event[PE_EVT_OFFSETS_USED]==(uint32_t)(k>=2201));
         CHECK(!memcmp(host.zero.offset,board.zero.offset,sizeof host.zero.offset));
         CHECK(!memcmp(&host.input.phase,&board.input.phase,sizeof host.input.phase));
         CHECK(host.rte.calls==board.rte.calls && host.rte.speed_due==board.rte.speed_due);
@@ -83,9 +84,10 @@ int main(int argc, char **argv)
             CHECK(!memcmp(a.diag,b.diag,sizeof a.diag) && !memcmp(a.event,b.event,sizeof a.event));
             CHECK(pe_isr_host_step(&ref[i],&opt,input,y,NULL,NULL) && !memcmp(y,a.y,sizeof y));
             CHECK(a.event[PE_EVT_EVENT] == k && a.event[PE_EVT_ASW_CALLS] == k+1);
-            CHECK(a.event[PE_EVT_SPEED_DUE] == (k%10==9));
+            const uint32_t speed_due = (uint32_t)(k%10==9);
+            CHECK(a.event[PE_EVT_SPEED_DUE] == speed_due);
             if (i && k >= 9 && k < 34) {
-                CHECK(a.event[PE_EVT_SPEED_UPDATED] == (k%10==9));
+                CHECK(a.event[PE_EVT_SPEED_UPDATED] == speed_due);
                 CHECK(a.event[PE_EVT_TORQUE_ORIGIN] == k-(k+1)%10);
                 CHECK(a.diag[PE_DIAG_TORQUE_READ] == a.diag[PE_DIAG_TORQUE_HOLD]);
             }
