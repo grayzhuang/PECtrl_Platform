@@ -120,6 +120,26 @@ static int dispatch(void)
     CHECK(t.output.mode==PE_RUN && !t.rte.drive.first_cause);
     const uint16_t expected[6]={3750,5049,2451,4875,4875,2625};
     CHECK(!memcmp(t.rte.pwm.compare,expected,sizeof expected));
+    /* 先交入带非零服务和命令字段的外部无效帧，再切到缺测原码。 */
+    CHECK(pe_target_init(&t,&c)==PE_OK);
+    PeDriveInput seed=pe_pc_frame(&t.rte,0,0);
+    seed.present=false;
+    seed.adc.low=seed.adc.bus_failed=seed.adc.saturated=7;
+    seed.command.reset=seed.command.direct_authorized=seed.reset_authorized=true;
+    seed.command.direct.d=seed.command.direct.q=1;
+    seed.bootstrap_id=seed.charging_mask=seed.exited_mask=7;
+    seed.mechanical=1;
+    CHECK(pe_target_pwm_step(&t,0,&seed)==PE_WAIT);
+    PeF28335Raw raw={.inhibited=true,.irq_us=100,.position_status=PE_RDC_TIMEOUT};
+    CHECK(pe_target_io_step(&t,&raw)==PE_REJECTED);
+    CHECK(!t.input.position_valid && !t.input.mechanical && !t.input.present && !t.input.sample);
+    CHECK(!t.input.adc.low && !t.input.adc.bus_failed && !t.input.adc.saturated);
+    CHECK(!t.input.command.reset && !t.input.command.direct_authorized && !t.input.reset_authorized);
+    CHECK(!t.input.command.direct.d && !t.input.command.direct.q && !t.input.command.target);
+    CHECK(!t.input.bootstrap_id && !t.input.charging_mask && !t.input.exited_mask);
+    CHECK(t.input.service_released && t.input.command.owner==1 && !t.input.command.enable);
+    CHECK(pe_target_pwm_step(&t,200,NULL)==PE_REJECTED);
+    CHECK(t.input.now_us==200 && !t.input.command.valid && !t.input.adc.reason);
     return 0;
 }
 

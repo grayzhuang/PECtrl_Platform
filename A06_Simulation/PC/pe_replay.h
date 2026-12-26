@@ -9,5 +9,7 @@
 enum { PE_REPLAY_INPUTS = 11, PE_REPLAY_OUTPUTS = 19 };
 bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *input, PeDriveInput *frame);
 void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *result, double *output);
+/* 两种主机输出共用，调用方已按模式给出前六列，本函数只写第 7 至 19 列。 */
+void Sim_Out_Write(const PeDriveRte *r, const PeDriveOutput *out, double *y);
 bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *input, double *output);
 #endif

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_target.h"
 #include "pe_drive_rte_internal.h"
+#include "pe_drive_internal.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -73,20 +74,19 @@ PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_
     const bool startup = !t->entries && r->drive.mode == PE_SLEEP;
     if (!stopped || !inhibited || t->busy || !r->pwm.inhibited ||
         (!startup && (r->drive.mode != PE_STANDBY || !t->input.inhibited || t->input.command.enable)) ||
-        t->trip_phases || r->drive.latched || !CtrlSw_ParamValid(&r->drive, &r->active) ||
+        t->trip_phases || r->drive.latched ||
         r->cal.status == PE_QUEUED || r->cal.status == PE_READY ||
         base != t->adc.active.version || base == UINT32_MAX) return PE_REJECTED;
     PeAdcSetup next;
     if (!pe_adc_prepare(config, base+1U, &next)) return PE_INVALID;
     /* 停触发后独占重建，保留控制参数、事件计数和首因。 */
-    PeDrive drive;
-    if (CtrlSw_Init(&drive, r->drive.instance, &r->active) != PE_OK) return PE_INVALID;
-    drive.first_cause = r->drive.first_cause;
-    drive.first_event = r->drive.first_event;
-    drive.adc_version = next.version;
-    r->drive = drive;
+    const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
+    Mtr_Ctrl_Init(&r->drive, r->drive.instance, &r->active);
+    r->drive.first_cause = cause;
+    r->drive.first_event = event;
+    r->drive.adc_version = next.version;
     r->counter = 0;
-    r->acquired = r->seen_event = r->speed_due = false;
+    r->acquired = r->speed_due = false;
     r->start_us = now;
     t->adc.active = next;
     t->adc.frame = (PeAdcData){0};
@@ -109,14 +109,23 @@ static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
     q->version = t->adc.active.version;
     q->offsets_ready = t->zero.ready;
     if (!t->rte.acquired) t->rte.drive.adc_version = q->version;
-    t->dc_current_valid = 0;
+    q->saturated = q->low = q->high = q->failed = q->recovery = 0;
+    q->bus_saturated = q->bus_failed = q->reason = 0;
+    in->present = raw->adc_ready;
     if (!raw->adc_ready) {
+        t->dc_current_valid = 0;
+        in->valid_mask = in->bus_mask = q->received = 0;
+        in->sample = q->sample = q->time_us = 0;
+        for (unsigned i = 0; i < 6; ++i) {
+            in->identity[i] = 0;
+            in->phase.x[i] = 0;
+        }
+        in->dc[0] = in->dc[1] = 0;
         static const PeAdcData empty = {0};
         *f = empty;
         q->reason = PE_ADC_MISSING;
         ++t->adc_misses;
     } else {
-        in->present = true;
         q->sample = in->sample = ++t->samples;
         q->time_us = in->time.sample_us[0];
         for (unsigned i = 0; i < 12; ++i) f->raw[i] = raw->adc[i];
@@ -126,11 +135,11 @@ static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
         in->bus_mask = (uint16_t)(3U & ~q->bus_failed);
         for (unsigned i = 0; i < 6; ++i) {
             in->identity[i] = (uint16_t)i;
-            if (mask & (1U << i))
-                in->phase.x[i] = (f->volts[i] - t->zero.offset[i])*24.99f;
+            in->phase.x[i] = (mask & (1U << i)) ?
+                (f->volts[i] - t->zero.offset[i])*24.99f : 0;
         }
         for (unsigned j = 0; j < 2; ++j) {
-            if (in->bus_mask & (1U << j)) in->dc[j] = f->volts[8U+j]*99.920457f;
+            in->dc[j] = (in->bus_mask & (1U << j)) ? f->volts[8U+j]*99.920457f : 0;
             if (t->dc_current_valid & (1U << j))
                 t->dc_current[j] = (f->volts[6U+j] - t->zero.offset[6U+j])*24.99f;
         }
@@ -179,6 +188,8 @@ static uint32_t resolver(PeTarget *t, const PeF28335Raw *raw)
         d->bad_event = t->input.event;
         d->bad_us = raw->irq_us;
         d->history = false;
+        t->input.position_valid = false;
+        t->input.mechanical = 0;
         return PE_F_MOTION;
     }
     d->last_good = code;
@@ -259,22 +270,33 @@ static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
     in->time.load_id = event + 1U;
     in->time.center_us[0] = in->time.center_us[1] = in->time.load_us + period/2U;
     in->inhibited = raw->inhibited;
+    in->service_released = true;
+    in->reset_authorized = false;
+    in->bootstrap_id = 0;
+    in->charging_mask = in->exited_mask = 0;
     t->trip_phases |= raw->trip_phases;
     in->trip_mask = bridge_mask(t->trip_phases);
     convert_adc(t, raw);
     const uint32_t faults = resolver(t, raw);
     const uint32_t zero_faults = calibrate(t, faults);
     /* 离线产品仅有本地禁用命令，没有使能或清锁源。 */
-    in->command = (PeDriveCommand){.owner = 1, .valid = true, .sequence = event,
-                                   .time_us = now, .source = PE_TORQUE, .torque = c->search.torque};
+    PeDriveCommand *cmd = &in->command;
+    cmd->owner = 1;
+    cmd->valid = true;
+    cmd->sequence = event;
+    cmd->time_us = now;
+    cmd->torque = c->search.torque;
+    cmd->reset = cmd->direct_authorized = false;
+    cmd->direct.d = cmd->direct.q = 0;
 #if defined(PE_VIRTUAL_IO)
-    if (simulation) {
-        in->command.source = simulation->source;
-        in->command.target = simulation->target;
-        in->command.enable = simulation->enable;
-    }
+    cmd->source = simulation ? simulation->source : PE_TORQUE;
+    cmd->target = simulation ? simulation->target : 0;
+    cmd->enable = simulation && simulation->enable;
 #else
     (void)simulation;
+    cmd->source = PE_TORQUE;
+    cmd->target = 0;
+    cmd->enable = false;
 #endif
     return faults | zero_faults;
 }
@@ -290,17 +312,23 @@ static PeStatus dispatch(PeTarget *t, uint32_t now, const PeDriveInput *frame,
     }
     t->busy = true;
     /* 取得本实例独占的本拍快照。重入时不得覆盖外层正在使用的帧。 */
-    if (frame) t->input = *frame;
-    else {
-        static const PeDriveInput initial = {.service_released = true};
-        t->input = initial;
+    PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .available_mask = 63};
+    if (raw) {
         t->input.instance = t->rte.drive.instance;
         t->input.version = t->rte.active.version;
+        t->input.event = event;
+        window.faults = acquire(t, raw, event, simulation);
+    } else {
+        if (frame) t->input = *frame;
+        else {
+            static const PeDriveInput missing = {.service_released = true};
+            t->input = missing;
+            t->input.instance = t->rte.drive.instance;
+            t->input.version = t->rte.active.version;
+        }
+        t->input.event = event;
+        t->input.now_us = now;
     }
-    t->input.event = event;
-    t->input.now_us = now;
-    PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .available_mask = 63};
-    if (raw) window.faults = acquire(t, raw, event, simulation);
     t->status = pe_rte_fast_step(&t->rte, &t->input, &window, &t->output);
     if (t->status == PE_OK) ++t->completed;
     t->busy = false;

@@ -131,7 +131,7 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
                             PeSpeed *s, PeCurrentCommand *out, const PeRange *prepared)
 {
     static const PeCurrentCommand empty = {0};
-    *out = empty;
+    if (!prepared) *out = empty;
     if ((!prepared && (!p || !in || !s)) || !motion.ready || !in->command.valid ||
         !in->instance || !in->command.owner || in->version != p->version ||
         in->bus_mask != 3 || in->now_us - in->command.time_us >= p->config.command_us)
@@ -180,19 +180,13 @@ bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion moti
     return out && current_command(p, in, motion, s, out, NULL);
 }
 
-bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                   PeGate gate, PeDriveOutput *out)
+static bool Cur_Ctrl_Check(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
+                           PeGate gate, PeDriveOutput *out)
 {
-    static const PeActuation idle = {0};
-    out->request = idle;
     out->request.event = in->event;
     out->request.instance = in->instance;
     out->request.version = p->version;
     out->old = s->integral;
-    out->loop_called = out->unresolved = false;
-    if (gate != PE_GATE_PWM && gate != PE_GATE_BOOT && gate != PE_GATE_OFF)
-        out->faults |= PE_F_COMMAND;
-    if (in->trip_mask) out->faults |= PE_F_TRIP;
     if (in->valid_mask != 63) out->faults |= PE_F_SENSOR;
     if (in->bus_mask != 3) out->faults |= PE_F_BUS;
     if (!out->faults && gate == PE_GATE_BOOT) {
@@ -214,24 +208,39 @@ bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDrive
     return gate == PE_GATE_PWM && !out->faults;
 }
 
+bool CurCtrl_Begin(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
+                   PeGate gate, PeDriveOutput *out)
+{
+    static const PeActuation idle = {0};
+    out->request = idle;
+    out->loop_called = out->unresolved = false;
+    if (gate != PE_GATE_PWM && gate != PE_GATE_BOOT && gate != PE_GATE_OFF)
+        out->faults |= PE_F_COMMAND;
+    if (in->trip_mask) out->faults |= PE_F_TRIP;
+    return Cur_Ctrl_Check(s, p, in, gate, out);
+}
+
 void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out)
 {
+    static const PeCurrentState idle = {0};
+    if (out->faults || gate != PE_GATE_PWM) {
+        *s = idle;
+        return;
+    }
     PeCurrentState next = {0};
-    if (!out->faults && gate == PE_GATE_PWM) {
-        next.previous = true;
-        if (out->loop_called) {
-            PeActuation *request = &out->request;
-            request->gate = PE_GATE_PWM;
-            request->load_id = in->time.load_id;
-            request->clock = in->time.clock;
-            request->duty = out->modulation.duty;
-            request->permit = request->valid = true;
-            out->limited |= out->control.limited != 0;
-            if (out->modulation.scale == 1) next.integral = out->control.next;
-            else {
-                out->limited = out->unresolved = true;
-                next.unresolved = true;
-            }
+    next.previous = true;
+    if (out->loop_called) {
+        PeActuation *request = &out->request;
+        request->gate = PE_GATE_PWM;
+        request->load_id = in->time.load_id;
+        request->clock = in->time.clock;
+        request->duty = out->modulation.duty;
+        request->permit = request->valid = true;
+        out->limited |= out->control.limited != 0;
+        if (out->modulation.scale == 1) next.integral = out->control.next;
+        else {
+            out->limited = out->unresolved = true;
+            next.unresolved = true;
         }
     }
     *s = next;
@@ -240,7 +249,9 @@ void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDr
 static void current_loop(PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
                          PeGate gate, PeDriveOutput *out, bool prepared)
 {
-    if (CurCtrl_Begin(s, p, in, gate, out)) {
+    const bool run = prepared ? Cur_Ctrl_Check(s, p, in, gate, out) :
+                                CurCtrl_Begin(s, p, in, gate, out);
+    if (run) {
         PeAngles angle;
         if (!PhaseAngle_Calc(p, &in->time, out->motion, &angle)) gate = PE_GATE_OFF;
         else if (!pe_phase_to_axes(&in->phase, angle.sample, &out->feedback)) out->faults |= PE_F_SENSOR;
@@ -323,7 +334,8 @@ void MtrCtrl_Finish(PeDrive *s, PeGate gate, PeDriveOutput *out)
 {
     out->request.bootstrap_id = s->boot.id;
     if (gate != PE_GATE_PWM || out->faults) {
-        s->speed = (PeSpeed){0};
+        static const PeSpeed stopped = {0};
+        s->speed = stopped;
         s->published = false;
         out->command.valid = false;
     }

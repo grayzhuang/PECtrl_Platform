@@ -183,7 +183,7 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
                       float Diag[PE_DIAG_COUNT], uint32_t event[PE_EVT_COUNT])
 {
     if (!t || !opt || !samples || !control || !t->rte.initialized || t->busy) return false;
-    PeDriveInput in = {0};
+    PeStatus status;
     PeF28335Raw raw = {0};
     const uint32_t k = t->entries;
     const bool had_offsets = t->zero.ready;
@@ -194,10 +194,13 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
         sample_raw(t,opt,samples,k,&raw);
         if (!k)
             for (int i = 0; i < 6; ++i) t->rte.pwm.compare[i] = t->tbprd/2U;
-        in.command.enable = samples[8]!=0;
-        in.command.target = (float)samples[7];
-        in.command.source = PE_TORQUE;
+        PeDriveCommand command;
+        command.enable = samples[8]!=0;
+        command.target = (float)samples[7];
+        command.source = opt->speed_mode ? PE_SPEED : PE_TORQUE;
+        status = pe_target_virtual_step(t, &raw, &command);
     } else {
+        PeDriveInput in;
         if (!pe_replay_input(&t->rte,k,samples,&in)) return false;
         if (opt->board_timing) {
             const uint32_t period = t->rte.active.config.period_us;
@@ -205,19 +208,19 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
             in.time.load_us = in.now_us + period;
             in.time.center_us[0] = in.time.center_us[1] = in.time.load_us + period/2U;
         }
+        if (opt->speed_mode) in.command.source = PE_SPEED;
+        status = pe_target_pwm_step(t, in.now_us, &in);
     }
-    if (opt->speed_mode) in.command.source = PE_SPEED;
-    /* 工程量入口仅供理想对照，原始码路径由产品服务执行换算与校零。 */
-    const PeStatus status = opt->raw_io ? pe_target_virtual_step(t,&raw,&in.command) :
-                                         pe_target_pwm_step(t,in.now_us,&in);
     const uint16_t trips = opt->exit_trip_at == k ? 1 : 0;
     pe_target_finish(t, trips);
     if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
-    pe_replay_output(&t->rte, &t->output, control);
     /* 原码路径导出量化后的候选值，首次命令前为半周期。Plant 自行装载和封锁。 */
     if (opt->raw_io) {
         for (int i = 0; i < 6; ++i)
             control[i] = (double)t->rte.pwm.compare[i]/t->tbprd;
+        Sim_Out_Write(&t->rte, &t->output, control);
+    } else {
+        pe_replay_output(&t->rte, &t->output, control);
     }
     if (Diag && event) observe(t,opt->raw_io ? &raw : NULL,had_offsets,trips,Diag,event);
     return true;

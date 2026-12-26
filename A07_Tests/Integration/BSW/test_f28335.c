@@ -403,6 +403,19 @@ static int zero_fail(void)
         for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
     }
     t = start;
+    PeF28335Raw both = r;
+    both.irq_us += 100;
+    both.adc_ready = false;
+    both.trip_phases = 32;
+    CHECK(pe_target_io_step(&t,&both)==PE_OK);
+    pe_target_finish(&t,0);
+    CHECK((t.output.faults&(PE_F_TRIP|PE_F_CONFIG))==(PE_F_TRIP|PE_F_CONFIG));
+    CHECK(t.output.mode==PE_FAILURE && !t.zero.ready && !t.output.request.permit && t.rte.pwm.inhibited);
+    CHECK(t.rte.drive.first_cause==t.output.faults && t.rte.drive.first_event==t.input.event);
+    CHECK(t.input.adc.reason==PE_ADC_MISSING && !t.input.sample && !t.input.adc.sample);
+    CHECK(!t.input.adc.received && !t.input.adc.time_us && !t.input.valid_mask && !t.input.bus_mask);
+    for (int i=0; i<6; ++i) CHECK(!t.input.identity[i] && !t.input.phase.x[i]);
+    t = start;
     t.rte.drive.entered_us = r.irq_us + 100 - PE_STARTUP_LIMIT_US;
     r.irq_us += 100;
     CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_TIMEOUT));
@@ -412,7 +425,19 @@ static int zero_fail(void)
         if (i != 999) pe_target_finish(&start, 0);
         r.irq_us += 100;
     }
-    CHECK(start.zero.pending);
+    CHECK(start.zero.pending && start.zero.count == PE_ZERO_SAMPLES);
+    /* 同一候选只允许在完整的校零出口发布。 */
+    for (int i=0; i<5; ++i) {
+        t=start;
+        if (i==0) t.output.faults=PE_F_SENSOR;
+        if (i==1) t.status=PE_REJECTED;
+        if (i==2) t.rte.drive.mode=PE_STANDBY;
+        if (i==3) t.input.inhibited=false;
+        if (i==4) t.rte.pwm.inhibited=false;
+        pe_target_finish(&t,0);
+        CHECK(!t.zero.ready && !t.zero.pending && (t.zero.reason&PE_ZERO_INTERRUPTED));
+        for (int j=0; j<8; ++j) CHECK(t.zero.offset[j]==1.65f);
+    }
     t = start;
     pe_target_finish(&t, 0);
     CHECK(t.zero.ready && !t.zero.pending && !t.zero.reason);
@@ -609,6 +634,8 @@ static int adc_switch(void)
         CHECK(pe_target_adc_configure(&t,&bad,1,now,true,true)==PE_INVALID);
         CHECK(t.zero.ready && t.adc.active.version==1 && t.rte.acquired);
     }
+    CHECK(pe_target_adc_configure(&t,&request,1,now,true,false)==PE_REJECTED);
+    CHECK(t.adc.active.version==1 && t.zero.ready && t.rte.acquired);
     t.input.inhibited = false;
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_REJECTED);
     t.input.inhibited = true;
@@ -616,7 +643,7 @@ static int adc_switch(void)
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_REJECTED);
     t.rte.pwm.inhibited = true;
     CHECK(pe_target_adc_configure(&t,&request,1,now,false,true)==PE_REJECTED);
-    CHECK(pe_target_adc_configure(&t,&request,1,now,true,false)==PE_REJECTED);
+    const uint32_t control_version=t.rte.active.version;
     CHECK(pe_target_adc_configure(&t,&request,2,now,true,true)==PE_REJECTED);
     PeTarget running=t;
     running.rte.drive.mode=PE_RUN;
@@ -625,6 +652,7 @@ static int adc_switch(void)
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_OK);
     CHECK(!t.zero.ready && !t.zero.count && !t.rte.acquired && !t.input.present);
     CHECK(t.rte.drive.mode==PE_SLEEP && t.rte.pwm.inhibited && t.adc.active.version==2);
+    CHECK(t.rte.active.version==control_version && t.rte.drive.param.version==control_version);
     CHECK(!t.output.request.valid && t.rte.pwm.inhibited);
     for (int j=0;j<8;++j) CHECK(t.zero.offset[j]==1.65f);
     const uint32_t calls=t.rte.calls;

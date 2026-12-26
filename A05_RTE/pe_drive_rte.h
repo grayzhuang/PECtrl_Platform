@@ -27,13 +27,13 @@ typedef struct {
     uint32_t faults;          /* 入口已有的板级或采集错误 */
 } PeWindowState;
 typedef struct {
-    PeDriveParam active;
+    PeDriveParam active; /* 由初始化、独占换机或拍首采用整组发布，其余路径只读 */
     PeCalState cal;
     PeDrive drive;
     PePwm pwm;
     uint32_t start_us, clock, event, sample, calls;
     uint16_t counter;
-    bool initialized, seen_event, acquired, speed_due;
+    bool initialized, acquired, speed_due; /* acquired 后 event 与 sample 才有历史值 */
 } PeDriveRte;
 
 /* 同步交接。输入和交付对象不重叠。每次调用对应一个外部事件。

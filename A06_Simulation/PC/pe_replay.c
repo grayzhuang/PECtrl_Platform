@@ -25,18 +25,22 @@ bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *i
     return true;
 }
 
-void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *output, double *y)
+void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *out, double *y)
 {
-    const PeDriveOutput out = *output;
-    for (int i = 0; i < 6; ++i) y[i] = out.request.duty.x[i];
+    for (int i = 0; i < 6; ++i) y[i] = out->request.duty.x[i];
+    Sim_Out_Write(r, out, y);
+}
+
+void Sim_Out_Write(const PeDriveRte *r, const PeDriveOutput *out, double *y)
+{
     y[6] = !r->pwm.inhibited;
     for (int i = 0; i < 4; ++i) {
-        y[7+i] = out.feedback.x[i];
+        y[7+i] = out->feedback.x[i];
         y[11+i] = r->drive.current.integral.x[i];
     }
-    y[15] = out.faults;
+    y[15] = out->faults;
     y[16] = r->active.version;
-    y[17] = out.mode;
+    y[17] = out->mode;
     y[18] = r->active.machine.resistance;
 }
 

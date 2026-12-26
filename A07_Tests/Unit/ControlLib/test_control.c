@@ -2,6 +2,7 @@
 #include "pe_test.h"
 #include "pe_command.h"
 #include "pe_fault.h"
+#include "pe_fault_internal.h"
 #include "pe_pi.h"
 #include <float.h>
 
@@ -24,6 +25,29 @@ static int diagnostic(void)
     for (int i = 0; i < 16; ++i)
         CHECK(pe_fault_latch(i&1,i&2,i&4,i&8) == ((i&2) || ((i&1) && (i&12)!=12)));
 
+    /* 回绕处由独立期望核对两种入口，保持和断样均不提供新的连续时间。 */
+    const PeEvidence samples[] = {
+        {PE_NEW,UINT32_MAX-99,true,false,true,true,false,false},
+        {PE_HOLD,0,true,false,true,true,false,false},
+        {PE_NEW,100,true,false,true,true,false,false},
+        {PE_BREAK,200,false,false,true,true,false,false},
+        {PE_NEW,300,false,true,true,true,false,false},
+        {PE_NEW,500,false,true,true,true,false,false},
+        {PE_BREAK,600,false,false,true,true,false,true}
+    };
+    const PeTimer direction[] = {PE_TIMER_ON,PE_TIMER_ON,PE_TIMER_IDLE,PE_TIMER_IDLE,
+                                 PE_TIMER_OFF,PE_TIMER_IDLE,PE_TIMER_IDLE};
+    CHECK(!pe_fault_confirm(NULL,samples[0],200,200));
+    for (int path=0;path<2;++path) {
+        PeConfirm result={0};
+        for (int n=0;n<7;++n) {
+            const bool ok = path ? Flt_Prot_Step(&result,&samples[n],200,200) :
+                                   pe_fault_confirm(&result,samples[n],200,200);
+            CHECK(ok==(n!=3 && n!=6) && result.timer==direction[n]);
+            CHECK(result.start==(n<4 ? UINT32_MAX-99 : 300U));
+            CHECK(result.confirmed==((n>=2 && n<=4) || n==6) && result.release_ok==(n==5));
+        }
+    }
     PeConfirm s = {0};
     const float phase[] = {7,12,13,12,8,7,7,7,7};
     bool latched = false;
@@ -235,6 +259,23 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    PeSearch full=s;
+    full.count=full.weakening_start=PE_MAX_POINTS;
+    full.harmonic_count=PE_MAX_HARMONICS;
+    full.harmonic_speed=100;
+    for (int i=0;i<PE_MAX_HARMONICS;++i) full.harmonics[i].order=6;
+    CHECK(pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p) && NEAR(p.estimate,1.2));
+    ++full.count;
+    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    --full.count;
+    ++full.harmonic_count;
+    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    --full.harmonic_count;
+    full.points[0]=1;
+    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    full.points[0]=0;
+    full.harmonics[3].amplitude=NAN;
+    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
     const PeRange narrow = {-1,1};
     const PeDq outside = {0,2};
     CHECK(!pe_current_command_in_range(&m,&s,narrow,b,0,0,1.2f,NULL,&p));

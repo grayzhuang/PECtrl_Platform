@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "pe_fault.h"
+#include "pe_fault_internal.h"
 #include <math.h>
 
 PeJudge pe_fault_high(float value, float trip, float release)
@@ -35,28 +35,33 @@ bool pe_fault_timeout(uint32_t now, uint32_t start, uint32_t limit)
 bool pe_fault_confirm(PeConfirm *state, PeEvidence in, uint32_t on, uint32_t off)
 {
     if (!state) return false;
+    return Flt_Prot_Step(state, &in, on, off);
+}
+
+bool Flt_Prot_Step(PeConfirm *state, const PeEvidence *input, uint32_t on, uint32_t off)
+{
     PeConfirm next = *state;
-    const bool valid = (in.kind == PE_NEW || in.kind == PE_HOLD) && !(in.trip && in.healthy);
-    if (in.force_trip || !valid || in.gap_before) {
+    const bool valid = (input->kind == PE_NEW || input->kind == PE_HOLD) && !(input->trip && input->healthy);
+    if (input->force_trip || !valid || input->gap_before) {
         next.timer = PE_TIMER_IDLE;
         next.release_ok = false;
-        if (in.force_trip) next.confirmed = true;
+        if (input->force_trip) next.confirmed = true;
     }
-    if (valid && !in.force_trip) {
-        if (!in.recover) next.release_ok = false;
-        if ((!in.detect && next.timer == PE_TIMER_ON) ||
-            (!in.recover && next.timer == PE_TIMER_OFF)) next.timer = PE_TIMER_IDLE;
+    if (valid && !input->force_trip) {
+        if (!input->recover) next.release_ok = false;
+        if ((!input->detect && next.timer == PE_TIMER_ON) ||
+            (!input->recover && next.timer == PE_TIMER_OFF)) next.timer = PE_TIMER_IDLE;
 
         /* 保持值不提供新的时间证据。改变方向后从零计时。 */
-        if (in.kind == PE_NEW) {
-            if (!in.healthy) next.release_ok = false;
+        if (input->kind == PE_NEW) {
+            if (!input->healthy) next.release_ok = false;
             PeTimer timer = PE_TIMER_IDLE;
-            if (in.trip && in.detect && !next.confirmed) timer = PE_TIMER_ON;
-            if (in.healthy && in.recover && !next.release_ok) timer = PE_TIMER_OFF;
-            if (next.timer != timer) next.start = in.tick;
+            if (input->trip && input->detect && !next.confirmed) timer = PE_TIMER_ON;
+            if (input->healthy && input->recover && !next.release_ok) timer = PE_TIMER_OFF;
+            if (next.timer != timer) next.start = input->tick;
             next.timer = timer;
             if (timer != PE_TIMER_IDLE &&
-                pe_fault_timeout(in.tick, next.start, timer == PE_TIMER_ON ? on : off)) {
+                pe_fault_timeout(input->tick, next.start, timer == PE_TIMER_ON ? on : off)) {
                 next.confirmed = timer == PE_TIMER_ON;
                 next.release_ok = timer == PE_TIMER_OFF;
                 next.timer = PE_TIMER_IDLE;

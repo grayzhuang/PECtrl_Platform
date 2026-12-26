@@ -40,6 +40,16 @@ static int raw_startup(void)
         CHECK(host.rte.pwm.inhibited && !f.y[6] && board.rte.pwm.inhibited && !board.output.request.valid);
     }
     CHECK(board.output.mode==PE_STANDBY && board.zero.count==1000);
+    PeTarget damaged=board;
+    PeF28335Raw bad=raw;
+    bad.adc[1]=4095;
+    bad.adc[6]=4095;
+    CHECK(pe_target_io_step(&damaged,&bad)==PE_OK);
+    CHECK(!(damaged.input.valid_mask&1) && damaged.input.phase.x[0]==0);
+    CHECK(!(damaged.input.bus_mask&1) && !damaged.input.dc[0] && damaged.input.dc[1]>0);
+    CHECK(damaged.input.adc.saturated&1);
+    CHECK(damaged.input.adc.bus_saturated&1);
+    CHECK(damaged.rte.pwm.inhibited && !damaged.output.request.valid);
     /* 校零以后，只有测试路径接收给定，固件入口继续保持禁用。 */
     for (int i=0; i<3; ++i) {
         raw.irq_us += 100;
@@ -98,6 +108,7 @@ int main(int argc, char **argv)
             } else if (i && k >= 10U) {
                 CHECK(!a.event[PE_EVT_FAULTS] && y[6] == 1);
             }
+            for (size_t j=sizeof(PeTarget); j<PE_ISR_STATE; ++j) CHECK(!a.state[j]);
             memcpy(history[i],a.state,sizeof a.state);
         }
     }

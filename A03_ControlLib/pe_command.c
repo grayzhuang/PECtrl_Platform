@@ -121,8 +121,7 @@ bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
                          const PeBridge bridge[2], float w, float angle, float torque,
                          const PeDq *direct, PePoint *out)
 {
-    if (!isfinite(w) || !isfinite(pe_angle_wrap(angle)) || s->count > PE_MAX_POINTS ||
-        s->harmonic_count > PE_MAX_HARMONICS) return false;
+    if (!isfinite(w) || !isfinite(pe_angle_wrap(angle))) return false;
     float imax = FLT_MAX, umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];

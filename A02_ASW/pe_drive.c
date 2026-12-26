@@ -1,21 +1,28 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_drive_internal.h"
+#include "pe_fault_internal.h"
 #include <math.h>
 
 PeStatus CtrlSw_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p)
 {
     if (!s) return PE_INVALID;
-    static const PeDrive initial = {0};
-    *s = initial;
     if (!instance || !p || !p->version || p->derived_version != p->version ||
         !pe_machine_valid(&p->machine) || !MtrParam_Find(p->config.motor)) {
-        s->latched = PE_F_CONFIG;
+        static const PeDrive invalid = {.latched = PE_F_CONFIG};
+        *s = invalid;
         return PE_INVALID;
     }
+    Mtr_Ctrl_Init(s, instance, p);
+    return PE_OK;
+}
+
+void Mtr_Ctrl_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p)
+{
+    static const PeDrive initial = {0};
+    *s = initial;
     s->instance = instance;
     s->param = (PeParamPermit){instance, p->version, p->config.motor, true};
     s->mode = PE_SLEEP;
-    return PE_OK;
 }
 
 bool CtrlSw_ParamValid(const PeDrive *s, const PeDriveParam *p)
@@ -96,11 +103,15 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
                 *healthy = false;
                 continue;
             }
-            const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[j],
-                valid && amp >= c->sustained,
-                valid && amp < c->release && (!raw || (q->recovery & bit)), true, true,
-                false, valid && amp >= c->instant};
-            pe_fault_confirm(&s->phase[i], sample, c->on_us, c->off_us);
+            PeEvidence sample;
+            sample.kind = valid ? PE_NEW : PE_BREAK;
+            sample.tick = in->time.sample_us[j];
+            sample.trip = valid && amp >= c->sustained;
+            sample.healthy = valid && amp < c->release && (!raw || (q->recovery & bit));
+            sample.detect = sample.recover = true;
+            sample.gap_before = false;
+            sample.force_trip = valid && amp >= c->instant;
+            Flt_Prot_Step(&s->phase[i], &sample, c->on_us, c->off_us);
             if (s->phase[i].confirmed) {
                 faults |= PE_F_PHASE;
                 s->over_phase |= bit;
@@ -132,8 +143,8 @@ static bool command_edges(PeEdges *e, const PeDriveCommand *cmd, bool fresh,
         *e = (PeEdges){0};
         return false;
     }
-    if (e->owner != cmd->owner) *e = (PeEdges){0};
-    if (e->seen) {
+    const bool same_owner = e->owner == cmd->owner;
+    if (same_owner && e->seen) {
         const uint32_t delta = cmd->sequence - e->sequence;
         if (!delta) {
             const PeDriveCommand *old = &e->command;
@@ -153,9 +164,14 @@ static bool command_edges(PeEdges *e, const PeDriveCommand *cmd, bool fresh,
             return false;
         }
     }
-    *start = e->low_enable && cmd->enable;
-    *reset = e->low_reset && cmd->reset;
-    *e = (PeEdges){cmd->owner, cmd->sequence, true, !cmd->enable, !cmd->reset, *cmd};
+    *start = same_owner && e->low_enable && cmd->enable;
+    *reset = same_owner && e->low_reset && cmd->reset;
+    e->owner = cmd->owner;
+    e->sequence = cmd->sequence;
+    e->seen = true;
+    e->low_enable = !cmd->enable;
+    e->low_reset = !cmd->reset;
+    e->command = *cmd;
     return true;
 }
 
@@ -186,7 +202,7 @@ static void update_boot(PeDrive *s, const PeDriveConfig *c, const PeDriveInput *
 }
 
 static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput *in,
-                         bool healthy, PeDriveOutput *out)
+                         bool healthy, PeDriveOutput *out, bool paired)
 {
     const PeDriveCommand *cmd = &in->command;
     const uint32_t now = in->now_us;
@@ -204,7 +220,7 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
         pe_fault_timeout(now, s->entered_us, limit)) out->faults |= PE_F_TIMEOUT;
     if (s->latched || out->faults) {
         if (s->mode == PE_FAILURE && !out->faults && healthy && link && reset &&
-            !cmd->enable && in->reset_authorized && in->inhibited && in->service_released &&
+            !cmd->enable && in->reset_authorized && in->inhibited &&
             !(s->latched & (PE_F_CONFIG | PE_F_SERVICE))) {
             s->latched = 0;
             s->edges = (PeEdges){0};
@@ -229,6 +245,11 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
         if (link && start && !cmd->reset && in->inhibited && out->motion.ready &&
             valid_command(cmd) && (cmd->source == PE_DIRECT ?
             (cmd->direct.d != 0 || cmd->direct.q != 0) : cmd->target != 0)) {
+            /* 独立入口已经配对。受控路径仅在申请启动时消费已发布的许可。 */
+            if (!paired && !s->param.valid) {
+                out->faults |= PE_F_CONFIG;
+                break;
+            }
             s->owner = cmd->owner;
             s->source = cmd->source;
             s->boot = (PeBootstrap){0};
@@ -254,14 +275,25 @@ static PeStatus execute_control(PeDrive *s, const PeDriveParam *p, const PeDrive
 {
     static const PeDriveOutput empty = {0};
     /* 同步路径的对象与身份由 admit 保证。独立入口仍须清空无效输出。 */
-    if (!prepared && (!out || !s || !p || !in || !s->instance || !p->version)) {
-        if (out) *out = empty;
-        return PE_INVALID;
+    bool mismatch = false;
+    if (!prepared) {
+        if (!out) return PE_INVALID;
+        mismatch = !CtrlSw_ParamValid(s, p);
+        if (!in || (mismatch && (!s || !p || !s->instance || !p->version))) {
+            *out = empty;
+            return PE_INVALID;
+        }
     }
     *out = empty;
     const float old_rpm = s->motion.rpm.value;
     const bool healthy = CtrlSw_Check(s, p, in, out);
-    CtrlSw_State(s, p, in, healthy, out);
+    if (prepared) {
+        CtrlSw_State(s, p, in, healthy, out);
+    } else {
+        if (mismatch) out->faults |= PE_F_CONFIG;
+        update_state(s, &p->config, in, healthy, out, true);
+        out->faults |= s->latched;
+    }
     MtrCtrl_Run(s, p, in, speed_due, old_rpm, out, prepared);
     CtrlSw_Latch(s, in, out);
     return PE_OK;
@@ -289,8 +321,7 @@ bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeD
 void CtrlSw_State(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                   bool healthy, PeDriveOutput *out)
 {
-    if (!CtrlSw_ParamValid(s, p)) out->faults |= PE_F_CONFIG;
-    update_state(s, &p->config, in, healthy, out);
+    update_state(s, &p->config, in, healthy, out, false);
     out->faults |= s->latched;
 }
 
