@@ -109,23 +109,31 @@ bool pe_current_command_in_range(const PeMachine *m, const PeSearch *s, PeRange 
                                  const PeBridge bridge[2], float w, float angle, float torque,
                                  const PeDq *direct, PePoint *out)
 {
-    if (!out || !pe_machine_valid(m) || !s || !search_valid(s, limits) || !bridge ||
+    if (!out || !s || !bridge || !isfinite(w) || !isfinite(pe_angle_wrap(angle))) return false;
+    const float dc[2] = {bridge[0].dc, bridge[1].dc};
+    return Cur_Cmd_Check(m, s, limits, bridge, dc, w, angle, torque, direct, out);
+}
+
+bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, PeRange limits,
+                   const PeBridge bridge[2], const float dc[2], float w, float angle,
+                   float torque, const PeDq *direct, PePoint *out)
+{
+    if (!pe_machine_valid(m) || !search_valid(s, limits) ||
         !(limits.low >= s->torque.low && limits.high <= s->torque.high) ||
         (!direct && !pe_in_range(torque, limits))) return false;
     for (int j = 0; j < 2; ++j)
-        if (!pe_bridge_valid(&bridge[j]) || bridge[j].peak > 1e18f) return false;
-    return pe_command_prepared(m, s, limits, bridge, w, angle, torque, direct, out);
+        if (!PWM_Bridge_Check(&bridge[j], dc[j]) || bridge[j].peak > 1e18f) return false;
+    return pe_command_prepared(m, s, limits, bridge, dc, w, angle, torque, direct, out);
 }
 
 bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
-                         const PeBridge bridge[2], float w, float angle, float torque,
-                         const PeDq *direct, PePoint *out)
+                         const PeBridge bridge[2], const float dc[2], float w, float angle,
+                         float torque, const PeDq *direct, PePoint *out)
 {
-    if (!isfinite(w) || !isfinite(pe_angle_wrap(angle))) return false;
     float imax = FLT_MAX, umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        const float u = b->dc*(b->duty.high - b->duty.low)/PE_SQRT3_F - b->reserve;
+        const float u = dc[j]*(b->duty.high - b->duty.low)/PE_SQRT3_F - b->reserve;
         if (!(u > 0 && u <= 1e18f)) return false;
         umax = fminf(umax, u);
         imax = fminf(imax, b->peak);
@@ -153,7 +161,7 @@ bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
         }
         PeDq pair[2];
         const float estimate = estimate_torque(m, &sum);
-        if (!pe_cmdm_to_dual(&sum, pair) || !isfinite(estimate)) return false;
+        if (!Axes_Dual_Calc(&sum, pair) || !isfinite(estimate)) return false;
         bool ok = estimate >= limits.low && estimate <= limits.high;
         for (int j = 0; j < 2; ++j) {
             const float d = pair[j].d, q = pair[j].q;

@@ -30,8 +30,12 @@ static int bad_inputs(void)
     CHECK(pe_pi_step(1, -1, 1, -1, 1, 0, &u, &next) == 0U);
     CHECK(pe_pi_step(1, 1, INFINITY, -1, 1, 0, &u, &next) == 0U);
     CHECK(pe_pi_step(FLT_MAX, 2, 1, -1, 1, 0, &u, &next) == 0U);
+    u = 7; next = 8;
     CHECK(pe_pi_step(1, 1, 1, -1, 1, 0, NULL, &next) == 0U);
     CHECK(pe_pi_step(1, 1, 1, -1, 1, 0, &u, &u) == 0U);
+    CHECK(u == 7 && next == 8);
+    CHECK(pe_pi_step(1, 1, 1, 2, -2, 0, &u, &next) == 0U && u == 0 && next == 0);
+    CHECK(pe_pi_step(2, 1, FLT_MAX, -2, 2, 0, &u, &next) == 0U && u == 0 && next == 0);
     return 0;
 }
 

@@ -294,7 +294,8 @@ static PeStatus execute_control(PeDrive *s, const PeDriveParam *p, const PeDrive
         update_state(s, &p->config, in, healthy, out, true);
         out->faults |= s->latched;
     }
-    MtrCtrl_Run(s, p, in, speed_due, old_rpm, out, prepared);
+    MtrCtrl_Run(s, p, in, speed_due, old_rpm, out,
+                prepared ? PE_PATH_ACTIVE : PE_PATH_FRAME);
     CtrlSw_Latch(s, in, out);
     return PE_OK;
 }

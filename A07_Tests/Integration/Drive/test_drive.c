@@ -103,6 +103,16 @@ static int timing(void)
     CHECK(PhaseAngle_Calc(&r.active,&t,m,&a));
     CHECK(NEAR(a.sample[0],0) && NEAR(a.sample[1],PE_TAU_F+0.001-PE_PI_F/6));
     CHECK(NEAR(a.center[0],0.020) && NEAR(a.center[1],PE_TAU_F+0.021-PE_PI_F/6));
+    PeTiming wrapped = t;
+    wrapped.position_us-=100U;
+    wrapped.load_us-=100U;
+    for (int j=0;j<2;++j) {
+        wrapped.sample_us[j]-=100U;
+        wrapped.center_us[j]-=100U;
+    }
+    PeAngles across;
+    CHECK(PhaseAngle_Calc(&r.active,&wrapped,m,&across));
+    CHECK(!memcmp(&across,&a,sizeof a));
     PeDriveParam standalone;
     c.prediction_us = 205;
     CHECK(AswParam_Build(&c,1,&standalone));
@@ -264,6 +274,66 @@ static int electrical(void)
     CHECK(!memcmp(r.pwm.compare,missing.pwm.compare,sizeof r.pwm.compare));
     CHECK(step(&missing,frame(&missing,5),&o)==PE_OK && o.request.valid && !missing.pwm.inhibited);
     PeDriveRte a;
+    /* 分段给定可由外部构造，检查九个独立破坏点及正常输入。 */
+    PeDriveInput good = frame(&r,4);
+    PeDriveOutput generated = {0};
+    generated.motion.ready=true;
+    PeDrive unit=r.drive;
+    MtrCtrl_Exec(&unit,&r.active,&good,false,0,&generated);
+    CHECK(generated.request.valid && generated.command.valid && !generated.faults);
+    for (int j=0;j<=9;++j) {
+        PeDriveInput v=good;
+        PeDriveOutput x=generated;
+        if (j==1) x.command.valid=false;
+        if (j==2) ++x.command.instance;
+        if (j==3) ++x.command.version;
+        if (j==4) ++v.version;
+        if (j==5) ++x.command.event;
+        if (j>5) x.command.point.current.x[j-6]=NAN;
+        PeDriveOutput split=x;
+        PeCurrentState state=r.drive.current;
+        CHECK(CurCtrl_Begin(&state,&r.active,&v,PE_GATE_PWM,&split)==(j==0));
+        CHECK(split.faults==(j ? PE_F_COMMAND : 0) && !split.request.valid);
+        CurCtrl_Exec(&state,&r.active,&v,PE_GATE_PWM,&x);
+        CHECK(x.faults==split.faults && x.loop_called==(j==0) && x.request.valid==(j==0));
+        if (j) CHECK(!x.request.permit && !state.previous);
+        else CHECK(!memcmp(&generated.request.duty,&x.request.duty,sizeof x.request.duty));
+    }
+    for (int j=0;j<4;++j) {
+        PeDrive s=r.drive;
+        PeDriveInput v=good;
+        s.adc_version=1;
+        v.adc=(PeAdcQuality){.instance=v.instance,.version=1,.event=v.event,
+            .sample=v.sample,.time_us=v.time.sample_us[0],.received=255,.offsets_ready=true};
+        if (!j) v.valid_mask=0x13f;
+        else {
+            v.bus_mask=7;
+            v.adc.bus_failed=4;
+            if (j==2) v.command.enable=false;
+            if (j==3) v.trip_mask=1;
+        }
+        const uint32_t expected[]={PE_F_SENSOR,PE_F_BUS|PE_F_COMMAND,PE_F_BUS,PE_F_BUS|PE_F_TRIP};
+        CHECK(CtrlSw_Exec(&s,&r.active,&v,false,&o)==PE_OK);
+        CHECK(o.faults==expected[j] && s.first_cause==expected[j]);
+        CHECK(!o.loop_called && !o.request.valid);
+    }
+    /* 单元的坏掩码与外来未就绪运动量不能借用整拍保证。 */
+    unit=r.drive;
+    good.bus_mask=7;
+    MtrCtrl_Command(&unit,&r.active,&good,PE_GATE_PWM,&generated);
+    CHECK(generated.faults==PE_F_COMMAND && !generated.command.valid && !generated.command.event);
+    MtrCtrl_Exec(&unit,&r.active,&good,false,0,&generated);
+    CHECK(generated.faults==(PE_F_BUS|PE_F_COMMAND) && !generated.request.valid);
+    good=frame(&r,4);
+    unit=r.drive;
+    unit.motion=(PeMotionState){0};
+    CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && o.faults==PE_F_COMMAND);
+    unit=r.drive;
+    unit.motion=(PeMotionState){0};
+    unit.published=false;
+    unit.source=good.command.source=PE_SPEED;
+    CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && !o.faults && o.waiting);
+    CHECK(!o.request.valid && !unit.current.previous);
     PeDriveConfig c = ProductConfig_Default();
     c.kp.x[1] = NAN;
     CHECK(pe_drive_init(&a,&c,1,0,1)==PE_INVALID && (a.drive.latched&PE_F_CONFIG));
@@ -803,6 +873,44 @@ static int dynamic_limits(void)
             CHECK(o.faults==(i==7 ? PE_F_UNDER : PE_F_COMMAND));
             CHECK(!o.request.valid && b.pwm.inhibited);
         }
+    }
+    /* 独立给定只改变实时母线。转矩常数 1.5 N·m/A，2 A 时需 2 V。 */
+    PeDriveParam p=r.active;
+    p.machine.pairs=2;
+    p.machine.flux=0.25f;
+    p.machine.resistance=1;
+    p.config.search.derate=false;
+    p.config.bridge[0].reserve=p.config.bridge[1].reserve=1;
+    PeMotion motion={.ready=true};
+    PeSpeed source={0};
+    PeCurrentCommand given={0};
+    PeBridge saved[2];
+    memcpy(saved,p.config.bridge,sizeof saved);
+    for (int j=0;j<3;++j) {
+        PeDriveInput v=frame(&r,4);
+        v.command.target=3;
+        if (j) v.dc[j-1]=5;
+        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
+        CHECK(given.valid==(j==0) && given.point.current.x[PE_MQ]==(j ? 0 : 2));
+        CHECK(!memcmp(saved,p.config.bridge,sizeof saved));
+    }
+    /* 同一时刻只有速度保持值过期，外层命令依然新鲜。 */
+    for (int j=0;j<3;++j) {
+        PeDriveInput v=frame(&r,4);
+        v.command.source=PE_SPEED;
+        source=(PeSpeed){.valid=true,.event=2,.time_us=v.now_us-(p.config.command_us-1U+(uint32_t)j)};
+        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
+        if (!j) CHECK(given.origin==2 && given.event==4);
+        else CHECK(!given.valid);
+        PeDriveRte held=r;
+        held.drive.source=PE_SPEED;
+        held.drive.speed=source;
+        CHECK(step(&held,v,&o)==PE_OK && !o.speed_called);
+        CHECK(o.faults==(j ? PE_F_COMMAND : 0) && o.command.valid==(j==0));
+        held=r;
+        v=frame(&held,4);
+        v.command.time_us=v.now_us-(p.config.command_us-1U+(uint32_t)j);
+        CHECK(step(&held,v,&o)==PE_OK && o.faults==(j ? PE_F_LINK : 0));
     }
     PeSpeed speed = {.integral=0.5f};
     PeDriveInput in = frame(&r,4);

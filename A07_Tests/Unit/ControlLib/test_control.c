@@ -112,6 +112,24 @@ static int transform(void)
     CHECK(pe_phase_to_axes(&v,angle,&i) && pe_axes_to_phase(&i,angle,&back));
     for (int n = 0; n < 4; ++n) CHECK(NEAR(i.x[n],n==1?2:0));
     for (int n = 0; n < 6; ++n) CHECK(NEAR(back.x[n],v.x[n]));
+    /* 外部角度仍需归一化，任一角失效不得写一半。 */
+    const float turns = 128.0f*PE_TAU_F;
+    const float edges[] = {-PE_TAU_F/4,PE_TAU_F,-turns,turns,
+                           nextafterf(turns,INFINITY),nextafterf(-turns,-INFINITY),NAN,INFINITY};
+    for (int k=0;k<8;++k) {
+        const float a[2] = {0,edges[k]};
+        PeAxes axes = {{5,6,7,8}};
+        PePhases p = {{9,8,7,6,5,4}};
+        CHECK(pe_phase_to_axes(&v,a,&axes)==(k<4));
+        CHECK(pe_axes_to_phase(&i,a,&p)==(k<4));
+        if (k<4) {
+            CHECK(NEAR(p.x[3],k ? 0 : 2) && NEAR(p.x[4],k ? 1.7320508 : -1));
+            CHECK(NEAR(axes.x[0],k ? 0.5 : -0.8660254));
+        } else {
+            for (int j=0;j<4;++j) CHECK(axes.x[j]==5+j);
+            for (int j=0;j<6;++j) CHECK(p.x[j]==9-j);
+        }
+    }
     for (int k = 0; k < 17; ++k) {
         const float a[2] = {k*PE_PI_F/8,k*PE_PI_F/8-PE_PI_F/6};
         for (int n = 0; n < 6; ++n) {
@@ -150,6 +168,20 @@ static int modulation(void)
     bridge[1].dc = 5;
     CHECK(pe_modulate(&v,bridge,&m) && m.limiting==2);
     for (int n = 0; n < 6; ++n) CHECK(NEAR(m.duty.x[n],ideal[(n+3)%6]));
+    /* 两桥交换与幅值上界。三相相等时跨度为零，可单独观测输入域。 */
+    bridge[0].dc=5; bridge[1].dc=10;
+    CHECK(pe_modulate(&v,bridge,&m) && m.limiting==1);
+    for (int j=0;j<6;++j) CHECK(NEAR(m.duty.x[j],ideal[j]));
+    PePhases same = {{0}};
+    const float edge = FLT_MAX*0.5f;
+    for (int j=0;j<3;++j) same.x[j]=edge;
+    CHECK(pe_modulate(&same,bridge,&m) && m.scale==1 && m.duty.x[0]==0.5f);
+    same.x[2]=nextafterf(edge,INFINITY);
+    CHECK(!pe_modulate(&same,bridge,&m));
+    same.x[2]=NAN;
+    CHECK(!pe_modulate(&same,bridge,&m));
+    bridge[0].dc=10; bridge[1].dc=5;
+    CHECK(pe_modulate(&v,bridge,&m));
     bridge[1].dc = NAN;
     CHECK(!pe_modulate(&v,bridge,&m));
     bridge[0].dc = bridge[1].dc = 300;
@@ -248,6 +280,33 @@ static int current(void)
     CHECK(!pe_current_step(&machine,&g,zero,fb,0,zero,&reg));
     CHECK(!pe_current_step_ref(&machine,&g,&zero,&fb,0,&zero,&candidate));
     for (int i=0; i<PE_AXES; ++i) CHECK(candidate.next.x[i]==i+1);
+    /* 先区分静态域错误，再让合法增益在前三轴完成后才溢出。 */
+    g.kp.x[3]=2;
+    fb.x[3]=-2;
+    unsigned char before[sizeof candidate];
+    memcpy(before,&candidate,sizeof candidate);
+    for (int k=0;k<9;++k) {
+        PeCurrentGains bad=g;
+        PeAxes old=zero;
+        PeMachine motor=machine;
+        float omega=0;
+        if (k==0) bad.kp.x[3]=-1;
+        if (k==1) bad.ki_ts.x[3]=INFINITY;
+        if (k==2) bad.voltage[3]=(PeRange){0,0};
+        if (k==3) bad.voltage[3]=(PeRange){1,2};
+        if (k==4) old.x[3]=NAN;
+        if (k==5) bad.kp.x[3]=FLT_MAX;
+        if (k==6) bad.ki_ts.x[3]=FLT_MAX;
+        if (k==7) { motor.inductance.x[3]=FLT_MAX; omega=1; }
+        if (k==8) { bad.decouple=false; omega=NAN; }
+        CHECK(!pe_current_step_ref(&motor,&bad,&zero,&fb,omega,&old,&candidate));
+        CHECK(!memcmp(before,&candidate,sizeof candidate));
+    }
+    g.decouple=false;
+    zero.x[3]=0.5f;
+    CHECK(pe_current_step_ref(&machine,&g,&zero,&fb,0,&zero,&candidate));
+    CHECK(candidate.raw.x[3]==5.5f && candidate.voltage.x[3]==5 && candidate.limited==8);
+    for (int j=0;j<4;++j) CHECK(candidate.feedforward.x[j]==0);
     return 0;
 }
 
@@ -259,6 +318,15 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    /* 先回绕输入角会错误地放过超过 128 周的谐波新角。 */
+    PeSearch harmonic=s;
+    harmonic.harmonic_count=1;
+    harmonic.harmonic_speed=100;
+    harmonic.harmonics[0]=(PeHarmonic){2,0.25f,0};
+    CHECK(pe_current_command(&m,&harmonic,b,0,PE_TAU_F,0,NULL,&p));
+    CHECK(NEAR(p.current.x[PE_DD],0.25) && NEAR(p.current.x[PE_DQ],0));
+    CHECK(!pe_current_command(&m,&harmonic,b,0,65*PE_TAU_F,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,0,INFINITY,0,NULL,&p));
     PeSearch full=s;
     full.count=full.weakening_start=PE_MAX_POINTS;
     full.harmonic_count=PE_MAX_HARMONICS;
