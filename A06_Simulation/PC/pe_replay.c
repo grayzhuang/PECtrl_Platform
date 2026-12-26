@@ -15,7 +15,7 @@ bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *i
     if (u[10] != 0) {
         if (in.command.enable || k > (UINT32_MAX-2U)/2U) return false;
         PeCalibration q = {in.instance,2U*k+1U,in.version,true,PE_EDIT,
-                           (float)u[10],r->active.config.kp};
+                           (float)u[10],r->active.config.kp,0};
         if (pe_calibrate(r,q) != PE_IDLE) return false;
         ++q.id;
         q.action = PE_APPLY;

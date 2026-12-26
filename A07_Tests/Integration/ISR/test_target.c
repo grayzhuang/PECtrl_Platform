@@ -52,8 +52,12 @@ static int dispatch(void)
     const PeDriveConfig c = ProductConfig_Default();
     CHECK(pe_target_init(&t, &c) == PE_OK);
     t.busy = true;
+    t.input.event = 17;
+    t.output.request.event = 17;
+    t.output.request.valid = true;
     CHECK(pe_target_pwm_step(&t, 0, NULL) == PE_REJECTED);
     CHECK(t.busy && t.entries == 1 && t.reentries == 1 && !t.rte.calls);
+    CHECK(t.input.event == 17 && t.output.request.event == 17 && t.output.request.valid);
     CHECK(pe_target_init(&t, &c) == PE_OK);
     for (uint32_t k = 0; k <= 4; ++k) {
         PeDriveInput in = pe_pc_frame(&t.rte, k, k*100);

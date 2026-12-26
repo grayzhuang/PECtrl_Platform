@@ -93,7 +93,9 @@ legend('给定','反馈')
 ## 复用控制库
 
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
+- 双三相算法可用 [`pe_current_step_ref`](A03_ControlLib/pe_dtp.h) 只读传入四轴量，用 [`pe_current_command_in_range`](A03_ControlLib/pe_command.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
+- [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。升级时重新编译全部调用方，重新初始化整机状态。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [pe_board.h](A04_Interface/pe_board.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
 - 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 运行库链接[离线探针](A07_Tests/Target/F28335/link_dtp.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。

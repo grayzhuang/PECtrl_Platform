@@ -33,7 +33,7 @@ typedef struct {
     PeMachine machine;
     PeCurrentGains gains;
     float period, speed_period, speed_ki_ts, alpha, shift;
-    uint32_t version;
+    uint32_t version, derived_version; /* 仅完整构建成功后，两者才同版 */
 } PeDriveParam;
 
 /* 全部为 PC 合成配置。不能直接用于驱动功率级。 */

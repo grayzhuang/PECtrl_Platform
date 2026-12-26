@@ -20,6 +20,10 @@
 
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/pe_sim_isr.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/pe_isr_host.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/pe_target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[pe_rte_fast_step](../A05_RTE/pe_drive_rte.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
+产品适配层持有每个实例的采样快照。同步 RTE 调用期间，外部写者不得改动输入或交付窗口。准入成功后，ASW 和交付检查使用同一版本。独立分阶段入口使用调用者提供的准备区。给定搜索表和四轴输入只在本次调用中借用，候选与跨拍状态分开保存。各入口的初始化和失败处理见[双三相调用规则](DualThreePhase.md)。
+
+双三相 RTE 在启动、换机和后台准备时校验整组配置。仅由 RTE 调用的快速入口依赖受控写入和活动参数的只读约定。独立调用仍使用公开的校验入口。参数结构、标定请求和整机状态布局已变，升级时需重编调用方和仿真目标，从初态启动，不能恢复旧的二进制状态。控制输入、输出与六相顺序保持不变。
+
 <a id="f28335"></a>
 
 ## 测试组织
@@ -40,7 +44,7 @@
 
 [工程清单](../A00_Products/DTP/F28335/PeDtpF28335.projectspec.in) 选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/pe_main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/PeDtpRam.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
 
-1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环仅执行 `pe_background_step`，当前只累计后台心跳。
+1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环的 `pe_background_step` 累计心跳，有排队请求时调用 `pe_cal_idle`。当前板端没有外部标定请求源。
 2. [外设驱动](../A01_BSW/Drivers/F28335/pe_f28335.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/ProductConfig.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于检查入口间隔和 SPI 超时，不触发控制。
 3. `Isr_PwmIsr` 清事件，读取位置、ADC 和跳闸，经 [pe_target_io_step](../A00_Products/DTP/F28335/pe_target.c) 进入一次 [pe_rte_fast_step](../A05_RTE/pe_drive_rte.c)。RTE 统一分频、调用 ASW 并复核请求。退出前再检查 OST 和新过零事件，必要时强制禁止，最后应答 PIE 第 3 组。入口、完成、重入、超期各自计数。
 4. 时间戳以首次过零入口为起点，之后按周期推进。以本次过零为 0 μs，ADC 组触发、位置锁存、下一次比较值装载和作用中心的名义时刻分别为 −50、0、100、150 μs。实际入口间隔不在 50～150 μs 开区间时报告超期。两桥共用 SOCA 时间戳，六对转换有先后，未补偿逐通道孔径及隔离延迟。

@@ -2,10 +2,8 @@
 #ifndef PE_SIGNAL_H
 #define PE_SIGNAL_H
 
+#include "pe_math_const.h"
 #include <stdbool.h>
-
-#define PE_PI_F 3.14159265358979323846f
-#define PE_TAU_F (2.0f * PE_PI_F)
 
 typedef struct { float low, high; } PeRange;
 typedef struct { float value; bool valid, limited; } PeScalar;

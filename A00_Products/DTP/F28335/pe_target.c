@@ -247,8 +247,14 @@ static PeStatus dispatch(PeTarget *t, uint32_t now, const PeDriveInput *frame,
         return PE_REJECTED;
     }
     t->busy = true;
-    t->input = frame ? *frame : (PeDriveInput){.instance = t->rte.drive.instance,
-        .version = t->rte.active.version, .service_released = true};
+    /* 取得本实例独占的本拍快照。重入时不得覆盖外层正在使用的帧。 */
+    if (frame) t->input = *frame;
+    else {
+        static const PeDriveInput initial = {.service_released = true};
+        t->input = initial;
+        t->input.instance = t->rte.drive.instance;
+        t->input.version = t->rte.active.version;
+    }
     t->input.event = event;
     t->input.now_us = now;
     PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .write = t->write};

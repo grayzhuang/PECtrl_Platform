@@ -48,5 +48,10 @@ bool pe_decouple(const PeMachine *machine, PeAxes feedback, float omega, PeAxes 
 bool pe_current_step(const PeMachine *machine, const PeCurrentGains *gains,
                      PeAxes ref, PeAxes feedback, float omega, PeAxes old,
                      PeRegulation *out);
+/* 引用版与值传递版共用同一求解过程。四轴输入在本次调用内只读，
+ * 允许相互重用，均不得与 out 重叠。全部通过后写入整组候选。 */
+bool pe_current_step_ref(const PeMachine *machine, const PeCurrentGains *gains,
+                         const PeAxes *ref, const PeAxes *feedback, float omega,
+                         const PeAxes *old, PeRegulation *out);
 
 #endif

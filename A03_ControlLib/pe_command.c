@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "pe_command.h"
+#include "pe_dtp_internal.h"
 #include <math.h>
 #include <float.h>
 
-bool pe_search_valid(const PeSearch *s)
+static bool search_valid(const PeSearch *s, PeRange limits)
 {
-    if (!s || !pe_in_range(0, s->torque) || !(s->min_d <= 0) || !isfinite(s->min_d) ||
+    if (!pe_in_range(0, limits) || !(s->min_d <= 0) || !isfinite(s->min_d) ||
         !(s->min_factor > 0) || !isfinite(s->min_factor) ||
         !s->count || s->count > PE_MAX_POINTS || s->points[0] != 0 ||
         !s->weakening_start || s->weakening_start > s->count ||
@@ -21,18 +21,27 @@ bool pe_search_valid(const PeSearch *s)
     return true;
 }
 
+bool pe_search_valid(const PeSearch *s)
+{
+    return s && search_valid(s, s->torque);
+}
+
 static float torque_factor(const PeMachine *m, float d)
 {
     const float *l = m->inductance.x;
     return 3.0f*m->pairs*(m->flux + (l[PE_MD] - l[PE_MQ])*d);
 }
 
+static float estimate_torque(const PeMachine *m, const PeAxes *i)
+{
+    const float *l = m->inductance.x;
+    return torque_factor(m, i->x[PE_MD])*i->x[PE_MQ] +
+           3.0f*m->pairs*(l[PE_DD] - l[PE_DQ])*i->x[PE_DD]*i->x[PE_DQ];
+}
+
 float pe_torque_estimate(const PeMachine *m, PeAxes i)
 {
-    if (!pe_machine_valid(m)) return NAN;
-    const float *l = m->inductance.x;
-    return torque_factor(m, i.x[PE_MD])*i.x[PE_MQ] +
-           3.0f*m->pairs*(l[PE_DD] - l[PE_DQ])*i.x[PE_DD]*i.x[PE_DQ];
+    return pe_machine_valid(m) ? estimate_torque(m, &i) : NAN;
 }
 
 /* 功率桥可用圆内的稳态基波。求交后仍用原模型回代。 */
@@ -93,14 +102,33 @@ static bool select_base(const PeMachine *m, const PeSearch *s, float w, float to
 bool pe_current_command(const PeMachine *m, const PeSearch *s, const PeBridge bridge[2],
                         float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
-    if (!out || !pe_machine_valid(m) || !pe_search_valid(s) || !bridge ||
-        !isfinite(w) || !isfinite(pe_angle_wrap(angle))) return false;
+    return s && pe_current_command_in_range(m, s, s->torque, bridge, w, angle, torque, direct, out);
+}
+
+bool pe_current_command_in_range(const PeMachine *m, const PeSearch *s, PeRange limits,
+                                 const PeBridge bridge[2], float w, float angle, float torque,
+                                 const PeDq *direct, PePoint *out)
+{
+    if (!out || !pe_machine_valid(m) || !s || !search_valid(s, limits) || !bridge ||
+        !(limits.low >= s->torque.low && limits.high <= s->torque.high) ||
+        (!direct && !pe_in_range(torque, limits))) return false;
+    for (int j = 0; j < 2; ++j)
+        if (!pe_bridge_valid(&bridge[j]) || bridge[j].peak > 1e18f) return false;
+    return pe_command_prepared(m, s, limits, bridge, w, angle, torque, direct, out);
+}
+
+bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
+                         const PeBridge bridge[2], float w, float angle, float torque,
+                         const PeDq *direct, PePoint *out)
+{
+    if (!isfinite(w) || !isfinite(pe_angle_wrap(angle)) || s->count > PE_MAX_POINTS ||
+        s->harmonic_count > PE_MAX_HARMONICS) return false;
     float imax = FLT_MAX, umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        if (!pe_bridge_valid(b)) return false;
-        const float u = b->dc*(b->duty.high - b->duty.low)/1.732050808f - b->reserve;
-        if (u <= 0 || u > 1e18f || b->peak > 1e18f) return false;
+        if (!isfinite(b->dc) || b->dc <= b->dc_min) return false;
+        const float u = b->dc*(b->duty.high - b->duty.low)/PE_SQRT3_F - b->reserve;
+        if (!(u > 0 && u <= 1e18f)) return false;
         umax = fminf(umax, u);
         imax = fminf(imax, b->peak);
     }
@@ -111,11 +139,10 @@ bool pe_current_command(const PeMachine *m, const PeSearch *s, const PeBridge br
         point.current = (PeAxes){{direct->d, direct->q, 0, 0}};
         point.factor = torque_factor(m, direct->d);
         if (!(point.factor > s->min_factor) || !isfinite(point.factor)) return false;
-    } else if (!pe_in_range(torque, s->torque) ||
-               !select_base(m, s, w, torque, imax, umax, &point)) return false;
+    } else if (!select_base(m, s, w, torque, imax, umax, &point)) return false;
 
-    point.estimate = pe_torque_estimate(m, point.current);
-    if (!pe_in_range(point.estimate, s->torque)) return false;
+    point.estimate = estimate_torque(m, &point.current);
+    if (!(point.estimate >= limits.low && point.estimate <= limits.high)) return false;
     if (s->harmonic_count && !direct) {
         if (fabsf(w) > s->harmonic_speed) return false;
         PeAxes sum = point.current;
@@ -127,9 +154,9 @@ bool pe_current_command(const PeMachine *m, const PeSearch *s, const PeBridge br
             sum.x[PE_DQ] += h.amplitude*sinf(theta);
         }
         PeDq pair[2];
-        const float estimate = pe_torque_estimate(m, sum);
+        const float estimate = estimate_torque(m, &sum);
         if (!pe_cmdm_to_dual(&sum, pair) || !isfinite(estimate)) return false;
-        bool ok = pe_in_range(estimate, s->torque);
+        bool ok = estimate >= limits.low && estimate <= limits.high;
         for (int j = 0; j < 2; ++j) {
             const float d = pair[j].d, q = pair[j].q;
             ok &= d >= s->min_d && d*d + q*q <= bridge[j].peak*bridge[j].peak;

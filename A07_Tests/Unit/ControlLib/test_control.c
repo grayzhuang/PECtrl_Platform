@@ -51,6 +51,15 @@ static int diagnostic(void)
 
 static int signal(void)
 {
+    /* 用双精度公式独立求值，最后一次舍入到单精度。 */
+    const double pi = acos(-1.0);
+    const struct { float value; double expected; } constants[] = {
+        {PE_PI_F,pi}, {PE_TAU_F,2*pi}, {PE_PI_DIV_6_F,pi/6}, {PE_RAD_S_TO_RPM_F,30/pi},
+        {PE_INV_3_F,1.0/3}, {PE_TWO_DIV_3_F,2.0/3}, {PE_SQRT2_DIV_3_F,sqrt(2.0)/3},
+        {PE_SQRT3_F,sqrt(3.0)}, {PE_INV_SQRT3_F,1/sqrt(3.0)}
+    };
+    for (size_t i=0; i<sizeof constants/sizeof constants[0]; ++i)
+        CHECK(constants[i].value == (float)constants[i].expected);
     float ramp = 0;
     const float x[] = {3,3,-2,-2}, y[] = {2,3,2,1};
     for (int i = 0; i < 4; ++i)
@@ -89,6 +98,12 @@ static int transform(void)
         CHECK(NEAR(i.x[0],-1) && NEAR(i.x[1],3) && NEAR(i.x[2],-2) && NEAR(i.x[3],1));
         for (int n = 0; n < 6; ++n) CHECK(NEAR(back.x[n],v.x[n]));
     }
+    /* 两桥零角同输入，5/3 与 3/sqrt(3) 均能区分直接除法和乘单精度倒数。 */
+    const float zero[2] = {0,0};
+    v = (PePhases){{2,1,-2,2,1,-2}};
+    CHECK(pe_phase_to_axes(&v,zero,&i));
+    CHECK(i.x[PE_MD] == 1.6666666269302368f && i.x[PE_MQ] == 1.732050895690918f);
+    CHECK(i.x[PE_DD] == 0 && i.x[PE_DQ] == 0);
     PeDq currents[2] = {{-3,4},{1,2}};
     CHECK(pe_dual_to_cmdm(currents,&i) && i.x[2]==2 && i.x[3]==-1);
     v.x[5] = NAN;
@@ -121,6 +136,20 @@ static int modulation(void)
     CHECK(!pe_modulate(&v,bridge,&m));
     v = (PePhases){{0}};
     CHECK(pe_modulate(&v,bridge,&m) && m.scale==1 && m.duty.x[5]==0.5f);
+
+    /* 让最后一相 W 触发回退，先算完的 ABC 也必须改用第二次比例。 */
+    bridge[0] = (PeBridge){10,1,3,0,{0.125f,0.875f}};
+    v = (PePhases){{3,0,-3,155,0,-155}};
+    CHECK(pe_modulate(&v,bridge,&m) && m.corrected && m.limiting==2);
+    CHECK(m.duty.x[5]==0.100000054f && m.duty.x[0]==0.5f + (m.scale*3.0f)/10.0f);
+    CHECK(m.duty.x[0]!=0.5f + (m.first*3.0f)/10.0f);
+    /* 异母线、异区间、异中心。ABC 限幅时 UVW 仍用本桥中心和公共比例。 */
+    bridge[0] = (PeBridge){8,1,3,0,{0.125f,0.875f}};
+    bridge[1] = (PeBridge){16,1,3,0,{0.375f,0.875f}};
+    v = (PePhases){{6,0,-6,1,5,9}};
+    CHECK(pe_modulate(&v,bridge,&m) && m.scale==0.5f && m.limiting==1 && !m.corrected);
+    const float expected[] = {0.875f,0.5f,0.125f,0.5f,0.625f,0.75f};
+    for (int n = 0; n < 6; ++n) CHECK(m.duty.x[n]==expected[n]);
     return 0;
 }
 
@@ -139,8 +168,23 @@ static int current(void)
     CHECK(reg.voltage.x[3]==-1 && NEAR(reg.next.x[3],-0.1));
     PeDq u[2];
     CHECK(pe_cmdm_to_dual(&reg.voltage,u) && u[0].q==1 && u[1].q==-1);
+    PeRegulation candidate;
+    g.decouple = true;
+    CHECK(pe_current_step(&machine,&g,zero,fb,100,zero,&reg));
+    CHECK(pe_current_step_ref(&machine,&g,&zero,&fb,100,&zero,&candidate));
+    CHECK(candidate.limited==reg.limited);
+    for (int i=0; i<PE_AXES; ++i) {
+        CHECK(candidate.raw.x[i]==reg.raw.x[i] && candidate.next.x[i]==reg.next.x[i]);
+        CHECK(candidate.voltage.x[i]==reg.voltage.x[i]);
+        CHECK(candidate.feedforward.x[i]==reg.feedforward.x[i]);
+    }
+    CHECK(!pe_current_step_ref(&machine,&g,&zero,NULL,0,&zero,&candidate));
+    /* 最后一轴失败，前面三轴的候选也不得交付。 */
+    candidate.next = (PeAxes){{1,2,3,4}};
     g.kp.x[3] = NAN;
     CHECK(!pe_current_step(&machine,&g,zero,fb,0,zero,&reg));
+    CHECK(!pe_current_step_ref(&machine,&g,&zero,&fb,0,&zero,&candidate));
+    for (int i=0; i<PE_AXES; ++i) CHECK(candidate.next.x[i]==i+1);
     return 0;
 }
 
@@ -152,6 +196,14 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    const PeRange narrow = {-1,1};
+    const PeDq outside = {0,2};
+    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,0,0,0,&outside,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-4,3},b,0,0,0,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){1,2},b,0,0,1,NULL,&p));
+    CHECK(pe_current_command_in_range(&m,&s,narrow,b,0,0,-0.6f,NULL,&p));
+    CHECK(s.torque.low==-3 && s.torque.high==3 && NEAR(p.estimate,-0.6));
     for (int n = -1; n <= 1; ++n) {
         CHECK(pe_current_command(&m,&s,b,0,0,1.2f*n,NULL,&p));
         CHECK(NEAR(p.current.x[1],2*n) && NEAR(p.estimate,1.2*n));
@@ -175,6 +227,12 @@ static int allocation(void)
     CHECK(pe_current_command(&m,&s,b,100,0,1.2f,NULL,&p) && !p.weakening);
     s.harmonic_count = 1; s.harmonic_speed = 200;
     s.harmonics[0] = (PeHarmonic){2,0.2f,0};
+    /* 正的差模附加转矩仅越过本拍上限，保留基波并撤销注入。 */
+    m.inductance.x[PE_DD] = 0.01f;
+    const PeRange at_limit = {-3,1.2f};
+    CHECK(pe_current_command_in_range(&m,&s,at_limit,b,0,PE_PI_F/8,1.2f,NULL,&p));
+    CHECK(p.injection_removed && p.current.x[PE_DD]==0 && p.current.x[PE_DQ]==0);
+    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/8,1.2f,NULL,&p) && p.estimate>1.2f);
     CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && NEAR(p.current.x[2],0.2));
     CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/4,1.2f,NULL,&p) && NEAR(p.current.x[3],0.2));
     b[1].peak = 2.1f;

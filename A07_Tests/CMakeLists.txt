@@ -31,6 +31,12 @@ pe_case(electrical  Integration "Drive;BSW;RTE;FaultInjection"     test_drive el
 pe_case(speed       Integration "Drive;ASW;RTE"                    test_drive speed)
 pe_case(bootstrap   Integration "Drive;ASW"                        test_drive bootstrap)
 pe_case(calibration Integration "Drive;Config;RTE;FaultInjection"  test_drive calibration)
+pe_case(snapshot    Integration "Drive;ASW;RTE;FaultInjection"     test_drive snapshot)
+pe_case(isolation   Integration "Drive;ASW;RTE;FaultInjection"     test_drive isolation)
+pe_case(qualification Integration "Drive;ASW;RTE;Config;FaultInjection" test_drive qualification)
+pe_case(publication Integration "Drive;RTE;Config;FaultInjection"      test_drive publication)
+pe_case(rate_update Integration "Drive;ASW;RTE;Config"                 test_drive rate_update)
+pe_case(dynamic_limits Integration "Drive;ASW;FaultInjection"            test_drive dynamic_limits)
 
 pe_test_program(test_target Integration/ISR/test_target.c)
 target_link_libraries(test_target PRIVATE pe_drive_pc)

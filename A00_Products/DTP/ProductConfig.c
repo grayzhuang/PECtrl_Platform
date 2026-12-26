@@ -50,7 +50,6 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     if (!c || !out || !version) return false;
     const MtrParam_t *record = MtrParam_Find(c->motor);
     if (!MtrParam_Convert(record, &p.machine) || !pe_search_valid(&c->search) ||
-        !(3.0f*p.machine.pairs*p.machine.flux > c->search.min_factor) ||
         !c->period_us || c->period_us >= c->timeout_us || !c->speed_div ||
         (c->startup_timeout_us && c->startup_timeout_us <= c->period_us) ||
         c->speed_phase >= c->speed_div || c->command_us / c->speed_div < c->period_us ||
@@ -66,7 +65,16 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &c->bridge[j];
         if (!pe_bridge_valid(b) || b->dc >= c->dc_high || b->peak >= c->sustained ||
-            b->reserve >= b->dc*(b->duty.high - b->duty.low)/1.732050808f) return false;
+            b->peak > 1e18f) return false;
+        const float available = b->dc*(b->duty.high - b->duty.low)/PE_SQRT3_F - b->reserve;
+        if (!(available > 0 && available <= 1e18f)) return false;
+    }
+    /* 配置表的每个候选都必须能作为求解分母，包括首点和弱磁扩展。 */
+    const float *l = p.machine.inductance.x;
+    for (unsigned i = 0; i < c->search.count; ++i) {
+        const float factor = 3.0f*p.machine.pairs*
+            (p.machine.flux + (l[PE_MD] - l[PE_MQ])*c->search.points[i]);
+        if (!(factor > c->search.min_factor) || !isfinite(factor)) return false;
     }
     p.config = *c;
     p.version = version;
@@ -75,7 +83,9 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     p.speed_period = p.period*c->speed_div;
     p.speed_ki_ts = c->speed_ki*p.speed_period;
     p.alpha = 1.0f - expf(-p.period/c->speed_tau);
-    if (!positive(p.alpha) || !isfinite(p.speed_ki_ts)) return false;
+    if (!positive(p.period) || !positive(p.speed_period) || !positive(p.alpha) || p.alpha > 1 ||
+        !isfinite(p.speed_ki_ts) || !positive(c->speed_rate*p.speed_period) ||
+        (c->torque_rate > 0 && !positive(c->torque_rate*p.period))) return false;
     p.gains.decouple = c->decouple;
     p.gains.kp = c->kp;
     for (int i = 0; i < PE_AXES; ++i) {
@@ -84,6 +94,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
         if (!isfinite(c->kp.x[i]) || c->kp.x[i] < 0 ||
             !isfinite(p.gains.ki_ts.x[i]) || c->ki.x[i] < 0) return false;
     }
+    p.derived_version = version;
     *out = p;
     return true;
 }

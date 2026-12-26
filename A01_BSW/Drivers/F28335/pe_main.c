@@ -66,7 +66,8 @@ static void init_pwm_interrupt(void)
 
 static void pe_background_step(void)
 {
-    /* 后台心跳不参与计时，也不推进控制。 */
+    /* 空闲时准备冻结的请求。无输入源时只读状态，不推进控制。 */
+    if (target.rte.cal.status == PE_QUEUED) pe_cal_idle(&target.rte);
     ++idle_count;
 }
 

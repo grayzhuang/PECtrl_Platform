@@ -30,5 +30,10 @@ float pe_torque_estimate(const PeMachine *machine, PeAxes current);
 bool pe_current_command(const PeMachine *machine, const PeSearch *search,
                         const PeBridge bridge[2], float omega, float angle,
                         float torque, const PeDq *direct, PePoint *out);
+/* 本拍转矩交集 limits（N·m）须含零且不超出 search->torque。
+ * 搜索表在调用期间只读，不保存引用。其余约定同 pe_current_command。 */
+bool pe_current_command_in_range(const PeMachine *machine, const PeSearch *search,
+                                 PeRange limits, const PeBridge bridge[2], float omega,
+                                 float angle, float torque, const PeDq *direct, PePoint *out);
 
 #endif

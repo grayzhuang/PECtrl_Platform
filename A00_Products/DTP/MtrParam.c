@@ -5,9 +5,9 @@
 
 /* 两组对称、星点悬浮的合成电机，仅作软件回归。 */
 static const MtrParam_t Par_MtrLib[] = {
-    {MTR_DTPPMSM_01, "DTPPMSM_01", 1, 4, 0.1f, 0.05f, PE_PI_F/6, 0.01f,
+    {MTR_DTPPMSM_01, "DTPPMSM_01", 1, 4, 0.1f, 0.05f, PE_PI_DIV_6_F, 0.01f,
      MTR_MODAL, {{0.002f, 0.002f, 0.001f, 0.001f}}, 0, 0, 0, 0},
-    {MTR_DTPPMSM_02, "DTPPMSM_02", 1, 5, 0.2f, 0.04f, PE_PI_F/6, 0.015f,
+    {MTR_DTPPMSM_02, "DTPPMSM_02", 1, 5, 0.2f, 0.04f, PE_PI_DIV_6_F, 0.015f,
      MTR_SELF_MUTUAL, {{0}}, 0.002f, 0.003f, 0.0005f, 0.001f}
 };
 
@@ -25,7 +25,7 @@ const MtrParam_t *MtrParam_Find(MtrId_t id)
 bool MtrParam_Convert(const MtrParam_t *r, PeMachine *machine)
 {
     if (!r || !machine || !r->version || !r->name || !r->id ||
-        r->shift != PE_PI_F/6 || !isfinite(r->inertia) || r->inertia <= 0) return false;
+        r->shift != PE_PI_DIV_6_F || !isfinite(r->inertia) || r->inertia <= 0) return false;
     PeMachine m = {r->resistance, r->flux, r->modal, r->pairs};
     if (r->basis == MTR_SELF_MUTUAL) {
         for (int i = 0; i < PE_AXES; ++i) if (r->modal.x[i] != 0) return false;

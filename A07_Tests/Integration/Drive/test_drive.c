@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "pe_drive_pc.h"
 #include "pe_test.h"
+#include <float.h>
 
 static PeDriveInput frame(const PeDriveRte *r, uint32_t k)
 {
@@ -165,8 +166,45 @@ static int commands(void)
     return 0;
 }
 
+/* C、U 同时达到持续过流阈值，两桥时间不同，确认边沿相差一拍。 */
+static int phase_evidence(void)
+{
+    PeDriveRte r;
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    PeDriveOutput out = {0};
+    PeDriveInput in = frame(&r,0);
+    in.offsets_ok = false;
+    in.valid_mask = 55;
+    in.phase.x[2] = c.instant;
+    CHECK(!CtrlSw_Check(&r.drive,&r.active,&in,&out) && out.faults==PE_F_SENSOR);
+    CHECK(r.drive.bad_phase==8 && !r.drive.over_phase);
+    for (int i=0; i<6; ++i) CHECK(r.drive.phase[i].timer==PE_TIMER_IDLE);
+
+    r.drive.mode = PE_STANDBY;
+    for (uint32_t k=1; k<=4; ++k) {
+        in = frame(&r,k);
+        in.command.enable = false;
+        in.time.sample_us[0] = 100*k - 20;
+        in.time.sample_us[1] = 100*k - (k==3 ? 11 : 10);
+        in.phase.x[2] = c.sustained;
+        in.phase.x[3] = -c.sustained;
+        CHECK(!CtrlSw_Check(&r.drive,&r.active,&in,&out));
+        if (k==1) {
+            for (int i=0; i<6; ++i) {
+                CHECK(r.drive.phase[i].start == (i<3 ? 80U : 90U));
+                CHECK(r.drive.phase[i].timer == (i==2 || i==3 ? PE_TIMER_ON : PE_TIMER_OFF));
+            }
+        }
+        CHECK(out.faults == (k<3 ? 0 : PE_F_PHASE));
+        CHECK(r.drive.over_phase == (k<3 ? 0 : k==3 ? 4 : 12));
+    }
+    return 0;
+}
+
 static int electrical(void)
 {
+    CHECK(!phase_evidence());
     PeDriveRte r;
     PeDriveOutput o;
     CHECK(!startup(&r,&o,1));
@@ -251,13 +289,20 @@ static int calibration(void)
     c = ProductConfig_Default();
     CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
     for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    PeCalibration q = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}}};
+    PeCalibration q = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
     CHECK(pe_calibrate(&r,q)==PE_IDLE && r.active.machine.resistance==0.1f);
     q.id++; q.action=PE_APPLY;
     CHECK(pe_calibrate(&r,q)==PE_READY && r.active.version==1);
     PeDriveRte interrupted = r;
     PeDriveInput in = frame(&r,3); in.command.enable=false;
-    CHECK(step(&r,in,&o)==PE_OK && r.cal.status==PE_APPLIED && r.active.version==2);
+    PeDriveRte staged = r;
+    PeDriveInput prepared;
+    const PeWindowState w = pe_pc_window(&in);
+    CHECK(pe_rte_begin(&staged,&in,&w,&o,&prepared)==PE_OK && prepared.version==2);
+    CHECK(CtrlSw_Exec(&staged.drive,&staged.active,&prepared,staged.speed_due,&o)==PE_OK);
+    CHECK(pe_rte_finish(&staged,&prepared,&w,&o,PE_OK)==PE_OK && o.request.version==2);
+    CHECK(pe_rte_fast_step(&r,&in,&w,&o)==PE_OK && r.cal.status==PE_APPLIED && r.active.version==2);
+    CHECK(in.version==1 && !o.faults && r.calls==staged.calls);
     CHECK(r.cal.applied_event==3 && r.active.machine.resistance==0.3f && o.request.version==2);
     CHECK(pe_calibrate(&r,q)==PE_APPLIED && r.active.version==2);
     in.trip_mask = 1;
@@ -275,6 +320,330 @@ static int calibration(void)
     return 0;
 }
 
+/* 用有效旧请求和非零诊断预填输出，检查各独立入口和提前返回。 */
+static const PeDriveOutput stale = {
+    .request = {.gate=PE_GATE_PWM, .valid=true, .permit=true, .duty={{1,2,3,4,5,6}}},
+    .command = {.valid=true, .event=99}, .loop_called=true, .speed_called=true,
+    .faults=PE_F_BUS, .limited=true, .unresolved=true
+};
+
+static bool cleared(const PeDriveOutput *o)
+{
+    for (int i=0; i<6; ++i) if (o->request.duty.x[i]!=0) return false;
+    return !o->request.valid && !o->request.permit && o->request.gate==PE_GATE_OFF &&
+           !o->command.valid && !o->command.event && !o->loop_called && !o->speed_called &&
+           !o->limited && !o->unresolved;
+}
+
+static int snapshot(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o = stale;
+    const PeDriveConfig c = ProductConfig_Default();
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    PeDriveInput in = frame(&r,0), prepared = {.event=77};
+    PeWindowState w = pe_pc_window(&in);
+    in.present = false;
+    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_WAIT);
+    CHECK(o.waiting && cleared(&o) && !o.faults && prepared.event==77 && !r.calls);
+    o = stale;
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,NULL,false,&o)==PE_INVALID && cleared(&o) && !o.faults);
+    CHECK(!startup(&r,&o,1));
+    o = stale;
+    CHECK(step(&r,frame(&r,3),&o)==PE_DUPLICATE && cleared(&o) && !o.faults && r.calls==4);
+    in = frame(&r,4);
+    w = pe_pc_window(&in);
+    PeDriveRte bad = r;
+    o = stale;
+    CHECK(pe_rte_begin(&bad,&in,&w,&o,NULL)==PE_INVALID && cleared(&o) && o.faults==PE_F_DRIVER);
+    bad = r;
+    CHECK(pe_rte_fast_step(&bad,&in,&w,NULL)==PE_INVALID && bad.drive.latched==PE_F_DRIVER);
+    CHECK(bad.drive.first_event==4 && bad.pwm.inhibited);
+    bad = r;
+    in.reset_authorized = true;
+    w.faults = PE_F_DEADLINE;
+    CHECK(pe_rte_begin(&bad,&in,&w,&o,&prepared)==PE_OK && !prepared.reset_authorized);
+    CHECK(in.reset_authorized && bad.drive.latched==PE_F_DEADLINE);
+    bad = r;
+    CHECK(pe_rte_fast_step(&bad,&in,&w,&o)==PE_OK && in.reset_authorized);
+    CHECK(o.faults==PE_F_DEADLINE && !o.request.valid);
+    bad = r;
+    w.faults = 0;
+    in.version++;
+    CHECK(pe_rte_begin(&bad,&in,&w,&o,&prepared)==PE_OK && prepared.version==in.version);
+    CHECK(bad.drive.latched==PE_F_COMMAND && !prepared.reset_authorized);
+    in = frame(&r,4);
+    o = stale;
+    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK && cleared(&o) && !o.faults);
+    in.command.target = 0;
+    CHECK(prepared.command.target==1.2f && prepared.event==4);
+    o = stale;
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
+    CHECK(!o.faults && o.request.valid && o.loop_called && !o.speed_called);
+    CHECK(NEAR(o.command.point.current.x[1],2));
+    w.available_mask = 0;
+    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK);
+    CHECK(o.mode==PE_FAILURE && o.faults==PE_F_DRIVER && !r.pwm.accepted && r.pwm.inhibited);
+    CHECK(o.request.valid && o.request.event==4 && !r.submissions);
+    for (int i=0; i<PE_AXES; ++i) CHECK(r.drive.current.integral.x[i]==o.control.next.x[i]);
+    /* 已提交的积分在交付失败时不回滚。下一拍禁止时清除。 */
+    CHECK(step(&r,frame(&r,5),&o)==PE_OK && !o.request.valid);
+    for (int i=0; i<PE_AXES; ++i) CHECK(r.drive.current.integral.x[i]==0);
+    PeSpeed speed_state = {0};
+    PeMotion motion = {.ready=true};
+    o = stale;
+    in.command.source = PE_DIRECT;
+    in.command.direct_authorized = true;
+    in.command.direct = (PeDq){0,2};
+    in.command.torque = (PeRange){-1,1};
+    CHECK(!CurCmdGen_Exec(&r.active,&in,motion,&speed_state,&o.command));
+    CHECK(!o.command.valid && !o.command.event && !o.command.point.estimate);
+    CHECK(r.active.config.search.torque.high==c.search.torque.high);
+    CurCtrl_Exec(&r.drive.current,&r.active,&in,PE_GATE_OFF,&o);
+    CHECK(o.request.gate==PE_GATE_OFF && !o.request.permit && !o.request.valid);
+    return 0;
+}
+
+/* A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。 */
+static int isolation(void)
+{
+    const PeDriveConfig c = ProductConfig_Default();
+    PeDriveRte a, b, solo;
+    PeDriveOutput x, y, expected;
+    CHECK(pe_drive_init(&a,&c,11,0,1)==PE_OK);
+    CHECK(pe_drive_init(&b,&c,22,0,1)==PE_OK);
+    solo = b;
+    for (uint32_t k=0; k<=20; ++k) {
+        PeDriveInput ia = frame(&a,k), ib = frame(&b,k);
+        ib.command.source = PE_SPEED;
+        ib.command.target = 10;
+        if (k==4) ia.trip_mask = 1;
+        if (k>=5 && k<=8) {
+            ia.command.enable = false;
+            ia.reset_authorized = true;
+            ia.command.reset = k==7;
+        }
+        x = y = stale;
+        CHECK(step(&solo,ib,&expected)==PE_OK);
+        CHECK(step(&a,ia,&x)==PE_OK && step(&b,ib,&y)==PE_OK);
+        if (k==4) CHECK(x.faults==PE_F_TRIP && !x.request.valid);
+        if (k==7) CHECK(x.mode==PE_INIT && !a.drive.latched && a.drive.first_cause==PE_F_TRIP);
+        CHECK(!y.faults && !b.drive.first_cause && y.request.instance==22 && x.request.instance==11);
+        CHECK(y.speed_called==(k==9 || k==19) && y.request.valid==(k>=9));
+        if (y.speed_called) CHECK(y.command.origin==k && y.command.torque_read==b.drive.speed.torque);
+        CHECK(b.calls==k+1 && b.counter==solo.counter && b.submissions==solo.submissions);
+        for (int i=0; i<6; ++i) CHECK(y.request.duty.x[i]==expected.request.duty.x[i]);
+        for (int i=0; i<PE_AXES; ++i)
+            CHECK(b.drive.current.integral.x[i]==solo.drive.current.integral.x[i]);
+    }
+    return 0;
+}
+
+static int qualification(void)
+{
+    PeDriveConfig c = ProductConfig_Default();
+    PeDriveRte r;
+    PeDriveOutput o;
+    PeDriveParam p;
+    CHECK(AswParam_Build(&c,7,&p) && p.derived_version==7);
+    c.bridge[1].duty = (PeRange){0.6f,0.5f};
+    CHECK(!AswParam_Build(&c,8,&p) && p.version==7 && p.derived_version==7);
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_INVALID && (r.drive.latched&PE_F_CONFIG));
+    CHECK(!r.initialized && !r.drive.param.valid && r.pwm.inhibited);
+    c = ProductConfig_Default();
+    c.search.count = 2;
+    c.search.points[1] = NAN;
+    CHECK(!AswParam_Build(&c,8,&p));
+    c = ProductConfig_Default();
+    c.period_us = 2000000;
+    c.timeout_us = 6000000;
+    c.command_us = 30000000;
+    c.speed_rate = FLT_MAX;
+    CHECK(!AswParam_Build(&c,8,&p));
+    c = ProductConfig_Default();
+    c.ki.x[3] = INFINITY;
+    CHECK(!AswParam_Build(&c,8,&p));
+    CHECK(!startup(&r,&o,1));
+    CHECK(step(&r,frame(&r,4),&o)==PE_OK && r.pwm.accepted);
+    for (int n=0; n<6; ++n) {
+        PeDriveRte b = r;
+        PeDriveInput in = frame(&b,5);
+        if (n==0) b.drive.param.valid = false;
+        if (n==1) b.drive.param.instance++;
+        if (n==2) b.drive.param.motor = MTR_DTPPMSM_02;
+        if (n==3) b.drive.param.version++;
+        if (n==4) b.active.derived_version++;
+        if (n==5) { in.trip_mask = 1; b.drive.param.valid = false; }
+        o = stale;
+        CHECK(step(&b,in,&o)==PE_REJECTED && o.mode==PE_FAILURE);
+        CHECK(o.faults==(PE_F_CONFIG|(n==5 ? PE_F_TRIP : 0)) && cleared(&o));
+        CHECK(!b.pwm.accepted && !b.pwm.written && b.pwm.inhibited);
+        CHECK(b.calls==r.calls && b.submissions==r.submissions && !b.drive.current.previous);
+        CHECK(!b.drive.param.valid && b.drive.first_event==5);
+        b.drive.param = r.drive.param;
+        b.active = r.active;
+        in.command.enable = false;
+        in.command.reset = in.reset_authorized = true;
+        CHECK(step(&b,in,&o)==PE_OK && (o.faults&PE_F_CONFIG) && !o.request.valid);
+    }
+    c = ProductConfig_Default();
+    c.bootstrap = true;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    for (uint32_t k=0; k<3; ++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
+    PeDriveInput in = frame(&r,3);
+    r.drive.param.valid = false;
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,&o)==PE_OK);
+    CHECK(o.faults==PE_F_CONFIG && o.mode==PE_FAILURE && o.request.gate==PE_GATE_OFF);
+    CHECK(!startup(&r,&o,1));
+    in = frame(&r,4);
+    PeDriveInput prepared;
+    PeWindowState w = pe_pc_window(&in);
+    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
+    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK && o.request.valid);
+    r.drive.param.valid = false;
+    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_REJECTED);
+    CHECK(!o.request.valid && !r.pwm.accepted && o.faults==PE_F_CONFIG && !r.submissions);
+    return 0;
+}
+
+static int publication(void)
+{
+    const PeDriveConfig c = ProductConfig_Default();
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    for (uint32_t k=0; k<3; ++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
+    PeCalibration q = {2,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(pe_cal_request(&r,q)==PE_DENIED);
+    q.instance=1; q.base=2;
+    CHECK(pe_cal_request(&r,q)==PE_DENIED);
+    q.base=1; q.kp.x[3]=NAN;
+    CHECK(pe_calibrate(&r,q)==PE_DENIED);
+    q.id++; q.action=PE_APPLY;
+    CHECK(pe_calibrate(&r,q)==PE_DENIED && CtrlSw_ParamValid(&r.drive,&r.active));
+    q.id++; q.action=PE_EDIT; q.kp.x[3]=2;
+    CHECK(pe_cal_request(&r,q)==PE_QUEUED);
+    q.kp.x[3]=9;
+    q.id++;
+    CHECK(pe_cal_request(&r,q)==PE_DENIED);
+    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
+    for (uint32_t k=3; k<6; ++k) {
+        CHECK(step(&r,pe_pc_frame(&r,k,k*100),&o)==PE_OK && o.mode==PE_STANDBY);
+        CHECK(r.active.version==1 && r.calls==k+1 && r.cal.status==PE_QUEUED);
+    }
+    CHECK(pe_cal_idle(&r)==PE_IDLE && r.cal.pending.gains.kp.x[3]==2);
+    q.action=PE_APPLY;
+    CHECK(pe_calibrate(&r,q)==PE_READY && r.active.version==1 && r.drive.param.version==1);
+    CHECK(r.cal.pending.version==2 && r.cal.pending.derived_version==2);
+    for (int i=0; i<6; ++i) {
+        PeDriveRte b = r;
+        if (i==0) b.cal.request.authorized=false;
+        if (i==1) b.cal.request.instance++;
+        if (i==2) b.cal.request.id++;
+        if (i==3) b.cal.base++;
+        if (i==4) b.cal.pending.derived_version++;
+        if (i==5) b.cal.pending.config.motor=MTR_DTPPMSM_02;
+        CHECK(step(&b,pe_pc_frame(&b,6,600),&o)==PE_OK && b.cal.status==PE_DENIED);
+        CHECK(!o.faults && b.active.version==1 && CtrlSw_ParamValid(&b.drive,&b.active));
+    }
+    PeDriveRte lost = r;
+    lost.drive.param.valid=false;
+    CHECK(step(&lost,frame(&lost,6),&o)==PE_REJECTED && o.faults==PE_F_CONFIG);
+    CHECK(lost.cal.status==PE_DENIED && !o.request.permit && lost.active.version==1);
+    CHECK(step(&r,pe_pc_frame(&r,6,600),&o)==PE_OK && r.cal.status==PE_APPLIED);
+    CHECK(r.active.machine.resistance==0.3f && r.active.gains.kp.x[3]==2 && o.request.version==2);
+    CHECK(r.cal.applied_event==6 && r.drive.param.version==2 && r.active.derived_version==2);
+    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,700,true,true)==PE_OK);
+    CHECK(r.drive.param.motor==MTR_DTPPMSM_02 && r.drive.param.version==3 && !r.acquired);
+    return 0;
+}
+
+static int rate_update(void)
+{
+    const PeDriveConfig c = ProductConfig_Default();
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    for (uint32_t k=0; k<9; ++k) {
+        PeDriveInput in = frame(&r,k);
+        in.command.source = PE_SPEED;
+        in.command.target = 120;
+        CHECK(step(&r,in,&o)==PE_OK && !o.speed_called);
+    }
+    PeCalibration q = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(pe_calibrate(&r,q)==PE_IDLE);
+    q.id++; q.action=PE_APPLY;
+    CHECK(pe_calibrate(&r,q)==PE_DENIED);
+    q.id++; q.action=PE_SPEED_RATE; q.speed_rate=5000;
+    CHECK(pe_calibrate(&r,q)==PE_DENIED);
+    q = (PeCalibration){.instance=1,.id=4,.base=1,.authorized=true,
+                        .action=PE_SPEED_RATE,.speed_rate=20000};
+    CHECK(pe_calibrate(&r,q)==PE_DENIED);
+    q.id++; q.speed_rate=5000;
+    CHECK(pe_cal_request(&r,q)==PE_QUEUED);
+    PeDriveRte late = r;
+    CHECK(pe_cal_idle(&r)==PE_READY && r.active.version==1);
+    PeDriveRte before = r, after = r;
+    PeDriveInput in = frame(&r,9);
+    in.command.source = PE_SPEED;
+    in.command.target = 120;
+    PeWindowState w = pe_pc_window(&in);
+    w.faults = PE_F_TRIP;
+    CHECK(pe_rte_fast_step(&before,&in,&w,&o)==PE_OK && o.faults==PE_F_TRIP);
+    CHECK(before.cal.status==PE_DENIED && before.active.version==1 && !o.request.valid);
+    w.faults = 0; w.available_mask = 0;
+    CHECK(pe_rte_fast_step(&after,&in,&w,&o)==PE_OK && o.faults==PE_F_DRIVER);
+    CHECK(after.active.version==2 && after.cal.status==PE_APPLIED && !after.pwm.accepted);
+    CHECK(step(&r,in,&o)==PE_OK && o.speed_called && o.command.origin==9);
+    CHECK(r.cal.applied_event==9 && o.command.version==2 && o.request.version==2);
+    CHECK(NEAR(r.drive.speed.ramp,5) && r.calls==10 && r.active.gains.kp.x[0]==1);
+    CHECK(r.active.machine.resistance==0.1f && r.active.config.speed_rate==5000);
+    CHECK(step(&late,in,&o)==PE_OK && o.speed_called && NEAR(late.drive.speed.ramp,10));
+    CHECK(pe_cal_idle(&late)==PE_READY);
+    for (uint32_t k=10; k<=19; ++k) {
+        in = frame(&late,k);
+        in.command.source = PE_SPEED;
+        in.command.target = 120;
+        CHECK(step(&late,in,&o)==PE_OK && !o.faults && o.speed_called==(k==19));
+        CHECK(late.calls==k+1 && o.request.version==(k==19 ? 2U : 1U));
+    }
+    CHECK(late.cal.applied_event==19 && late.cal.status==PE_APPLIED);
+    CHECK(NEAR(late.drive.speed.ramp,15) && o.command.origin==19 && o.command.version==2);
+    return 0;
+}
+
+static int dynamic_limits(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(!startup(&r,&o,1));
+    for (int i=0; i<8; ++i) {
+        PeDriveRte b = r;
+        PeDriveInput in = frame(&b,4);
+        in.command.torque = (PeRange){-0.3f,0.6f};
+        if (i==1) in.command.target=-1.2f;
+        if (i==2) in.command.torque=(PeRange){0,0};
+        if (i==3) in.command.torque.low=NAN;
+        if (i==4) in.command.torque.high=INFINITY;
+        if (i==5) in.command.target=NAN;
+        if (i==6) in.command.torque=(PeRange){1,-1};
+        if (i==7) in.dc[1]=b.active.config.bridge[1].dc_min;
+        CHECK(step(&b,in,&o)==PE_OK);
+        if (i<3) {
+            CHECK(!o.faults && o.command.valid && o.command.point.derated && o.limited);
+            CHECK(NEAR(o.command.point.estimate,i==0 ? 0.6 : i==1 ? -0.3 : 0));
+        } else {
+            CHECK(o.faults==(i==7 ? PE_F_UNDER : PE_F_COMMAND));
+            CHECK(!o.request.valid && !b.pwm.accepted && b.pwm.inhibited);
+        }
+    }
+    PeSpeed speed = {.integral=0.5f};
+    PeDriveInput in = frame(&r,4);
+    CHECK(SpdCtrl_Exec(&speed,&r.active,&in,(PeRange){0,0},0));
+    CHECK(speed.torque==0 && speed.limited && speed.integral==0.5f);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc!=2) return 2;
@@ -286,5 +655,11 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1],"speed")) return speed();
     if (!strcmp(argv[1],"bootstrap")) return bootstrap();
     if (!strcmp(argv[1],"calibration")) return calibration();
+    if (!strcmp(argv[1],"snapshot")) return snapshot();
+    if (!strcmp(argv[1],"isolation")) return isolation();
+    if (!strcmp(argv[1],"qualification")) return qualification();
+    if (!strcmp(argv[1],"publication")) return publication();
+    if (!strcmp(argv[1],"rate_update")) return rate_update();
+    if (!strcmp(argv[1],"dynamic_limits")) return dynamic_limits();
     return 2;
 }

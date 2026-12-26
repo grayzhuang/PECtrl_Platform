@@ -28,6 +28,11 @@ static int pwm(void)
     CHECK(pe_pwm_compare(&request, bridges, 100, compare));
     CHECK(!memcmp(compare, expected, sizeof expected));
     request.duty.x[0] = 0.5f;
+    /* 同一 Duty 在 C 相合法，移到 U 相越界。已算完的 ABC 也不得交付。 */
+    request.duty.x[3] = request.duty.x[2];
+    CHECK(!pe_pwm_compare(&request, bridges, 100, compare));
+    CHECK(!memcmp(compare, expected, sizeof expected));
+    request.duty.x[3] = 0.25f;
     request.duty.x[5] = 0.875f;
     CHECK(!pe_pwm_compare(&request, bridges, 100, compare));
     CHECK(!memcmp(compare, expected, sizeof expected));

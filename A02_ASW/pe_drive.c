@@ -1,18 +1,28 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "pe_drive.h"
+#include "pe_drive_internal.h"
 #include <math.h>
 
 PeStatus CtrlSw_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p)
 {
     if (!s) return PE_INVALID;
-    *s = (PeDrive){0};
-    if (!instance || !p || !p->version || !pe_machine_valid(&p->machine)) {
+    static const PeDrive initial = {0};
+    *s = initial;
+    if (!instance || !p || !p->version || p->derived_version != p->version ||
+        !pe_machine_valid(&p->machine) || !MtrParam_Find(p->config.motor)) {
         s->latched = PE_F_CONFIG;
         return PE_INVALID;
     }
     s->instance = instance;
+    s->param = (PeParamPermit){instance, p->version, p->config.motor, true};
     s->mode = PE_SLEEP;
     return PE_OK;
+}
+
+bool CtrlSw_ParamValid(const PeDrive *s, const PeDriveParam *p)
+{
+    return s && p && s->param.valid && s->instance && p->version &&
+           s->param.instance == s->instance && s->param.motor == p->config.motor &&
+           s->param.version == p->version && p->derived_version == p->version;
 }
 
 static void change_mode(PeDrive *s, PeDriveMode mode, uint32_t now)
@@ -41,29 +51,35 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
         else if (in->dc[j] >= c->dc_high) faults |= PE_F_OVER;
     }
     if (in->valid_mask != 63) faults |= PE_F_SENSOR;
-    for (int i = 0; i < 6; ++i) {
-        const uint16_t bit = (uint16_t)(1U << i);
-        const float amp = fabsf(in->phase.x[i]);
-        const bool valid = in->present && (in->valid_mask & bit) &&
-                           in->identity[i] == i && isfinite(amp);
-        if (!valid) {
-            faults |= PE_F_SENSOR;
-            s->bad_phase |= bit;
+    const bool calibrating = !in->offsets_ok &&
+        (s->mode == PE_SLEEP || s->mode == PE_INIT || s->mode == PE_CALIB);
+    /* 同一桥共用采样时刻，故障位和计时器仍按 ABC、UVW 六相独立维护。 */
+    for (unsigned j = 0; j < 2; ++j) {
+        for (unsigned k = 0; k < 3; ++k) {
+            const unsigned i = 3U*j + k;
+            const uint16_t bit = (uint16_t)(1U << i);
+            const float amp = fabsf(in->phase.x[i]);
+            const bool valid = in->present && (in->valid_mask & bit) &&
+                               in->identity[i] == i && isfinite(amp);
+            if (!valid) {
+                faults |= PE_F_SENSOR;
+                s->bad_phase |= bit;
+            }
+            /* 未校正的电流不累计过流或恢复证据。 */
+            if (calibrating) {
+                *healthy = false;
+                continue;
+            }
+            const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[j],
+                valid && amp >= c->sustained, valid && amp < c->release, true, true,
+                false, valid && amp >= c->instant};
+            pe_fault_confirm(&s->phase[i], sample, c->on_us, c->off_us);
+            if (s->phase[i].confirmed) {
+                faults |= PE_F_PHASE;
+                s->over_phase |= bit;
+            }
+            *healthy &= s->phase[i].release_ok;
         }
-        /* 启动校零期间只检查通道有效性，未校正的电流不累计过流或恢复证据。 */
-        if (!in->offsets_ok && (s->mode == PE_SLEEP || s->mode == PE_INIT || s->mode == PE_CALIB)) {
-            *healthy = false;
-            continue;
-        }
-        const PeEvidence sample = {valid ? PE_NEW : PE_BREAK, in->time.sample_us[i/3],
-            valid && amp >= c->sustained, valid && amp < c->release, true, true,
-            false, valid && amp >= c->instant};
-        pe_fault_confirm(&s->phase[i], sample, c->on_us, c->off_us);
-        if (s->phase[i].confirmed) {
-            faults |= PE_F_PHASE;
-            s->over_phase |= bit;
-        }
-        *healthy &= s->phase[i].release_ok;
     }
     if (!in->position_valid || !in->present ||
         !MotionFbk_Upd(&s->motion, p, in->mechanical, in->time.position_us, motion)) {
@@ -206,18 +222,31 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
     if (out->faults) change_mode(s, PE_FAILURE, now);
 }
 
-PeStatus CtrlSw_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                     bool speed_due, PeDriveOutput *out)
+static PeStatus execute_control(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                                bool speed_due, PeDriveOutput *out, bool prepared)
 {
+    static const PeDriveOutput empty = {0};
     if (!out) return PE_INVALID;
-    *out = (PeDriveOutput){0};
+    *out = empty;
     if (!s || !p || !in || !s->instance || !p->version) return PE_INVALID;
     const float old_rpm = s->motion.rpm.value;
     const bool healthy = CtrlSw_Check(s, p, in, out);
     CtrlSw_State(s, p, in, healthy, out);
-    MtrCtrl_Exec(s, p, in, speed_due, old_rpm, out);
+    MtrCtrl_Run(s, p, in, speed_due, old_rpm, out, prepared);
     CtrlSw_Latch(s, in, out);
     return PE_OK;
+}
+
+PeStatus CtrlSw_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                     bool speed_due, PeDriveOutput *out)
+{
+    return execute_control(s, p, in, speed_due, out, false);
+}
+
+PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                           bool speed_due, PeDriveOutput *out)
+{
+    return execute_control(s, p, in, speed_due, out, true);
 }
 
 bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeDriveOutput *out)
@@ -230,6 +259,7 @@ bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeD
 void CtrlSw_State(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                   bool healthy, PeDriveOutput *out)
 {
+    if (!CtrlSw_ParamValid(s, p)) out->faults |= PE_F_CONFIG;
     update_state(s, &p->config, in, healthy, out);
     out->faults |= s->latched;
 }

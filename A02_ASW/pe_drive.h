@@ -39,6 +39,12 @@ typedef struct {
     PeAxes integral;
     bool previous, unresolved;
 } PeCurrentState;
+/* 单写者发布。实例、电机、配置版与派生版必须同时匹配。 */
+typedef struct {
+    uint32_t instance, version;
+    MtrId_t motor;
+    bool valid;
+} PeParamPermit;
 typedef struct {
     uint32_t instance, entered_us, latched, first_cause, first_event;
     PeDriveMode mode;
@@ -51,6 +57,7 @@ typedef struct {
     PeSpeed speed;
     PeCurrentState current;
     bool published;
+    PeParamPermit param;
 } PeDrive;
 typedef struct {
     PeActuation request;
@@ -68,6 +75,7 @@ typedef struct {
 /* 单写者。指针非空，输入、状态与输出区不重叠。时间戳同一微秒时基。
  * 仅在零初始化或已获准的完整重建时调用 Init。正常复位通过 Exec。 */
 PeStatus CtrlSw_Init(PeDrive *state, uint32_t instance, const PeDriveParam *p);
+bool CtrlSw_ParamValid(const PeDrive *state, const PeDriveParam *p);
 PeStatus CtrlSw_Exec(PeDrive *state, const PeDriveParam *p, const PeDriveInput *in,
                      bool speed_due, PeDriveOutput *out);
 bool MotionFbk_Upd(PeMotionState *state, const PeDriveParam *p, float mechanical,
