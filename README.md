@@ -2,7 +2,7 @@
 
 面向电机驱动和数字电源的电力电子控制开发平台。用同一份 C99 控制算法运行 PC 闭环示例，并通过 Simulink C Caller 复用该算法。
 
-公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM、Trip Zone 和 PWM ISR 耗时统计。当前仅做离线检查，功率引脚保持隔离。
+公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM 和 Trip Zone。当前仅做离线检查，功率引脚保持隔离。
 
 ## 第一次运行
 
@@ -63,7 +63,7 @@ open_system(libraryFile);
 在 Windows 上准备 MATLAB R2025b、Simulink、Simscape、Simscape Electrical、PowerShell 7 和 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
 
 1. 打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)，工程自动打开固定顶层 [PeDualHarness.slx](A06_Simulation/Simulink/PeDualHarness.slx)。加载时由 [BuildPeDrive.ps1](A09_Tools/BuildPeDrive.ps1) 增量构建 控制器静态库和参数导出工具。首次运行时 Simulink 使用已配置的 MSVC 编译 C Caller 仿真目标。
-2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m。仿真以 F28335 的原始码入口与时序为基准，共 2,603 拍。前 120 ms 等待自检，随后 1,000 拍采集八路电流零偏，校零完成并进入待机后由主机发送启动沿，记录 400 拍受理结果。
+2. 在 Simulink 点击 **运行**。默认使用第一台电机，空载、转矩给定 1.2 N·m。仿真以 F28335 的原始码入口与时序为基准，共 2,603 拍。前 120 ms 等待自检，随后 1,000 拍采集八路电流零偏，校零完成并进入待机后由主机发送启动沿，记录 400 拍 PWM 许可及电机响应。
    打开 `Controller → PWM ISR` 可见唯一的 C Caller。PWM 事件每 100 μs 调用一次 [pe_sim_pwm_isr](A06_Simulation/Simulink/pe_sim_isr.c)，速度环分频和四轴电流控制都在 C 中执行。`Controller → Observation` 内的示波器显示转速、转矩、电流、积分、ADC 换算结果、零偏、旋变状态与事件标志。
 3. 停仿后双击顶层 `Plant`，在“逆变器模式”中选择 `Switching` 或 `Average`，确认后按 Ctrl+U 更新模型，再运行。两座逆变器同步切换，重新初始化电路。打开 [PeDualPlant.slx](A06_Simulation/Simulink/PeDualPlant.slx) 可查看两种桥路共用的传感器、[电机元件](A06_Simulation/Simulink/PeDualPmsm.ssc)和转轴。
 
@@ -72,13 +72,13 @@ open_system(libraryFile);
 | `Switching`（默认） | 理想半导体开关与反并联二极管，10 kHz 同步三角载波，互补门极死区 2 μs | 0.25 μs，每周期 400 步 |
 | `Average` | 默认与开关模型共用原始码及校零流程，按装载后的占空比驱动 | 5 μs，每周期 20 步 |
 
-两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，板端 RAM 工程仍固定禁用。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
+两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。第 7 路控制量 `PWM_PERMIT` 表示本拍软件许可。Plant 的 `PwmPermit` 为零时当拍封锁十二路门极，重新许可要等新命令装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，板端 RAM 工程仍固定禁用。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
 
 可在 MATLAB 中按[测点名](A08_Doc/DualThreePhase.md#sim-controller)查看内部信号。每一行对应一个 PWM 事件，事件从 0 开始计数。
 
 ```matlab
 out = sim('PeDualHarness');
-[D,E] = PeDriveDiag(out);   % out.Diag 为 76 列 single，out.Event 为 83 列 uint32
+[D,E] = PeDriveDiag(out);   % out.Diag 为 76 列 single，out.Event 为 79 列 uint32
 E(2200:2205,{'EVENT','MODE','ZERO_COUNT','ZERO_READY','OFFSETS_USED','ACCEPTED'})
 plot(double(E.EVENT),[D.I_REF_MQ D.I_FBK_MQ])
 xlabel('PWM 事件号')

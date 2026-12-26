@@ -16,13 +16,12 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
 {
     if (!t) return PE_INVALID;
     t->busy = false;
-    t->entries = t->completed = t->reentries = t->overruns = 0;
+    t->entries = t->completed = t->reentries = 0;
     t->tbprd = 0;
     t->output = (PeDriveOutput){0};
     t->status = PE_INVALID;
     t->input = (PeDriveInput){0};
-    t->write = NULL;
-    t->nominal_us = t->last_irq_us = t->samples = 0;
+    t->nominal_us = t->samples = 0;
     t->adc_misses = t->spi_errors = 0;
     static const PeTargetAdc empty_adc = {0};
     t->adc = empty_adc;
@@ -31,7 +30,6 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     t->clock_started = false;
     reset_zero(t);
     t->rdc = (PeRdcDiag){0};
-    t->isr = (PeIsrStats){0};
     t->trip_phases = 0;
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
     if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ ||
@@ -73,7 +71,7 @@ PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_
     if (!t || !config || !t->rte.initialized) return PE_INVALID;
     PeDriveRte *r = &t->rte;
     const bool startup = !t->entries && r->drive.mode == PE_SLEEP;
-    if (!stopped || !inhibited || t->busy || !r->pwm.inhibited || r->pwm.accepted ||
+    if (!stopped || !inhibited || t->busy || !r->pwm.inhibited ||
         (!startup && (r->drive.mode != PE_STANDBY || !t->input.inhibited || t->input.command.enable)) ||
         t->trip_phases || r->drive.latched || !CtrlSw_ParamValid(&r->drive, &r->active) ||
         r->cal.status == PE_QUEUED || r->cal.status == PE_READY ||
@@ -90,7 +88,6 @@ PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_
     r->counter = 0;
     r->acquired = r->seen_event = r->speed_due = false;
     r->start_us = now;
-    r->pwm.written = 0;
     t->adc.active = next;
     t->adc.frame = (PeAdcData){0};
     t->input = (PeDriveInput){0};
@@ -153,11 +150,11 @@ static int16_t delta_codes(uint16_t a, uint16_t b)
     return (int16_t)((a + 6144U - b) & 4095U) - 2048;
 }
 
-static uint32_t resolver(PeTarget *t, const PeF28335Raw *raw, bool gap)
+static uint32_t resolver(PeTarget *t, const PeF28335Raw *raw)
 {
     PeRdcDiag *d = &t->rdc;
     const uint16_t code = raw->position_word >> 4;
-    d->fault = gap ? PE_RDC_GAP : 0;
+    d->fault = 0;
     d->delta = 0;
     if (raw->position_status != PE_RDC_OK) {
         ++t->spi_errors;
@@ -167,7 +164,7 @@ static uint32_t resolver(PeTarget *t, const PeF28335Raw *raw, bool gap)
         d->fault |= raw->rdc_fault;
         for (int i = 0; i < 8; ++i)
             if (raw->rdc_fault & (1U << i)) ++d->device_count[i];
-    } else if (d->history && !gap) {
+    } else if (d->history) {
         d->delta = delta_codes(code, d->last_good);
         if (fabsf((float)d->delta * (PE_TAU_F / 4096.0f)) > t->rte.active.config.max_step)
             d->fault |= PE_RDC_JUMP;
@@ -245,17 +242,13 @@ static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
 {
     const PeDriveConfig *c = &t->rte.active.config;
     const uint32_t period = c->period_us;
-    uint32_t faults = 0;
-    /* 使用载波零点为名义时基。实测入口间隔只检查错拍，避免量化抖动进入差分。 */
+    /* 首拍定基，后续按载波名义周期推进。 */
     if (t->clock_started) {
-        const uint32_t elapsed = raw->irq_us - t->last_irq_us;
-        if (elapsed <= period/2U || elapsed >= period + period/2U) faults |= PE_F_DEADLINE;
         t->nominal_us += period;
     } else {
         t->clock_started = true;
         t->nominal_us = raw->irq_us;
     }
-    t->last_irq_us = raw->irq_us;
     const uint32_t now = t->nominal_us;
     PeDriveInput *in = &t->input;
     in->now_us = now;
@@ -266,18 +259,10 @@ static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
     in->time.load_id = event + 1U;
     in->time.center_us[0] = in->time.center_us[1] = in->time.load_us + period/2U;
     in->inhibited = raw->inhibited;
-    if (!raw->inhibited) {
-#if defined(PE_VIRTUAL_IO)
-        /* 已校零且上一拍已受理的虚拟桥才允许处于运行状态。 */
-        if (!simulation || !t->zero.ready || !t->rte.pwm.accepted)
-#endif
-            faults |= PE_F_DRIVER;
-    }
     t->trip_phases |= raw->trip_phases;
     in->trip_mask = bridge_mask(t->trip_phases);
     convert_adc(t, raw);
-    const bool gap = (faults & PE_F_DEADLINE) != 0;
-    faults |= resolver(t, raw, gap);
+    const uint32_t faults = resolver(t, raw);
     const uint32_t zero_faults = calibrate(t, faults);
     /* 离线产品仅有本地禁用命令，没有使能或清锁源。 */
     in->command = (PeDriveCommand){.owner = 1, .valid = true, .sequence = event,
@@ -314,9 +299,8 @@ static PeStatus dispatch(PeTarget *t, uint32_t now, const PeDriveInput *frame,
     }
     t->input.event = event;
     t->input.now_us = now;
-    PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .write = t->write};
+    PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .available_mask = 63};
     if (raw) window.faults = acquire(t, raw, event, simulation);
-    if (window.write) window.available_mask = 63;
     t->status = pe_rte_fast_step(&t->rte, &t->input, &window, &t->output);
     if (t->status == PE_OK) ++t->completed;
     t->busy = false;
@@ -340,47 +324,13 @@ PeStatus pe_target_virtual_step(PeTarget *t, const PeF28335Raw *raw, const PeDri
 }
 #endif
 
-bool pe_target_record_isr(PeTarget *t, uint32_t begin, uint32_t end)
-{
-    PeIsrStats *s = &t->isr;
-    const uint32_t dt = begin - end; /* 自由递减计数，允许跨零一次 */
-    const uint32_t period = t->rte.active.config.period_us;
-    s->last_us = dt;
-    /* 完整 SPI 传输不可能在零个微秒内完成。异常读数中断当前统计窗。 */
-    if (!dt || dt > UINT32_MAX / PE_ISR_WINDOW) {
-        ++s->invalid;
-        s->count = 0;
-        s->sum_us = s->peak_us = 0;
-        return true;
-    }
-    if (!s->measured || dt < s->min_us) s->min_us = dt;
-    if (dt > s->max_us) {
-        s->max_us = dt;
-        s->peak_event = t->input.event;
-    }
-    if (s->measured != UINT32_MAX) ++s->measured;
-    if (dt > s->peak_us) s->peak_us = dt;
-    s->sum_us += dt;
-    if (++s->count == PE_ISR_WINDOW) {
-        s->mean_us = (float)s->sum_us / PE_ISR_WINDOW;
-        s->load_percent = 100.0f * s->mean_us / (float)period;
-        s->window_peak_us = s->peak_us;
-        ++s->windows;
-        s->sum_us = s->peak_us = 0;
-        s->count = 0;
-    }
-    return dt >= period;
-}
-
-void pe_target_finish(PeTarget *t, uint16_t trips, bool overrun)
+void pe_target_finish(PeTarget *t, uint16_t trips)
 {
     t->trip_phases |= trips;
     t->rte.drive.trip_bridge |= bridge_mask(t->trip_phases);
-    if (overrun) ++t->overruns;
-    const uint32_t faults = (trips ? PE_F_TRIP : 0) | (overrun ? PE_F_DEADLINE : 0);
-    if (faults) pe_rte_inhibit(&t->rte, &t->output, faults, t->input.event);
+    if (trips) pe_rte_inhibit(&t->rte, &t->output, PE_F_TRIP, t->input.event);
     PeZero *z = &t->zero;
-    if (!z->ready && (faults || t->output.faults) && z->count)
+    if (!z->ready && t->output.faults && z->count)
         z->reason |= PE_ZERO_INTERRUPTED;
     if (z->pending) {
         z->pending = false;

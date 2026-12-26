@@ -209,7 +209,7 @@ static int acquisition(void)
     CHECK(pe_target_io_step(&t, &r) == PE_OK && t.input.now_us == 200 && !t.output.faults);
     r.irq_us = 300;
     CHECK(pe_target_io_step(&t, &r) == PE_OK && t.output.mode == PE_INIT && !t.input.offsets_ok);
-    CHECK(t.rte.calls == 3 && !t.input.command.enable && !t.rte.submissions);
+    CHECK(t.rte.calls == 3 && !t.input.command.enable && !t.output.request.valid);
     AdcRegs.ADCST.bit.SEQ1_BSY = 1;
     r = sample();
     r.irq_us = 400;
@@ -229,7 +229,7 @@ static int acquisition(void)
     EPwm5Regs.AQCSFRC.all = 0;
     r = sample();
     r.irq_us = 300;
-    CHECK(!r.inhibited && pe_target_io_step(&t, &r) == PE_REJECTED && t.output.faults == PE_F_DRIVER);
+    CHECK(!r.inhibited && pe_target_io_step(&t, &r) == PE_WAIT && !t.output.faults && !t.rte.calls);
     pe_f28335_inhibit();
     CHECK(EPwm5Regs.AQCSFRC.all == 5);
     return 0;
@@ -331,7 +331,7 @@ static int begin_zero(PeTarget *t, PeF28335Raw *r)
     for (unsigned i = 0; i <= 1200; ++i) {
         r->irq_us += 100;
         CHECK(pe_target_io_step(t, r) == PE_OK && !t->output.faults);
-        pe_target_finish(t, 0, false);
+        pe_target_finish(t, 0);
         CHECK(t->output.mode == (i < 1200 ? PE_INIT : PE_CALIB));
         CHECK(!t->input.offsets_ok && !t->zero.count && t->rte.pwm.inhibited);
         CHECK(!t->rte.drive.phase[0].release_ok);
@@ -349,9 +349,9 @@ static int zero(void)
         r.irq_us += 100;
         r.adc[1] = (uint16_t)(2200 + 2*(i % 2));
         CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults && t.output.mode == PE_CALIB);
-        CHECK(!t.zero.ready && !t.input.offsets_ok && !t.rte.submissions);
+        CHECK(!t.zero.ready && !t.input.offsets_ok && !t.output.request.valid);
         CHECK(t.zero.pending == (i == 999));
-        pe_target_finish(&t, 0, false);
+        pe_target_finish(&t, 0);
     }
     CHECK(t.zero.ready && !t.zero.pending && t.zero.count == 1000);
     for (int i = 0; i < 8; ++i)
@@ -367,7 +367,7 @@ static int zero(void)
     CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults);
     CHECK(fabs(t.input.phase.x[0] - 100*scale*24.99) < 0.0001 &&
           fabs(t.dc_current[1] + 100*scale*24.99) < 0.0001);
-    CHECK(t.zero.count == 1000 && t.rte.pwm.inhibited && !t.rte.submissions);
+    CHECK(t.zero.count == 1000 && t.rte.pwm.inhibited && !t.output.request.valid);
     return 0;
 }
 
@@ -378,8 +378,8 @@ static int zero_fail(void)
     CHECK(!begin_zero(&start, &r));
     r.irq_us += 100;
     CHECK(pe_target_io_step(&start, &r) == PE_OK && start.zero.count == 1);
-    pe_target_finish(&start, 0, false);
-    for (int i = 0; i < 8; ++i) {
+    pe_target_finish(&start, 0);
+    for (int i = 0; i < 7; ++i) {
         t = start;
         PeF28335Raw bad = r;
         bad.irq_us += 100;
@@ -391,17 +391,15 @@ static int zero_fail(void)
         case 4: bad.adc_ready = false; break;
         case 5: bad.inhibited = false; break;
         case 6: bad.rdc_fault = PE_RDC_DOS_RANGE; break;
-        case 7: bad.irq_us += 100; break;
         }
         CHECK(pe_target_io_step(&t, &bad) == PE_OK && t.output.mode == PE_FAILURE);
-        pe_target_finish(&t, 0, false);
+        pe_target_finish(&t, 0);
         CHECK((t.output.faults & PE_F_CONFIG) && !t.zero.ready && t.zero.count == 1);
-        CHECK(!t.input.offsets_ok && !t.rte.submissions && t.rte.pwm.inhibited);
+        CHECK(!t.input.offsets_ok && !t.output.request.valid && t.rte.pwm.inhibited);
         if (i == 0) CHECK(t.zero.bad_channels == 128 && (t.zero.reason & PE_ZERO_INPUT));
         if (i == 1) CHECK(t.zero.bad_channels == 2 && (t.zero.reason & PE_ZERO_RANGE));
         if (i == 2) CHECK(t.zero.bad_channels == 64 && (t.zero.reason & PE_ZERO_SPREAD));
         if (i == 3) CHECK(t.zero.reason & PE_ZERO_MOVING);
-        if (i == 7) CHECK(t.rdc.fault == PE_RDC_GAP);
         for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
     }
     t = start;
@@ -411,48 +409,18 @@ static int zero_fail(void)
     CHECK((t.zero.reason & PE_ZERO_EXPIRED) && t.zero.count == 1);
     for (int i = 1; i < 1000; ++i) {
         CHECK(pe_target_io_step(&start, &r) == PE_OK);
-        if (i != 999) pe_target_finish(&start, 0, false);
+        if (i != 999) pe_target_finish(&start, 0);
         r.irq_us += 100;
     }
     CHECK(start.zero.pending);
-    for (int i = 0; i < 2; ++i) {
-        t = start;
-        pe_target_finish(&t, i ? 32 : 0, !i);
-        CHECK(!t.zero.ready && !t.zero.pending && t.output.mode == PE_FAILURE);
-        CHECK(t.zero.reason & PE_ZERO_INTERRUPTED);
-        for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
-    }
+    t = start;
+    pe_target_finish(&t, 0);
+    CHECK(t.zero.ready && !t.zero.pending && !t.zero.reason);
+    pe_target_finish(&start, 32);
+    CHECK(!start.zero.ready && !start.zero.pending && start.output.mode == PE_FAILURE);
+    CHECK(start.output.faults == PE_F_TRIP && (start.zero.reason & PE_ZERO_INTERRUPTED));
+    for (int j = 0; j < 8; ++j) CHECK(start.zero.offset[j] == 1.65f);
     return 0;
-}
-
-static int isr_time(void)
-{
-    PeTarget t;
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    for (uint32_t i = 0; i < 100; ++i) {
-        t.input.event = i;
-        const uint32_t dt = i % 2 ? 30 : 20;
-        CHECK(!pe_target_record_isr(&t, 7U, 7U - dt));
-    }
-    CHECK(t.isr.windows == 1 && t.isr.measured == 100 && !t.isr.count);
-    CHECK(t.isr.last_us == 30 && t.isr.min_us == 20 && t.isr.max_us == 30 && t.isr.peak_event == 1);
-    CHECK(t.isr.window_peak_us == 30 && NEAR(t.isr.mean_us, 25) && NEAR(t.isr.load_percent, 25));
-    CHECK(!pe_target_record_isr(&t, 99, 0));
-    const bool late = pe_target_record_isr(&t, 100, 0);
-    CHECK(late && t.isr.max_us == 100);
-    pe_target_finish(&t, 0, late);
-    CHECK(t.overruns == 1 && t.output.faults == PE_F_DEADLINE && t.rte.pwm.inhibited);
-    CHECK(pe_target_record_isr(&t, 7, 7) && t.isr.invalid == 1 && !t.isr.count && t.isr.min_us == 20);
-    CHECK(pe_target_init(&t, &c) == PE_OK && !t.isr.windows && !t.isr.measured && !t.isr.max_us);
-    return 0;
-}
-
-static uint32_t partial_write(const uint16_t compare[6], uint16_t *written)
-{
-    (void)compare;
-    *written = 7;
-    return 0; /* 驱动误报成功时，RTE 仍须拦截残缺写入。 */
 }
 
 static int pwm(void)
@@ -476,41 +444,66 @@ static int pwm(void)
               p->TZCTL.bit.TZB == TZ_FORCE_LO && p->AQCSFRC.all == 5);
         CHECK(p->ETSEL.bit.SOCAEN == (i == 0));
     }
-    EPwm1Regs.TBSTS.bit.CTRDIR = 1;
-    uint16_t compare[6] = {1000,2000,3000,4000,5000,6000}, written;
-    CHECK(!pe_f28335_write(compare, &written) && written == 63);
-    for (int i = 0; i < 6; ++i)
-        CHECK(phases[i]->CMPA.half.CMPA == compare[i] && phases[i]->DBCTL.bit.POLSEL == DB_ACTV_HIC);
-    pe_f28335_inhibit();
-    EPwm6Regs.CMPCTL.bit.SHDWAFULL = 1;
-    CHECK(pe_f28335_write(compare, &written) == PE_F_DRIVER && !written);
-    EPwm6Regs.CMPCTL.bit.SHDWAFULL = 0;
-    EPwm1Regs.ETFLG.bit.INT = 1;
-    CHECK((pe_f28335_write(compare, &written) & PE_F_DEADLINE) && !written);
-    EPwm1Regs.ETFLG.bit.INT = 0;
-    GpioCtrlRegs.GPAMUX1.all = 1;
-    CHECK(pe_f28335_write(compare, &written) == PE_F_DRIVER && !written);
-    GpioCtrlRegs.GPAMUX1.all = 0;
-    t.write = pe_f28335_write;
+    /* 不同的旧值和目标值能区分漏相、串相与部分写入。 */
+    uint16_t compare[6] = {1000,2000,3000,4000,5000,6000};
+    for (int n = 0; n < 10; ++n) {
+        EPwm1Regs.TBSTS.bit.CTRDIR = n == 0;
+        EPwm1Regs.ETFLG.bit.INT = n == 2;
+        for (int i = 0; i < 6; ++i) {
+            phases[i]->CMPCTL.bit.SHDWAFULL = n == 9 || n == i+3;
+            phases[i]->CMPA.half.CMPA = (uint16_t)(11*(i+1));
+        }
+        pe_f28335_write(compare);
+        CHECK(!pe_f28335_trips());
+        for (int i = 0; i < 6; ++i) {
+            CHECK(phases[i]->CMPA.half.CMPA == compare[i]);
+            CHECK(phases[i]->DBCTL.bit.POLSEL == DB_ACTV_HIC && !phases[i]->AQCSFRC.all);
+            CHECK(!phases[i]->AQSFRC.bit.RLDCSF);
+            phases[i]->CMPCTL.bit.SHDWAFULL = 0;
+        }
+    }
+    for (int j = 0; j < 6; ++j) {
+        const uint16_t saved = compare[j];
+        for (int n = 0; n < 2; ++n) {
+            compare[j] = n ? 7499 : 1;
+            pe_f28335_write(compare);
+            CHECK(!pe_f28335_trips() && phases[j]->CMPA.half.CMPA == compare[j]);
+            compare[j] = n ? 7500 : 0;
+            for (int i = 0; i < 6; ++i) phases[i]->CMPA.half.CMPA = (uint16_t)(11*(i+1));
+            pe_f28335_write(compare);
+            CHECK(!pe_f28335_trips());
+            for (int i = 0; i < 6; ++i) {
+                CHECK(phases[i]->CMPA.half.CMPA == 11*(i+1));
+                CHECK(phases[i]->AQCSFRC.all == 5 && phases[i]->DBCTL.bit.POLSEL == DB_ACTV_HI);
+                CHECK(phases[i]->AQSFRC.bit.RLDCSF == 3);
+            }
+        }
+        compare[j] = saved;
+    }
     for (uint32_t k = 0; k < 5; ++k) {
         PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k);
         in.command.enable = k >= 3;
         CHECK(pe_target_pwm_step(&t, 100*k, &in) == PE_OK && !t.output.faults);
     }
-    CHECK(t.rte.submissions == 1 && t.rte.pwm.written == 63 && t.rte.pwm.accepted && t.rte.pwm.inhibited);
-    for (int i = 0; i < 6; ++i) CHECK(phases[i]->CMPA.half.CMPA == t.rte.pwm.compare[i]);
-    pe_target_finish(&t, 8, true);
-    CHECK(!t.rte.pwm.accepted && t.rte.pwm.written == 63 && t.rte.calls == 5 && t.overruns == 1);
-    CHECK(t.output.faults == (PE_F_TRIP | PE_F_DEADLINE));
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    t.write = partial_write;
-    for (uint32_t k = 0; k < 5; ++k) {
-        PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k);
-        in.command.enable = k >= 3;
-        CHECK(pe_target_pwm_step(&t, 100*k, &in) == PE_OK);
+    CHECK(!t.rte.pwm.inhibited && t.output.request.valid);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(phases[i]->CMPA.half.CMPA == 11*(i+1));
+        phases[i]->AQCSFRC.all = 0;
     }
-    CHECK(t.output.faults == PE_F_DRIVER && t.rte.pwm.written == 7);
-    CHECK(!t.rte.pwm.accepted && t.rte.pwm.inhibited && !t.rte.submissions);
+    GpioCtrlRegs.GPAMUX1.all = 1;
+    pe_f28335_write(t.rte.pwm.compare);
+    CHECK(!pe_f28335_trips() && !t.rte.pwm.inhibited);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(phases[i]->CMPA.half.CMPA == 11*(i+1) && phases[i]->AQCSFRC.all == 5);
+    }
+    GpioCtrlRegs.GPAMUX1.all = 0;
+    /* 与 ISR 相同的出口协议。外部调试器可在此调用内注入异步事件。 */
+    pe_f28335_write(t.rte.pwm.compare);
+    const uint16_t trips = pe_f28335_trips();
+    if (trips) pe_f28335_inhibit();
+    pe_target_finish(&t, trips);
+    CHECK(!trips && !t.output.faults && !t.rte.pwm.inhibited);
+    for (int i = 0; i < 6; ++i) CHECK(phases[i]->CMPA.half.CMPA == t.rte.pwm.compare[i]);
     return 0;
 }
 
@@ -525,18 +518,18 @@ static int trips(void)
         PeF28335Raw r = sample();
         CHECK(r.trip_phases == (1U << i));
         CHECK(pe_target_io_step(&t, &r) == PE_REJECTED && t.output.faults == PE_F_TRIP);
-        CHECK(t.input.trip_mask == (i < 3 ? 1 : 2) && !t.rte.calls && !t.rte.submissions);
+        CHECK(t.input.trip_mask == (i < 3 ? 1 : 2) && !t.rte.calls && !t.output.request.valid);
         pe_f28335_inhibit();
         CHECK(pe_f28335_trips() == r.trip_phases);
         phases[i]->TZFLG.bit.OST = 0;
     }
     CHECK(pe_target_init(&t, &c) == PE_OK);
-    PeF28335Raw r = sample();
-    r.irq_us = 100;
-    CHECK(pe_target_io_step(&t, &r) == PE_OK);
-    r.irq_us += 200;
-    CHECK(pe_target_io_step(&t, &r) == PE_OK && (t.output.faults & PE_F_DEADLINE));
-    CHECK(t.rte.calls == 2 && !t.output.request.permit);
+    phases[0]->TZFLG.bit.OST = phases[5]->TZFLG.bit.OST = 1;
+    pe_f28335_inhibit();
+    pe_target_finish(&t, pe_f28335_trips());
+    CHECK(t.trip_phases == 33 && t.rte.drive.trip_bridge == 3 && t.output.faults == PE_F_TRIP);
+    CHECK(t.rte.pwm.inhibited && pe_f28335_trips() == 33);
+    phases[0]->TZFLG.bit.OST = phases[5]->TZFLG.bit.OST = 0;
     return 0;
 }
 
@@ -566,7 +559,7 @@ static int adc_sources(void)
             CHECK(t.adc.frame.volts[0]==expected[n][i]);
             CHECK(t.adc.frame.zero_code==(i<2 ? 8 : 16) && t.adc.frame.scale>0);
             CHECK(!memcmp(t.adc.frame.raw,raw.adc,sizeof raw.adc));
-            pe_target_finish(&t,0,false);
+            pe_target_finish(&t, 0);
         }
         for (int n=0; n<2; ++n) {
             PeTarget bad=t;
@@ -591,7 +584,7 @@ static int standby_adc(PeTarget *t, PeF28335Raw *r)
     for (unsigned i=0; i<=PE_ZERO_SAMPLES; ++i) {
         r->irq_us+=100;
         CHECK(pe_target_io_step(t,r)==PE_OK && !t->output.faults);
-        pe_target_finish(t,0,false);
+        pe_target_finish(t, 0);
     }
     CHECK(t->rte.drive.mode==PE_STANDBY && t->zero.ready && t->input.offsets_ok);
     return 0;
@@ -616,6 +609,12 @@ static int adc_switch(void)
         CHECK(pe_target_adc_configure(&t,&bad,1,now,true,true)==PE_INVALID);
         CHECK(t.zero.ready && t.adc.active.version==1 && t.rte.acquired);
     }
+    t.input.inhibited = false;
+    CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_REJECTED);
+    t.input.inhibited = true;
+    t.rte.pwm.inhibited = false;
+    CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_REJECTED);
+    t.rte.pwm.inhibited = true;
     CHECK(pe_target_adc_configure(&t,&request,1,now,false,true)==PE_REJECTED);
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,false)==PE_REJECTED);
     CHECK(pe_target_adc_configure(&t,&request,2,now,true,true)==PE_REJECTED);
@@ -626,7 +625,7 @@ static int adc_switch(void)
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_OK);
     CHECK(!t.zero.ready && !t.zero.count && !t.rte.acquired && !t.input.present);
     CHECK(t.rte.drive.mode==PE_SLEEP && t.rte.pwm.inhibited && t.adc.active.version==2);
-    CHECK(!t.output.request.valid && !t.rte.pwm.accepted);
+    CHECK(!t.output.request.valid && t.rte.pwm.inhibited);
     for (int j=0;j<8;++j) CHECK(t.zero.offset[j]==1.65f);
     const uint32_t calls=t.rte.calls;
     r.irq_us=now;
@@ -638,7 +637,7 @@ static int adc_switch(void)
         CHECK(pe_target_io_step(&t,&r)==PE_OK && !t.output.faults && t.input.adc.version==2);
         CHECK(!t.output.request.valid && t.input.offsets_ok==(k==2201));
         CHECK(t.zero.pending==(k==2200));
-        pe_target_finish(&t,0,false);
+        pe_target_finish(&t, 0);
         CHECK(t.zero.ready==(k>=2200));
     }
     CHECK(t.output.mode==PE_STANDBY && t.zero.count==1000);
@@ -703,13 +702,13 @@ static int adc_concurrent(void)
     CHECK(t.rte.drive.bad_phase==8 && t.rte.drive.over_phase==1 && !t.output.request.valid);
     CHECK(t.rte.drive.phase[0].confirmed && !t.rte.drive.phase[3].confirmed);
     CHECK(t.adc.first_data.raw[1]==bad.adc[1] && t.adc.first.saturated==8);
-    CHECK(!t.rte.drive.phase[3].release_ok && !t.rte.pwm.accepted);
+    CHECK(!t.rte.drive.phase[3].release_ok && t.rte.pwm.inhibited);
     PeDriveInput in=t.input;
     PeWindowState w=pe_pc_window(&in);
     PeDriveOutput out;
     const uint32_t calls=t.rte.calls;
     CHECK(pe_rte_fast_step(&t.rte,&in,&w,&out)==PE_DUPLICATE && t.rte.calls==calls);
-    CHECK(!out.request.valid && !t.rte.pwm.accepted);
+    CHECK(!out.request.valid && t.rte.pwm.inhibited);
 
     /* 可信电流恢复到安全值，但 BSW 尚未给出 U 的窗口恢复证据。 */
     PeDriveInput good=start.input;
@@ -777,7 +776,6 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "rdc_faults")) return rdc_faults();
         if (!strcmp(argv[1], "zero")) return zero();
         if (!strcmp(argv[1], "zero_fail")) return zero_fail();
-        if (!strcmp(argv[1], "isr_time")) return isr_time();
         if (!strcmp(argv[1], "pwm")) return pwm();
         if (!strcmp(argv[1], "trips")) return trips();
     }

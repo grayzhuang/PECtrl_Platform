@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+#include <string.h>
 #include "pe_target.h"
 #include "pe_drive_pc.h"
 #include "pe_services_internal.h"
@@ -82,7 +83,7 @@ static int wait_and_trip(void)
     }
     CHECK(pe_target_pwm_step(&t, 5000, NULL) == PE_REJECTED);
     CHECK(t.entries == 51 && !t.completed && t.output.faults == PE_F_FRAME);
-    CHECK(t.rte.drive.first_event == 50 && !t.rte.calls && !t.rte.submissions);
+    CHECK(t.rte.drive.first_event == 50 && !t.rte.calls && t.rte.pwm.inhibited);
     CHECK(pe_target_init(&t, &c) == PE_OK);
     PeDriveInput in = {.instance = 1, .version = 1, .service_released = true, .trip_mask = 2};
     CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
@@ -113,12 +114,12 @@ static int dispatch(void)
         in.command.enable = k >= 3;
         CHECK(pe_target_pwm_step(&t, k*100, &in) == PE_OK);
         CHECK(t.entries == k+1 && t.completed == k+1 && t.rte.calls == k+1 && !t.busy);
-        CHECK(!t.rte.submissions && !t.rte.pwm.written && !t.rte.pwm.accepted && t.rte.pwm.inhibited);
-        if (k < 4) CHECK(!t.output.faults && !t.output.request.permit);
+        CHECK(t.rte.pwm.inhibited==(k<4) && !t.output.faults);
+        CHECK(t.output.request.permit==(k==4));
     }
-    /* 注入完整帧并申请发波。保留计算结果，零可写通道必须整组拒绝。 */
-    CHECK(t.output.request.permit && t.output.faults == PE_F_DRIVER);
-    CHECK(t.output.mode == PE_FAILURE && t.rte.drive.first_event == 4);
+    CHECK(t.output.mode==PE_RUN && !t.rte.drive.first_cause);
+    const uint16_t expected[6]={3750,5049,2451,4875,4875,2625};
+    CHECK(!memcmp(t.rte.pwm.compare,expected,sizeof expected));
     return 0;
 }
 

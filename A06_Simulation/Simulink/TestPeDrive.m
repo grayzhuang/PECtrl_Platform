@@ -17,6 +17,7 @@ function folder = TestPeDrive()
     folder = tempname(parent);
     mkdir(folder);
     fprintf('PeDualHarness results %s\n',folder);
+    checkPermitSequence(folder);
     runSpeed(name,bin,folder);
     runRaw(name,bin,folder);
     runAdcModes(name,bin,folder);
@@ -136,7 +137,6 @@ function runSwitching(name,bin,folder)
         p.dropAt = cases(n,6);
         if n==4
             p.boardTiming = true;
-            p.overrunAt = 45;
         end
         in = driveCase(name,p,id);
         in = in.setBlockParameter([name '/Plant'],'BridgeMode','Switching');
@@ -151,7 +151,6 @@ function runSwitching(name,bin,folder)
         phase = result.phase;
         assert(isequal(size(u),[count 11]) && isequal(size(y),[count 19]));
         last = min(count,p.dropAt);
-        if p.overrunAt>=0, last = p.overrunAt; end
         assert(all(isfinite([u y shaft]),'all') && all(y(5:last,7)==1));
         assert(isequal(pwm.time,phase.time) && size(phase.signals.values,2)==6);
         % 取峰值前一个物理子步的电流，过零中断读前半周期的锁存值。
@@ -168,8 +167,7 @@ function runSwitching(name,bin,folder)
         file = fullfile(folder,sprintf('switch%d',n));
         [err,D,E] = checkReplay(bin,id,file,result,p);
         if p.boardTiming
-            assert(E.OVERRUN(46)==1 && E.FAULTS(46)==2^18 && all(y(46:end,7)==0));
-            checkExit(E,46);
+            assert(~any(E.FAULTS) && all(y(5:end,7)==1));
         end
         save([file '.mat'],'u','y','p','shaft','pwm','phase','steps','deadUs','ticks','err','D','E');
         fprintf('switch=%d motor=%d rows=%d steps=%d blanking=%d max_error=%.9g iq=%.6g\n',...
@@ -246,7 +244,7 @@ function runRaw(name,bin,folder)
         [err,D,E] = checkReplay(bin,1,file,out,p);
         assert(height(E)==p.count && all(E.MODE(1:1200)==2) && E.MODE(1201)==3);
         assert(~any(E.SELF_TEST(1:1200)) && E.SELF_TEST(1201)==1);
-        assert(~any(E.ACCEPTED(1:min(height(E),2203))) && ~any(E.WRITTEN(1:min(height(E),2203))));
+        assert(~any(y(1:min(height(E),2203),7)));
         last = min(2200,height(E));
         if k>0, last = min(last,k); end
         assert(~any(E.ZERO_COUNT(1:1201)) && all(E.ZERO_COUNT(1202:last)==(1:last-1201).'));
@@ -260,7 +258,7 @@ function runRaw(name,bin,folder)
                 'ADC_I_U','ADC_I_V','ADC_I_W','ADC_I_DC1','ADC_I_DC2'}}))<1e-4);
         end
         if n==1
-            assert(~any(E.FAULTS) && all(E.ACCEPTED(2204:end)) && E.SUBMISSIONS(end)==400);
+            assert(~any(E.FAULTS) && all(y(2204:end,7)==1));
             assert(~any(E.UNRESOLVED) && all(E.PHASE_VALID==63 & E.IDC_VALID==3 & E.BUS_VALID==3));
             assert(any(diff(E.RDC_WORD)~=0) && all(E.POSITION_VALID==1) && ~any(E.RDC_FLAGS));
             pwm = out.pwm;
@@ -280,8 +278,8 @@ function runRaw(name,bin,folder)
         else
             row = k+1;
             checkAverage(out,p);
-            assert(~any(E.FAULTS(1:k)) && all(E.FAULTS(row:end)~=0) && ~any(E.ACCEPTED(row:end)));
-            if n<=4, assert(E.ACCEPTED(k)==1); end
+            assert(~any(E.FAULTS(1:k)) && all(E.FAULTS(row:end)~=0) && ~any(y(row:end,7)));
+            if n<=4, assert(y(k,7)==1); end
             switch key
                 case 'adcMissAt'
                     assert(~E.ADC_READY(row) && E.ADC_MISSES(row)==1 && bitget(E.FAULTS(row),14));
@@ -299,8 +297,8 @@ function runRaw(name,bin,folder)
             end
             save([file '.mat'],'p','u','y','D','E','shaft','err');
         end
-        fprintf('raw=%s rows=%d zero=%d accepted=%d faults=%d max_error=%.9g\n',...
-            key,height(E),E.ZERO_COUNT(end),sum(E.ACCEPTED),E.FAULTS(end),err);
+        fprintf('raw=%s rows=%d zero=%d faults=%d max_error=%.9g\n',...
+            key,height(E),E.ZERO_COUNT(end),E.FAULTS(end),err);
         clear out
     end
 end
@@ -321,7 +319,7 @@ function runAdcModes(name,bin,folder)
         [err,D,E] = checkReplay(bin,1,file,out,p);
         assert(all(E.ADC_VERSION==2 & E.ADC_MANUAL==mask) && ~any(E.FAULTS));
         assert(E.ZERO_READY(2201) && ~E.OFFSETS_USED(2201) && E.OFFSETS_USED(2202));
-        assert(all(E.ACCEPTED(2204:end)) && ~any(E.ADC_FIRST));
+        assert(all(out.control(2204:end,7)==1) && ~any(E.ADC_FIRST));
         a = double(E{:,cellstr(compose('ADC%d',0:11))});
         zero = a(:,11);
         gain = (a(:,12)-a(:,11))*(3/4095)/2.048;
@@ -396,18 +394,17 @@ function runSpeed(name,bin,folder)
     origins = 10*floor((double(E.EVENT(rows))+1)/10)-1;
     assert(all(E.SPEED_VALID(rows) & E.CMD_VALID(rows)) && isequal(double(E.TORQUE_ORIGIN(rows)),origins));
     assert(isequal(D.TORQUE_READ(rows),D.TORQUE_HOLD(origins+1)) && D.TORQUE_READ(20)~=D.TORQUE_READ(19));
-    assert(E.TRIP_EXIT(32)==1 && E.FAULTS(32)==1 && all(y(32:end,7)==0));
-    checkExit(E,32);
+    checkExit(E,y,32);
     save([file '.mat'],'u','y','shaft','p','D','E','err');
     writetable([E D],[file '.csv']);
     fprintf('speed rows=%d torque[9,19,20]=%.7g %.7g %.7g source[20]=%d exit_trip=%d max_error=%.9g\n',...
         height(E),D.TORQUE_READ([10 20 21]),E.TORQUE_ORIGIN(21),E.EVENT(32),err);
 end
 
-function checkExit(E,i)
-    % 先交付并写入六路，再由退出复核撤权，保留写入证据。
-    assert(E.REQUEST(i)==1 && E.WRITTEN(i)==63 && E.ACCEPTED(i)==0 && ...
-        E.SUBMISSIONS(i)==E.SUBMISSIONS(i-1)+1 && all(E.WRITTEN(i+1:end)==0));
+function checkExit(E,y,i)
+    % 控制已生成请求，出口跳闸当拍立即撤销普通 PWM 许可。
+    assert(y(i-1,7)==1 && E.REQUEST(i)==1 && E.TRIP_EXIT(i)==1);
+    assert(all(E.FAULTS(i:end)==1) && ~any(y(i:end,7)) && ~any(E.REQUEST(i+1:end)));
 end
 
 function [err,D,E] = checkReplay(bin,id,file,out,p)
@@ -422,8 +419,9 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
         assert(isequal(E.EVENT,E.SAMPLE));
     end
     assert(isequal(double(E.ASW_CALLS),k+1) && isequal(double(E.SPEED_DUE),double(mod(k,10)==9)));
-    assert(isequal(double(E.SUBMISSIONS),cumsum(E.WRITTEN==63)) && all(E.LOAD_ID==E.EVENT+1));
-    assert(isequal(double([E.ACCEPTED E.FAULTS E.VERSION E.MODE]),y(:,[7 16:18])));
+    assert(width(D)==76 && width(E)==79 && size(y,2)==19 && all(E.LOAD_ID==E.EVENT+1));
+    assert(all(y(:,7)==0 | y(:,7)==1) && all(~y(:,7) | (E.REQUEST==1 & ~E.FAULTS)));
+    assert(isequal(double([E.FAULTS E.VERSION E.MODE]),y(:,16:18)));
     assert(all(E.CMD_EVENT(E.CMD_VALID==1)==E.EVENT(E.CMD_VALID==1)));
     if ~p.speedMode
         assert(~any(E.SPEED_CALLED | E.SPEED_UPDATED | E.SPEED_VALID));
@@ -436,7 +434,7 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     committed = E.INTEGRATED==1;
     assert(all(isfinite(D{:,:}),'all') && isequal(double(state),y(:,12:15)));
     assert(all(old(1,:)==0) && isequal(old(2:end,:),state(1:end-1,:)));
-    assert((any(committed) || (p.rawIO && ~any(E.ACCEPTED))) && ...
+    assert((any(committed) || (p.rawIO && ~any(E.LOOP_CALLED) && ~any(y(:,7)))) && ...
         isequal(state(committed,:),candidate(committed,:)));
     assert(isequal(double(D{:,{'I_FBK_MD','I_FBK_MQ','I_FBK_DD','I_FBK_DQ'}}),y(:,8:11)));
     period = round(p.T*1e6);
@@ -450,12 +448,12 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     fclose(fid);
     replay = fullfile(bin,'pe_replay.exe');
     if p.rawIO
-        cmd = sprintf('"%s" %d --raw %d %d %d %d %.17g %.17g %d %d %d %d %d %d %.17g %.17g < "%s.txt" > "%s.isr.csv"',...
-            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.overrunAt,p.dc(1),p.dc(2),...
+        cmd = sprintf('"%s" %d --raw %d %d %d %.17g %.17g %d %d %d %d %d %d %.17g %.17g < "%s.txt" > "%s.isr.csv"',...
+            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.dc(1),p.dc(2),...
             p.adcMissAt,p.rdcTimeoutAt,p.rdcFaultAt,p.badZeroAt,p.adcCal,file,file);
     else
-        cmd = sprintf('"%s" %d --isr %d %d %d %d < "%s.txt" > "%s.isr.csv"',...
-            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.overrunAt,file,file);
+        cmd = sprintf('"%s" %d --isr %d %d %d < "%s.txt" > "%s.isr.csv"',...
+            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,file,file);
     end
     [status,log] = system(cmd);
     assert(status==0,'PE:Replay','ISR replay failed %s',log);
@@ -476,7 +474,7 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
             first-1,keys{col},actual(first,col),ref(first,col));
     end
     % 原有转矩工况另走独立的直接 RTE 回放，防止共用服务掩盖适配错误。
-    if p.speedMode || p.boardTiming || p.exitTripAt>=0 || p.overrunAt>=0, return; end
+    if p.speedMode || p.boardTiming || p.exitTripAt>=0, return; end
     cmd = sprintf('"%s" %d < "%s.txt" > "%s.csv"',replay,id,file,file);
     [status,log] = system(cmd);
     assert(status==0,'PE:Replay','PC replay failed %s',log);
@@ -485,6 +483,53 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     err = max(err,max(abs(ref-y),[],'all'));
     assert(isequal(y(:,[7 16:18]),ref(:,[7 16:18])) && err<1e-6,...
         'PE:Mismatch','Replay error %.9g',err);
+end
+
+function checkPermitSequence(folder)
+    % 在临时探针副本上施加七拍独立命令，不改调用者已打开的模型。
+    [~,name] = fileparts(tempname(folder));
+    file = fullfile(folder,[name '.slx']);
+    copyfile(get_param('PePlantProbe','FileName'),file);
+    load_system(file);
+    guard = onCleanup(@() close_system(name,0)); %#ok<NASGU>
+    p = InitPeDrive(1,'Ideal');
+    p.boardTiming = true;
+    d = [0.2 0.3 0.4 0.6 0.7 0.8];
+    y = [d; d; fliplr(d); fliplr(d); fliplr(d); d; fliplr(d)];
+    y(:,7) = [0;1;1;1;0;1;1];
+    t = (0:6)'*p.T;
+    load_system('simulink');
+    in = Simulink.SimulationInput(name);
+    in = in.setVariable('plant',p,'Workspace',name);
+    for j = 1:2
+        key = {'duty','PwmPermit'};
+        block = [name '/' key{j}];
+        pos = get_param(block,'Position');
+        delete_line(name,[key{j} '/1'],sprintf('Plant/%d',j));
+        delete_block(block);
+        variable = ['seq' key{j}];
+        add_block('simulink/Sources/From Workspace',block,'Position',pos,...
+            'VariableName',variable,'SampleTime','plant.T','Interpolate','off',...
+            'OutputAfterFinalValue','Holding final value');
+        add_line(name,[key{j} '/1'],sprintf('Plant/%d',j));
+        if j==1, seq = y(:,1:6); else, seq = y(:,7); end
+        in = in.setVariable(variable,[t seq],'Workspace',name);
+    end
+    % 末值保持到第七个区间结束，覆盖恢复后的死区和十二路首次重新导通。
+    in = in.setModelParameter('FixedStep','auto','StopTime','7*plant.T');
+    held = [y; y(end,:)];
+    plant = [name '/Plant'];
+    avg = sim(in.setBlockParameter(plant,'BridgeMode','Average'));
+    checkAverage(struct('control',held,'averageABC',avg.averageABC,'averageUVW',avg.averageUVW),p);
+    in = in.setBlockParameter(plant,'BridgeMode','Switching');
+    in = in.setBlockParameter(plant,'PwmSteps','400');
+    in = in.setBlockParameter(plant,'DeadTimeUs','1');
+    sw = sim(in);
+    checkPwm(sw.pwm,held,p.T,400,4,true,false);
+    gates = sw.pwm.signals.values(6*400+(1:400),8:19);
+    assert(~any(gates(1:4,:),'all') && all(any(gates,1)),...
+        'PE:Reopen','恢复后须先完成死区，再按已装载的指令建立十二路脉冲。');
+    fprintf('PwmPermit PASS 7 frames, Average and Switching, 12 gates\n');
 end
 
 function checkCircuit(p)
@@ -508,7 +553,7 @@ function checkCircuit(p)
         fprintf('axis=%d current=%.8g A ideal=%.8g A relative=%.6g\n',k,current(2),ideal,relative);
     end
     % 零初值、封锁双桥时，正负载转矩应使空载转子向负方向加速。
-    in = in.setBlockParameter([name '/accepted'],'Value','0');
+    in = in.setBlockParameter([name '/PwmPermit'],'Value','0');
     in = in.setBlockParameter([name '/loadNm'],'Value','0.3');
     r = sim(in);
     assert(abs(r.speed(end)+0.3*p.T/p.inertia)<1e-6,'PE:Load','轴上负载的方向或惯量不符。');

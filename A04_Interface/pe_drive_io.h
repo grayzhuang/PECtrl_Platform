@@ -28,8 +28,6 @@ typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } PeSource;
 #define PE_F_TIMEOUT    (1UL << 14)
 #define PE_F_LINK       (1UL << 15)
 #define PE_F_COMMAND    (1UL << 16)
-#define PE_F_DRIVER     (1UL << 17)
-#define PE_F_DEADLINE   (1UL << 18)
 
 typedef struct {
     uint32_t sequence, time_us;

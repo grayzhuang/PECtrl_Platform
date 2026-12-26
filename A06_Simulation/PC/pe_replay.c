@@ -29,7 +29,7 @@ void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *output, double *
 {
     const PeDriveOutput out = *output;
     for (int i = 0; i < 6; ++i) y[i] = out.request.duty.x[i];
-    y[6] = r->pwm.accepted && out.request.valid;
+    y[6] = !r->pwm.inhibited;
     for (int i = 0; i < 4; ++i) {
         y[7+i] = out.feedback.x[i];
         y[11+i] = r->drive.current.integral.x[i];

@@ -9,8 +9,8 @@
 
 int main(int argc, char **argv)
 {
-    const bool raw = (argc == 13 || argc == 17) && !strcmp(argv[2],"--raw");
-    const bool isr = raw || (argc == 7 && !strcmp(argv[2],"--isr"));
+    const bool raw = (argc == 12 || argc == 16) && !strcmp(argv[2],"--raw");
+    const bool isr = raw || (argc == 6 && !strcmp(argv[2],"--isr"));
     if (argc != 2 && !isr) return 2;
     PeDriveConfig config = ProductConfig_Default();
     if (!strcmp(argv[1],"1")) config.motor = MTR_DTPPMSM_01;
@@ -22,8 +22,8 @@ int main(int argc, char **argv)
     float diag[PE_DIAG_COUNT];
     uint32_t event[PE_EVT_COUNT];
     if (isr) {
-        long values[4];
-        for (int i = 0; i < 4; ++i) {
+        long values[3];
+        for (int i = 0; i < 3; ++i) {
             char *end;
             errno = 0;
             const char *arg = argv[i+3];
@@ -32,14 +32,14 @@ int main(int argc, char **argv)
                 (i < 2 && values[i] != 0 && values[i] != 1)) return 2;
         }
         opt = (PeIsrOptions){.speed_mode=values[0]!=0, .board_timing=values[1]!=0,
-            .exit_trip_at=values[2], .overrun_at=values[3], .raw_io=raw};
+            .exit_trip_at=values[2], .raw_io=raw};
         if (raw) {
             double *channel[] = {&opt.dc[0], &opt.dc[1], &opt.adc_miss_at,
                 &opt.rdc_timeout_at, &opt.rdc_fault_at, &opt.bad_zero_at};
             for (int i = 0; i < 6; ++i) {
                 char *end;
                 errno = 0;
-                const char *arg = argv[i+7];
+                const char *arg = argv[i+6];
                 const double x = strtod(arg,&end);
                 if (arg==end || *end || errno || !isfinite(x) ||
                     (i>=2 && (x < -1 || x != floor(x)))) return 2;
@@ -47,11 +47,11 @@ int main(int argc, char **argv)
             }
         }
         if (pe_target_init(&target,&config) != PE_OK) return 3;
-        if (raw && argc == 17) {
+        if (raw && argc == 16) {
             double adc[4];
             for (int i = 0; i < 4; ++i) {
                 char *end;
-                const char *arg = argv[i+13];
+                const char *arg = argv[i+12];
                 errno = 0;
                 adc[i] = strtod(arg, &end);
                 if (end == arg || *end || errno) return 2;

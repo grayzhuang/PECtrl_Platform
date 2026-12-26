@@ -266,21 +266,22 @@ void pe_f28335_acquire(PeF28335Raw *raw)
             raw->inhibited = false;
 }
 
-uint32_t pe_f28335_write(const uint16_t compare[6], uint16_t *written)
+void pe_f28335_write(const uint16_t compare[6])
 {
-    *written = 0;
-    if (!pins_isolated()) return PE_F_DRIVER;
-    for (int i = 0; i < 6; ++i) {
-        if (pwm[i]->CMPCTL.bit.SHDWAFULL || !compare[i] || compare[i] >= pwm[i]->TBPRD)
-            return PE_F_DRIVER;
+    if (!pins_isolated()) {
+        pe_f28335_inhibit();
+        return;
     }
-    /* 仅在上数半周提交。跨零、部分写入或跳闸都不补写。 */
     for (int i = 0; i < 6; ++i) {
-        if (pe_f28335_trips()) return PE_F_TRIP | PE_F_DRIVER;
-        if (!EPwm1Regs.TBSTS.bit.CTRDIR || EPwm1Regs.ETFLG.bit.INT)
-            return PE_F_DEADLINE | PE_F_DRIVER;
+        if (!compare[i] || compare[i] >= pwm[i]->TBPRD) {
+            pe_f28335_inhibit();
+            return;
+        }
+    }
+    /* 异步跳闸停止后续访问，锁存留给紧邻的 ISR 出口处理。 */
+    for (int i = 0; i < 6; ++i) {
+        if (pe_f28335_trips()) return;
         pwm[i]->CMPA.half.CMPA = compare[i];
-        *written |= (uint16_t)(1U << i);
     }
     /* 仅允许内部波形。比较值与解除连续强制均在零点装载，GPIO 保持隔离。 */
     for (int i = 0; i < 6; ++i) {
@@ -288,7 +289,4 @@ uint32_t pe_f28335_write(const uint16_t compare[6], uint16_t *written)
         pwm[i]->AQSFRC.bit.RLDCSF = 0;
         pwm[i]->AQCSFRC.all = 0;
     }
-    if (pe_f28335_trips()) return PE_F_TRIP | PE_F_DRIVER;
-    if (EPwm1Regs.ETFLG.bit.INT) return PE_F_DEADLINE | PE_F_DRIVER;
-    return 0;
 }

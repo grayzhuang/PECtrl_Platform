@@ -33,7 +33,7 @@ bool pe_f28335_init(uint16_t top);
 void pe_f28335_acquire(PeF28335Raw *raw);
 uint16_t pe_f28335_trips(void);
 void pe_f28335_inhibit(void);
-/* 只写内部影子寄存器。返回故障位，written 记录实际写过的相。 */
-uint32_t pe_f28335_write(const uint16_t compare[6], uint16_t *written);
+/* 六相计数由 ISR 独占。调用后立即检查 OST，跳闸时整组禁止。 */
+void pe_f28335_write(const uint16_t compare[6]);
 
 #endif

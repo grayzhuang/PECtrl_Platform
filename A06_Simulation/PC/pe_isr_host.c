@@ -30,7 +30,7 @@ static void sample_raw(const PeTarget *t, const PeIsrOptions *opt, const double 
 {
     /* 模型零时刻对应第一过零中断，初始锁存值来自静止、无流的前一峰值。 */
     raw->irq_us = (k+1U)*t->rte.active.config.period_us;
-    raw->inhibited = !t->rte.pwm.accepted;
+    raw->inhibited = t->rte.pwm.inhibited;
     raw->position_status = PE_RDC_TIMEOUT;
     if (isfinite(u[6]) && k != opt->rdc_timeout_at) {
         const double turn = u[6] / 6.2831853071795864769;
@@ -64,14 +64,6 @@ static void sample_raw(const PeTarget *t, const PeIsrOptions *opt, const double 
     raw->adc[11] = adc(2.048);
 }
 
-/* 仅表示六路影子比较值写入虚拟窗口。活动值和门极由对象模型按外设事件处理。 */
-static uint32_t virtual_write(const uint16_t compare[6], uint16_t *written)
-{
-    for (int i = 0; i < 6; ++i) if (!compare[i]) return PE_F_DRIVER;
-    *written = 63;
-    return 0;
-}
-
 static void axes(float *dst, PeAxes a)
 {
     memcpy(dst, a.x, sizeof a.x);
@@ -79,7 +71,7 @@ static void axes(float *dst, PeAxes a)
 
 /* 从控制器留存的读点、候选和正式状态取数，不调用算法。掩码与序号保持整数。 */
 static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
-                    uint16_t trips, bool late, float *d, uint32_t *e)
+                    uint16_t trips, float *d, uint32_t *e)
 {
     const PeDriveRte *r = &t->rte;
     const PeDriveInput *in = &t->input;
@@ -124,17 +116,13 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     e[PE_EVT_LIMIT_MASK] = out->control.limited;
     e[PE_EVT_UNRESOLVED] = out->unresolved;
     e[PE_EVT_REQUEST] = out->request.valid;
-    e[PE_EVT_WRITTEN] = r->pwm.written;
-    e[PE_EVT_ACCEPTED] = r->pwm.accepted;
     e[PE_EVT_LOAD_ID] = in->time.load_id;
     e[PE_EVT_ASW_CALLS] = r->calls;
-    e[PE_EVT_SUBMISSIONS] = r->submissions;
     e[PE_EVT_SAMPLE_US] = in->time.sample_us[0];
     e[PE_EVT_POSITION_US] = in->time.position_us;
     e[PE_EVT_LOAD_US] = in->time.load_us;
     e[PE_EVT_CENTER_US] = in->time.center_us[0];
     e[PE_EVT_TRIP_EXIT] = trips;
-    e[PE_EVT_OVERRUN] = late;
     e[PE_EVT_MOTION_READY] = out->motion.ready;
     e[PE_EVT_WAITING] = out->waiting;
     e[PE_EVT_SPEED_MODE] = in->command.source == PE_SPEED;
@@ -211,7 +199,6 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
         in.command.source = PE_TORQUE;
     } else {
         if (!pe_replay_input(&t->rte,k,samples,&in)) return false;
-        in.inhibited = !t->rte.pwm.accepted;
         if (opt->board_timing) {
             const uint32_t period = t->rte.active.config.period_us;
             in.time.sample_us[0] = in.time.sample_us[1] = in.now_us - period/2U;
@@ -221,20 +208,17 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
     }
     if (opt->speed_mode) in.command.source = PE_SPEED;
     /* 工程量入口仅供理想对照，原始码路径由产品服务执行换算与校零。 */
-    t->write = virtual_write;
     const PeStatus status = opt->raw_io ? pe_target_virtual_step(t,&raw,&in.command) :
                                          pe_target_pwm_step(t,in.now_us,&in);
-    t->write = NULL;
     const uint16_t trips = opt->exit_trip_at == k ? 1 : 0;
-    const bool late = opt->overrun_at == k;
-    pe_target_finish(t, trips, late);
+    pe_target_finish(t, trips);
     if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
     pe_replay_output(&t->rte, &t->output, control);
-    /* 影子寄存器在未写入时保留原值，首次写入前为半周期。许可独立撤销。 */
+    /* 原码路径导出量化后的候选值，首次命令前为半周期。Plant 自行装载和封锁。 */
     if (opt->raw_io) {
         for (int i = 0; i < 6; ++i)
             control[i] = (double)t->rte.pwm.compare[i]/t->tbprd;
     }
-    if (Diag && event) observe(t,opt->raw_io ? &raw : NULL,had_offsets,trips,late,Diag,event);
+    if (Diag && event) observe(t,opt->raw_io ? &raw : NULL,had_offsets,trips,Diag,event);
     return true;
 }

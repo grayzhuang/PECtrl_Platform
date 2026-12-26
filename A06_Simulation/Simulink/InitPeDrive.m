@@ -55,7 +55,6 @@ function p = readMotor(bin,id)
     p.speedMode = false;      % 开启后给定单位改为 r/min
     p.target = 1.2;           % 默认外部转矩，N·m
     p.exitTripAt = -1;        % 交接后跳闸的事件号，负值禁用
-    p.overrunAt = -1;         % 退出复核超期的事件号，负值禁用
     p.delayed = false;
     p.meta = m.meta;
     e = m.electrical;

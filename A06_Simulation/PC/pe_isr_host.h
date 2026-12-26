@@ -105,17 +105,13 @@ typedef enum {
     PE_EVT_LIMIT_MASK,
     PE_EVT_UNRESOLVED,
     PE_EVT_REQUEST,
-    PE_EVT_WRITTEN,
-    PE_EVT_ACCEPTED,
     PE_EVT_LOAD_ID,
     PE_EVT_ASW_CALLS,
-    PE_EVT_SUBMISSIONS,
     PE_EVT_SAMPLE_US,
     PE_EVT_POSITION_US,
     PE_EVT_LOAD_US,
     PE_EVT_CENTER_US,
     PE_EVT_TRIP_EXIT,
-    PE_EVT_OVERRUN,
     PE_EVT_MOTION_READY,
     PE_EVT_WAITING,
     PE_EVT_SPEED_MODE,
@@ -173,10 +169,10 @@ typedef enum {
     PE_EVT_COUNT
 } PeEventIndex;
 
-/* 主机事件输入。故障注入作用于交接后的退出复核，-1 表示不注入。 */
+/* 主机事件输入。跳闸注入作用于控制后的退出复核，-1 表示不注入。 */
 typedef struct {
     bool speed_mode, board_timing;
-    double exit_trip_at, overrun_at;
+    double exit_trip_at;
     bool raw_io;
     double dc[2]; /* 理想直流电源电压，V */
     double adc_miss_at, rdc_timeout_at, rdc_fault_at, bad_zero_at;

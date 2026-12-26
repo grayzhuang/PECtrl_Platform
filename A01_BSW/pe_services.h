@@ -38,8 +38,8 @@ typedef struct {
     uint16_t low[2], high[2];
 } PePwmBounds;
 typedef struct {
-    uint16_t top, compare[6], written;
-    bool inhibited, accepted;
+    uint16_t top, compare[6];
+    bool inhibited; /* 普通 PWM 禁止命令，独立于片内强制和跳闸状态 */
     PePwmBounds bounds;
 } PePwm;
 

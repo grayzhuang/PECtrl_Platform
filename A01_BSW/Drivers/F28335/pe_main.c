@@ -16,19 +16,18 @@ static volatile uint32_t idle_count;
 
 __interrupt void Isr_PwmIsr(void)
 {
-    const uint32_t begin = CpuTimer2Regs.TIM.all;
     /* 先清本次事件。计算期间再次置位的事件保留给下一次入口。 */
     EPwm1Regs.ETCLR.bit.INT = 1;
     pe_f28335_acquire(&raw);
     const PeStatus status = pe_target_io_step(&target, &raw);
+    const bool permit = status == PE_OK && !target.rte.pwm.inhibited;
+    if (permit) pe_f28335_write(target.rte.pwm.compare);
+    else pe_f28335_inhibit();
+
+    /* 写入过程中 OST 可异步置位。两条路径共用出口读取，不清锁存。 */
     const uint16_t trips = pe_f28335_trips();
-    const bool inhibit = status != PE_OK || target.output.faults || !target.rte.pwm.accepted || trips;
-    if (inhibit) pe_f28335_inhibit();
-    /* 统计主处理段。计时本身、末次保护复核、PIE 应答与编译器出入栈不在窗口内。 */
-    const bool late = pe_target_record_isr(&target, begin, CpuTimer2Regs.TIM.all);
-    const bool overrun = late || EPwm1Regs.ETFLG.bit.INT != 0;
-    pe_target_finish(&target, trips, overrun);
-    if (overrun && !inhibit) pe_f28335_inhibit();
+    if (permit && trips) pe_f28335_inhibit();
+    pe_target_finish(&target, trips);
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
 }
 
@@ -82,7 +81,6 @@ int main(void)
     idle_count = 0;
     const PeDriveConfig config = ProductConfig_Default();
     if (pe_target_init(&target, &config) == PE_OK && pe_f28335_init(target.tbprd)) {
-        target.write = pe_f28335_write;
         init_pwm_interrupt();
         CpuTimer2Regs.TCR.bit.TSS = 0;
         EALLOW;

@@ -185,7 +185,6 @@ static void latch_fault(PeDriveRte *r, uint32_t cause, uint32_t event)
     r->drive.mode = PE_FAILURE;
     r->drive.edges.low_reset = false;
     r->pwm.inhibited = true;
-    r->pwm.accepted = false;
 }
 
 void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t event)
@@ -197,36 +196,16 @@ void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t 
     out->waiting = false;
 }
 
-/* 先核对整组，目标驱动与主机虚拟提交互斥。超期不顺延到下一事件。 */
-static uint32_t submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *window,
-                       const PeActuation *a)
+/* 形成软件命令。板级 ISR 在控制返回后才访问 ePWM。 */
+static void submit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *window,
+                   const PeActuation *a)
 {
-    PePwm *pwm = &r->pwm;
+    if (a->gate != PE_GATE_PWM || !a->valid || !a->permit) return;
     if (a->instance != r->drive.instance || a->event != in->event ||
-        a->version != r->active.version) return PE_F_DRIVER;
-    if (a->gate == PE_GATE_OFF) return 0;
-    if (window->late) return PE_F_DEADLINE;
-    if (window->available_mask != 63) return PE_F_DRIVER;
-    if (a->gate == PE_GATE_PWM) {
-        if (a->clock != window->clock || a->load_id != window->load_id) return PE_F_DEADLINE;
-        if (!a->valid || !a->permit ||
-            !pe_pwm_compare_prepared(&a->duty, r->active.config.bridge, pwm))
-            return PE_F_DRIVER;
-        if (window->write) {
-            const uint32_t cause = window->write(pwm->compare, &pwm->written);
-            if (cause || pwm->written != 63) return cause | PE_F_DRIVER;
-            ++r->submissions;
-            pwm->accepted = true; /* 仅影子受理，保持输出禁止 */
-            return 0;
-        }
-        pwm->written = 7;
-        if (window->late_after_abc) return PE_F_DEADLINE | PE_F_DRIVER;
-        pwm->written = 63;
-        ++r->submissions;
-    } else if (window->write || a->gate != PE_GATE_BOOT || a->valid || a->permit) return PE_F_DRIVER;
-    pwm->inhibited = false;
-    pwm->accepted = true;
-    return 0;
+        a->version != r->active.version || a->clock != window->clock ||
+        a->load_id != window->load_id || window->available_mask != 63) return;
+    if (pe_pwm_compare_prepared(&a->duty, r->active.config.bridge, &r->pwm))
+        r->pwm.inhibited = false;
 }
 
 static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, uint32_t *version)
@@ -245,7 +224,7 @@ static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, 
          cmd->owner == r->drive.owner && cmd->enable && !cmd->reset && isfinite(cmd->target) &&
          pe_in_range(0, cmd->torque) && cal->pending.config.speed_rate == q->speed_rate &&
          q->speed_rate > 0 && q->speed_rate <= c->speed_rate) :
-        (q->action == PE_APPLY && r->drive.mode == PE_STANDBY && r->pwm.inhibited &&
+        (q->action == PE_APPLY && r->drive.mode == PE_STANDBY &&
          in->inhibited && !cmd->enable);
     if (!allowed || faults || r->drive.latched || !in->service_released || !cmd->valid ||
         !cmd->owner || in->now_us - cmd->time_us >= c->command_us || !frame_valid(&r->drive, in, c) ||
@@ -281,11 +260,8 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
         return PE_INVALID;
     }
     if (!in || !w || !out || !stamp) {
-        const uint32_t event = in ? in->event : r->event;
-        if (out) {
-            *out = empty_output;
-            pe_rte_inhibit(r, out, PE_F_DRIVER, event);
-        } else latch_fault(r, PE_F_DRIVER, event);
+        if (out) *out = empty_output;
+        r->pwm.inhibited = true;
         return PE_INVALID;
     }
     const PeDriveConfig *c = &r->active.config;
@@ -299,7 +275,6 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
         r->drive.speed = (PeSpeed){0};
         r->drive.current = (PeCurrentState){0};
         r->drive.published = false;
-        r->pwm.written = 0;
         pe_rte_inhibit(r, out, faults | PE_F_CONFIG, in->event);
         return PE_REJECTED;
     }
@@ -312,8 +287,6 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
         return PE_DUPLICATE;
     }
     r->pwm.inhibited = true;
-    r->pwm.accepted = false;
-    r->pwm.written = 0;
     if (!r->acquired) {
         const bool complete = frame_valid(&r->drive, in, c);
         /* 首帧前尚无 ASW 调用。故障后只接受另一次禁用、健康且授权的新复位沿。 */
@@ -353,22 +326,21 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
             out->waiting = true;
             return PE_WAIT;
         }
-        r->acquired = true;
     } else {
-        if (in->event != r->event + 1U || in->now_us - r->now_us != c->period_us)
-            faults |= PE_F_DEADLINE;
         if (!in->present || in->sample != r->sample + 1U) faults |= PE_F_FRAME;
         for (int j = 0; j < 2; ++j)
             if (in->now_us - in->time.sample_us[j] >= c->period_us) faults |= PE_F_FRAME;
         if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;
     }
     if (in->time.clock != r->clock || w->clock != r->clock || in->time.load_id != w->load_id ||
-        in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us)
-        faults |= PE_F_DEADLINE;
-    r->seen_event = true;
+        in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us) {
+        *out = empty_output;
+        if (faults) pe_rte_inhibit(r, out, faults, in->event);
+        return PE_REJECTED;
+    }
+    r->acquired = r->seen_event = true;
     r->sample = in->sample;
     r->event = in->event;
-    r->now_us = in->now_us;
     stamp->version = in->version;
     if (r->cal.status == PE_READY) apply_ready(r, in, faults, &stamp->version);
     stamp->reset_authorized = !faults && in->reset_authorized;
@@ -407,12 +379,8 @@ PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowStat
         pe_rte_inhibit(r, out, PE_F_CONFIG, in->event);
         return PE_REJECTED;
     }
-    if (status != PE_OK) {
-        pe_rte_inhibit(r, out, PE_F_DRIVER, in->event);
-        return status;
-    }
-    const uint32_t rejected = submit(r, in, w, &out->request);
-    if (rejected) pe_rte_inhibit(r, out, rejected, in->event);
+    if (status != PE_OK) return status;
+    if (!out->faults) submit(r, in, w, &out->request);
     return PE_OK;
 }
 

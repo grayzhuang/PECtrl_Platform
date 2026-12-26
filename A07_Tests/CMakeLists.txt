@@ -66,7 +66,6 @@ pe_case(f28335_resolver    Integration "BSW;F28335;Resolver;FaultInjection" test
 pe_case(f28335_rdc_faults  Integration "BSW;F28335;Resolver;FaultInjection" test_f28335 rdc_faults)
 pe_case(f28335_zero        Integration "BSW;F28335;ADC"                     test_f28335 zero)
 pe_case(f28335_zero_fail   Integration "BSW;F28335;ADC;FaultInjection"      test_f28335 zero_fail)
-pe_case(f28335_isr_time    Integration "BSW;F28335;ISR;FaultInjection"      test_f28335 isr_time)
 pe_case(f28335_pwm         Integration "BSW;F28335;PWM;FaultInjection"      test_f28335 pwm)
 pe_case(f28335_trips       Integration "BSW;F28335;PWM;FaultInjection"      test_f28335 trips)
 

@@ -242,7 +242,7 @@ static void current_loop(PeCurrentState *s, const PeDriveParam *p, const PeDrive
 {
     if (CurCtrl_Begin(s, p, in, gate, out)) {
         PeAngles angle;
-        if (!PhaseAngle_Calc(p, &in->time, out->motion, &angle)) out->faults |= PE_F_DEADLINE;
+        if (!PhaseAngle_Calc(p, &in->time, out->motion, &angle)) gate = PE_GATE_OFF;
         else if (!pe_phase_to_axes(&in->phase, angle.sample, &out->feedback)) out->faults |= PE_F_SENSOR;
         else if (s->previous && !out->waiting) {
             PePhases voltage;
