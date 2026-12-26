@@ -44,27 +44,23 @@ static void init_adc(void)
 
 static bool read_adc(uint16_t a[12])
 {
-    /* 过零只取已经完成的本轮序列，不触发转换或等待。 */
-    const bool ready = EPwm1Regs.ETFLG.bit.SOCA && AdcRegs.ADCST.bit.INT_SEQ1 &&
-                       !AdcRegs.ADCST.bit.SEQ1_BSY;
-    if (ready) {
-        a[0] = AdcRegs.ADCRESULT0 >> 4;
-        a[1] = AdcRegs.ADCRESULT1 >> 4;
-        a[2] = AdcRegs.ADCRESULT2 >> 4;
-        a[3] = AdcRegs.ADCRESULT3 >> 4;
-        a[4] = AdcRegs.ADCRESULT4 >> 4;
-        a[5] = AdcRegs.ADCRESULT5 >> 4;
-        a[6] = AdcRegs.ADCRESULT6 >> 4;
-        a[7] = AdcRegs.ADCRESULT7 >> 4;
-        a[8] = AdcRegs.ADCRESULT8 >> 4;
-        a[9] = AdcRegs.ADCRESULT9 >> 4;
-        a[10] = AdcRegs.ADCRESULT10 >> 4;
-        a[11] = AdcRegs.ADCRESULT11 >> 4;
-    }
-    AdcRegs.ADCTRL2.bit.RST_SEQ1 = 1;
-    AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
-    EPwm1Regs.ETCLR.bit.SOCA = 1;
-    return ready;
+    /* 只尝试取本轮结果。尚未完成时保留转换及标志。 */
+    if (!EPwm1Regs.ETFLG.bit.SOCA) return false;
+    const union ADCST_REG state = AdcRegs.ADCST;
+    if (!state.bit.INT_SEQ1 || state.bit.SEQ1_BSY) return false;
+    a[0] = AdcRegs.ADCRESULT0 >> 4;
+    a[1] = AdcRegs.ADCRESULT1 >> 4;
+    a[2] = AdcRegs.ADCRESULT2 >> 4;
+    a[3] = AdcRegs.ADCRESULT3 >> 4;
+    a[4] = AdcRegs.ADCRESULT4 >> 4;
+    a[5] = AdcRegs.ADCRESULT5 >> 4;
+    a[6] = AdcRegs.ADCRESULT6 >> 4;
+    a[7] = AdcRegs.ADCRESULT7 >> 4;
+    a[8] = AdcRegs.ADCRESULT8 >> 4;
+    a[9] = AdcRegs.ADCRESULT9 >> 4;
+    a[10] = AdcRegs.ADCRESULT10 >> 4;
+    a[11] = AdcRegs.ADCRESULT11 >> 4;
+    return true;
 }
 
 static void init_spi(void)
@@ -80,45 +76,40 @@ static void init_spi(void)
     SpiaRegs.SPICCR.bit.SPISWRESET = 1;
 }
 
-static PeRdcStatus read_position(PeF28335Raw *raw)
+static void latch_position(void)
 {
-    /* GPIO48/49 保持位置模式。按 AD2S1210 图 32、35 保持 WR/FSYNC 连续低。 */
-    PeRdcStatus status = PE_RDC_STALE;
-    raw->position_word = raw->rdc_fault = 0;
+    /* GPIO48/49 保持位置模式。保留 SAMPLE 到选通的完整延时。 */
     GpioDataRegs.GPBCLEAR.bit.GPIO58 = 1;
     DELAY_US(2L);
-    if (SpiaRegs.SPISTS.bit.OVERRUN_FLAG) {
-        status = PE_RDC_OVERRUN;
-    } else if (!SpiaRegs.SPISTS.bit.INT_FLAG && !SpiaRegs.SPISTS.bit.BUFFULL_FLAG) {
-        const uint32_t start = timer_us();
-        uint16_t high = 0;
-        bool second = false;
-        GpioDataRegs.GPBCLEAR.bit.GPIO57 = 1;
-        SpiaRegs.SPITXBUF = 0xfff0U;
-        status = PE_RDC_TIMEOUT;
-        /* 两段共享 20 us 期限。名义时钟占用 11.52 us，计数上限防止计时器停转。 */
-        for (uint16_t i = 0; i < 512U && timer_us() - start < 20U; ++i) {
-            if (SpiaRegs.SPISTS.bit.OVERRUN_FLAG) {
-                status = PE_RDC_OVERRUN;
-                break;
-            }
-            if (SpiaRegs.SPISTS.bit.INT_FLAG) {
-                const uint16_t data = SpiaRegs.SPIRXBUF & 0x0fffU;
-                if (second) {
-                    pe_f28335_decode_position(raw, high, data);
-                    status = PE_RDC_OK;
-                    break;
-                }
-                high = data;
-                second = true;
-                SpiaRegs.SPITXBUF = 0xfff0U;
-            }
+}
+
+static uint32_t start_position(void)
+{
+    const uint32_t start = timer_us();
+    GpioDataRegs.GPBCLEAR.bit.GPIO57 = 1;
+    SpiaRegs.SPITXBUF = 0xfff0U;
+    return start;
+}
+
+static PeRdcStatus receive_position(PeF28335Raw *raw, uint32_t start)
+{
+    uint16_t high = 0;
+    bool second = false;
+    /* 两字与重叠取数共享 20 µs，512 轮上限覆盖计时器停转。 */
+    for (uint16_t i = 0; i < 512U && timer_us() - start < 20U; ++i) {
+        const union SPISTS_REG state = SpiaRegs.SPISTS;
+        if (state.bit.OVERRUN_FLAG) return PE_RDC_OVERRUN;
+        if (!state.bit.INT_FLAG) continue;
+        const uint16_t data = SpiaRegs.SPIRXBUF;
+        if (second) {
+            pe_f28335_decode_position(raw, high, data);
+            return PE_RDC_OK;
         }
-        GpioDataRegs.GPBSET.bit.GPIO57 = 1;
+        high = data;
+        second = true;
+        SpiaRegs.SPITXBUF = 0xfff0U;
     }
-    GpioDataRegs.GPBSET.bit.GPIO58 = 1;
-    if (status != PE_RDC_OK) init_spi();
-    return status;
+    return PE_RDC_TIMEOUT;
 }
 
 static void init_pins(void)
@@ -241,8 +232,32 @@ bool pe_f28335_init(uint16_t top)
 void pe_f28335_acquire(PeF28335Raw *raw)
 {
     raw->irq_us = timer_us();
-    raw->position_status = read_position(raw);
-    raw->adc_ready = read_adc(raw->adc);
+    latch_position();
+    const union SPISTS_REG state = SpiaRegs.SPISTS;
+    bool taken = false;
+    PeRdcStatus status;
+    if (state.bit.OVERRUN_FLAG) {
+        status = PE_RDC_OVERRUN;
+    } else if (state.bit.INT_FLAG || state.bit.BUFFULL_FLAG) {
+        status = PE_RDC_STALE;
+    } else {
+        /* AD2S1210 图 32、35。WR/FSYNC 连续为低，只在首字传输期间取数。 */
+        const uint32_t start = start_position();
+        taken = read_adc(raw->adc);
+        status = receive_position(raw, start);
+        GpioDataRegs.GPBSET.bit.GPIO57 = 1;
+    }
+    GpioDataRegs.GPBSET.bit.GPIO58 = 1;
+    if (status != PE_RDC_OK) {
+        raw->position_word = raw->rdc_fault = 0;
+        init_spi();
+    }
+    raw->position_status = status;
+    /* 早取未完成或未发起 SPI 时保留原取数机会。每拍只收尾一次。 */
+    raw->adc_ready = taken || read_adc(raw->adc);
+    AdcRegs.ADCTRL2.bit.RST_SEQ1 = 1;
+    AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
+    EPwm1Regs.ETCLR.bit.SOCA = 1;
     raw->trip_phases = pe_f28335_trips();
     raw->inhibited = pins_isolated();
     /* 离线校零同时要求六路保持连续强制低。这里只能回读 MCU 内部状态。 */

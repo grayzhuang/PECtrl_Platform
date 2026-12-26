@@ -57,6 +57,7 @@ pe_test_program(test_f28335 Integration/BSW/test_f28335.c
 target_include_directories(test_f28335 PRIVATE Mock/F28335 Vectors)
 target_link_libraries(test_f28335 PRIVATE pe_drive_pc)
 pe_case(f28335_acquisition Integration "BSW;F28335;ADC;FaultInjection"      test_f28335 acquisition)
+pe_case(f28335_overlap     Integration "BSW;F28335;ADC;Resolver;FaultInjection" test_f28335 overlap)
 pe_case(adc_sources        Integration "BSW;F28335;ADC"                     test_f28335 adc_sources)
 pe_case(adc_switch         Integration "BSW;F28335;ADC;RTE;FaultInjection"  test_f28335 adc_switch)
 pe_case(adc_evidence       Integration "BSW;F28335;ADC;FaultInjection"      test_f28335 adc_evidence)

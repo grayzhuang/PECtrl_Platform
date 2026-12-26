@@ -16,10 +16,38 @@ TestClock SysCtrlRegs;
 static TestTimer timer;
 static bool freeze;
 static uint16_t rx[2], replies, transfers;
+/* 只在 overlap 中按读计时器的轮次注入外设事件。 */
+static struct {
+    PeF28335Raw *raw;
+    uint16_t poll, first, last, overflow, ready;
+    bool early, cleared;
+} schedule;
 
 TestTimer *test_timer(void)
 {
     if (!freeze) --timer.TIM.all;
+    if (schedule.raw && (SpiaRegs.SPITXBUF || transfers)) {
+        if (SpiaRegs.SPITXBUF) {
+            SpiaRegs.SPITXBUF = 0;
+            ++transfers;
+        }
+        const uint16_t n = ++schedule.poll;
+        if (n == 1) {
+            schedule.early = schedule.raw->adc[0] == 2210 && schedule.raw->adc[11] == 2801;
+            /* 成功早取后改变替身结果，揭露收尾重复读取。 */
+            if (schedule.early) AdcRegs.ADCRESULT0 = 0;
+        }
+        if (AdcRegs.ADCTRL2.bit.RST_SEQ1 || AdcRegs.ADCST.bit.INT_SEQ1_CLR ||
+            EPwm1Regs.ETCLR.bit.SOCA) schedule.cleared = true;
+        if (n == schedule.ready) {
+            AdcRegs.ADCST.bit.SEQ1_BSY = 0;
+            AdcRegs.ADCST.bit.INT_SEQ1 = 1;
+        }
+        SpiaRegs.SPISTS.bit.OVERRUN_FLAG = n == schedule.overflow;
+        SpiaRegs.SPISTS.bit.INT_FLAG = n == (transfers == 1 ? schedule.first : schedule.last);
+        SpiaRegs.SPIRXBUF = transfers == 1 ? 0xffb9U : 0xfb00U;
+        return &timer;
+    }
     if (SpiaRegs.SPITXBUF) {
         SpiaRegs.SPITXBUF = 0;
         SpiaRegs.SPISTS.bit.INT_FLAG = transfers < replies;
@@ -55,6 +83,104 @@ static PeF28335Raw sample(void)
     PeF28335Raw raw = {0};
     pe_f28335_acquire(&raw);
     return raw;
+}
+
+static int overlap(void)
+{
+    CHECK(pe_f28335_init(7500));
+    PeF28335Raw r = sample();
+    CHECK(r.adc_ready && r.adc[0] == 2210 && r.adc[11] == 2801);
+    /* 首字和次字均按同一起点，停表用例改按共同轮次。 */
+    static const struct {
+        uint16_t first, last, overflow, polls, sent;
+        bool stopped;
+        PeRdcStatus status;
+    } cases[] = {
+        {6, 12, 0, 12, 2, false, PE_RDC_OK},
+        {6, 19, 0, 19, 2, false, PE_RDC_OK},
+        {6, 20, 0, 20, 2, false, PE_RDC_TIMEOUT},
+        {6, 21, 0, 20, 2, false, PE_RDC_TIMEOUT},
+        {19, 24, 0, 20, 2, false, PE_RDC_TIMEOUT},
+        {0, 0, 0, 20, 1, false, PE_RDC_TIMEOUT},
+        {6, 12, 6, 6, 1, false, PE_RDC_OVERRUN},
+        {6, 12, 12, 12, 2, false, PE_RDC_OVERRUN},
+        {6, 512, 0, 512, 2, true, PE_RDC_OK},
+        {6, 513, 0, 512, 2, true, PE_RDC_TIMEOUT}
+    };
+    for (unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+        for (int adc = 0; adc < 6; ++adc) {
+            r.adc[0] = r.adc[11] = r.position_word = r.rdc_fault = 0xdeadU;
+            AdcRegs.ADCRESULT0 = (2210U << 4) | 15U;
+            AdcRegs.ADCST.bit.INT_SEQ1 = adc != 2 && adc != 5;
+            AdcRegs.ADCST.bit.SEQ1_BSY = adc == 1 || adc == 3;
+            EPwm1Regs.ETFLG.bit.SOCA = adc != 4;
+            AdcRegs.ADCTRL2.bit.RST_SEQ1 = AdcRegs.ADCST.bit.INT_SEQ1_CLR = 0;
+            EPwm1Regs.ETCLR.bit.SOCA = 0;
+            GpioDataRegs.GPBSET.bit.GPIO57 = GpioDataRegs.GPBSET.bit.GPIO58 = 0;
+            SpiaRegs.SPISTS = (union SPISTS_REG){0};
+            SpiaRegs.SPICCR.bit.SPISWRESET = 0;
+            transfers = 0;
+            freeze = cases[i].stopped;
+            timer.TIM.all = 9U; /* 首字后定时器跨零 */
+            schedule.raw = &r;
+            schedule.first = cases[i].first;
+            schedule.last = cases[i].last;
+            schedule.overflow = cases[i].overflow;
+            schedule.ready = adc == 1 || adc == 2 ? 3 : 0;
+            schedule.poll = 0;
+            schedule.early = schedule.cleared = false;
+            pe_f28335_acquire(&r);
+            schedule.raw = NULL;
+            CHECK(schedule.early == (adc == 0) && !schedule.cleared);
+            CHECK(schedule.poll == cases[i].polls && transfers == cases[i].sent);
+            CHECK(r.position_status == cases[i].status && !r.rdc_fault);
+            CHECK(r.position_word == (cases[i].status == PE_RDC_OK ? 0xfb9bU : 0));
+            CHECK(SpiaRegs.SPICCR.bit.SPISWRESET == (cases[i].status != PE_RDC_OK));
+            CHECK(GpioDataRegs.GPBSET.bit.GPIO57 && GpioDataRegs.GPBSET.bit.GPIO58);
+            CHECK(r.adc_ready == (adc < 3));
+            CHECK(r.adc[0] == (adc < 3 ? 2210U : 0xdeadU));
+            CHECK(AdcRegs.ADCTRL2.bit.RST_SEQ1 && AdcRegs.ADCST.bit.INT_SEQ1_CLR &&
+                  EPwm1Regs.ETCLR.bit.SOCA);
+        }
+    }
+    freeze = false;
+    AdcRegs.ADCST.bit.INT_SEQ1 = 1;
+    SpiaRegs.SPISTS.bit.BUFFULL_FLAG = 1;
+    SpiaRegs.SPISTS.bit.INT_FLAG = 0;
+    GpioDataRegs.GPBCLEAR.bit.GPIO57 = 0;
+    pe_f28335_acquire(&r);
+    CHECK(r.adc_ready && r.position_status == PE_RDC_STALE && !GpioDataRegs.GPBCLEAR.bit.GPIO57);
+    SpiaRegs.SPISTS.bit.OVERRUN_FLAG = SpiaRegs.SPISTS.bit.INT_FLAG = 1;
+    pe_f28335_acquire(&r);
+    CHECK(r.position_status == PE_RDC_OVERRUN && !GpioDataRegs.GPBCLEAR.bit.GPIO57);
+    SpiaRegs.SPISTS = (union SPISTS_REG){0};
+    /* 两个目标交错推进，缺 ADC 和次字超时不能掩盖彼此。 */
+    const PeDriveConfig c = ProductConfig_Default();
+    PeTarget a, b;
+    CHECK(pe_target_init(&a, &c) == PE_OK && pe_target_init(&b, &c) == PE_OK);
+    r = sample();
+    r.irq_us = 100;
+    CHECK(pe_target_io_step(&a, &r) == PE_OK && pe_target_io_step(&b, &r) == PE_OK);
+    r.irq_us = 200;
+    r.position_status = PE_RDC_TIMEOUT;
+    r.position_word = 0;
+    r.adc_ready = false;
+    CHECK(pe_target_io_step(&a, &r) == PE_OK);
+    CHECK(a.adc_misses == 1 && a.adc.first.reason == PE_ADC_MISSING);
+    CHECK(a.rdc.bad_event == 1 && a.rdc.bad_us == 200 && a.rdc.bad_reason == PE_RDC_LATE);
+    CHECK(!a.rdc.history && !a.input.position_valid && a.rte.pwm.inhibited);
+    CHECK((a.output.faults & (PE_F_MOTION | PE_F_FRAME)) == (PE_F_MOTION | PE_F_FRAME));
+    r = sample();
+    r.irq_us = 200;
+    CHECK(pe_target_io_step(&b, &r) == PE_OK && !b.rdc.latched && !b.adc_misses);
+    r.irq_us = 300;
+    r.position_word = 100U << 4;
+    CHECK(pe_target_io_step(&a, &r) == PE_OK && a.rdc.history && !a.rdc.delta);
+    CHECK(!a.output.motion.ready && a.rdc.latched == PE_RDC_LATE && !a.rdc.fault);
+    r.irq_us += 100;
+    r.position_word += 16;
+    CHECK(pe_target_io_step(&a, &r) == PE_OK && a.rdc.delta == 1 && a.rte.pwm.inhibited);
+    return 0;
 }
 
 static int acquisition(void)
@@ -646,6 +772,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "adc_evidence")) return adc_evidence();
         if (!strcmp(argv[1], "adc_concurrent")) return adc_concurrent();
         if (!strcmp(argv[1], "acquisition")) return acquisition();
+        if (!strcmp(argv[1], "overlap")) return overlap();
         if (!strcmp(argv[1], "resolver")) return resolver();
         if (!strcmp(argv[1], "rdc_faults")) return rdc_faults();
         if (!strcmp(argv[1], "zero")) return zero();
