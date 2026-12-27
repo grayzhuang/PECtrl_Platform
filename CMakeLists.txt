@@ -74,7 +74,8 @@ if(PE_BUILD_PC)
     add_executable(pe_export_motor A09_Tools/Export_Mtr.c)
     target_link_libraries(pe_export_motor PRIVATE pe_dtp_config)
     target_compile_definitions(pe_export_motor PRIVATE PE_PARAM_SOURCE="${param_revision}")
-    add_custom_target(pe_snapshots ALL
+    # 仿真主机显式依赖此目标。PC 构建与回归只需编译导出器。
+    add_custom_target(pe_snapshots
         COMMAND ${CMAKE_COMMAND} "-DEXPORTER=$<TARGET_FILE:pe_export_motor>"
             "-DDEST=${PE_PARAMETER_DIR}" "-DREVISION=${param_revision}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/A09_Tools/Export_Mtr.cmake"

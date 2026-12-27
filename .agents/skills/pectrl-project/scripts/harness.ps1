@@ -37,19 +37,31 @@ if ($plant -ne 'PeDualPlant' -or $preload -notmatch 'InitPeDriveHost\(' -or $ini
 foreach ($path in "$root/PECtrl_Platform.prj","$src/$plant.slx","$src/$adapter","$src/InitPeDrive.m","$src/InitPeDriveHost.m") {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "固定模型依赖缺失 $path" }
 }
-# 沿用 CMakeLists.txt 中的四个文件及顺序，仅核对参数来源。逐字符校验由 InitPeDrive 执行。
+# 从模型读取端取得唯一的格式要求。只读检查不运行导出器，也不以待查文件自报的版本为准。
+$init = (Get-Content -Raw -LiteralPath "$src/InitPeDrive.m") -replace '(?m)%.*$', ''
+$versions = [regex]::Matches($init, '\.meta\.schemaVersion\s*==\s*(\d+)(?![\w.])')
+if ($versions.Count -ne 1) { throw '无法从 InitPeDrive.m 唯一识别快照格式要求，请核对 readMotor。' }
+$schemaVersion = [long]$versions[0].Groups[1].Value
+# 来源摘要沿用根 CMakeLists.txt 中的四个文件及顺序。
 $hashes = foreach ($file in 'Mtr_Param.c','Mtr_Param.h','Product_Cfg.c','Product_Cfg.h') {
     (Get-FileHash -LiteralPath "$root/A00_Products/DTP/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $revision = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($hashes -join ''))).ToLowerInvariant()
 $pending = @()
+$snapshots = [ordered]@{}
 foreach ($id in 'DTPPMSM_01','DTPPMSM_02') {
     $file = "$out/Parameters/$id/MotorParam.json"
+    $snapshots[$id] = $file
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { $pending += "待生成 $id"; continue }
-    $meta = (Get-Content -Raw -LiteralPath $file | ConvertFrom-Json).meta
-    if ($meta.motorId -cne $id -or $meta.schemaVersion -ne 2 -or $meta.sourceRevision -cne $revision) {
-        $pending += "快照需重新导出 $id"
+    # 损坏的旧快照由主机构建重新生成。只读检查保留原因。
+    $raw = Get-Content -Raw -LiteralPath $file
+    try { $meta = ($raw | ConvertFrom-Json -AsHashtable -NoEnumerate).meta }
+    catch { $pending += "$id 快照无法解析，需重新导出"; continue }
+    if ($meta.motorId -cne $id) { $pending += "$id 快照电机编号不符" }
+    if (![object]::Equals($meta.schemaVersion, $schemaVersion)) {
+        $pending += "$id 快照格式版本 $($meta.schemaVersion) 与模型要求 $schemaVersion 不符"
     }
+    if ($meta.sourceRevision -cne $revision) { $pending += "$id 快照来源已变，需重新导出" }
 }
 foreach ($file in @("$out/bin/Release/pe_replay.exe","$out/bin/Release/pe_export_motor.exe") + $libraries) {
     $path = [IO.Path]::GetFullPath($file,$src)
@@ -58,5 +70,5 @@ foreach ($file in @("$out/bin/Release/pe_replay.exe","$out/bin/Release/pe_export
 [pscustomobject]@{
     File = $slx; Plant = $plant; PreLoad = $preload; Workspace = $initial
     Caller = $callers[0]; SimulationSource = $adapter; Libraries = $libraries
-    SourceRevision = $revision; Pending = $pending
+    Snapshots = $snapshots; SchemaVersion = $schemaVersion; SourceRevision = $revision; Pending = $pending
 }

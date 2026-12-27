@@ -103,7 +103,7 @@ if ($Target -eq 'CCS') {
             if ($needed -notin $targets) { $issues += "pe_sim_host 依赖缺项 $needed" }
         }
     } else {
-        $targets = @($sources.Keys) + 'pe_snapshots'
+        $targets = @($sources.Keys)
         foreach ($needed in 'pe_control','pe_replay','pe_export_motor','pe_demo') {
             if ($needed -notin $targets) { $issues += "PC 工程缺少目标 $needed" }
         }
@@ -126,8 +126,8 @@ if ($Target -eq 'CCS') {
         }
         $details.Generator = $cache.CMAKE_GENERATOR
         $details.Platform = $cache.CMAKE_GENERATOR_PLATFORM
-        $parameters = if ($hostBuild) { "$out/Parameters" } else { "$root/Build/Parameters" }
-        $paths = @{ CMAKE_HOME_DIRECTORY=$src; CMAKE_CACHEFILE_DIR=$out; PE_PARAMETER_DIR=$parameters }
+        $paths = @{ CMAKE_HOME_DIRECTORY=$src; CMAKE_CACHEFILE_DIR=$out }
+        if ($hostBuild) { $paths.PE_PARAMETER_DIR = "$out/Parameters" }
         foreach ($key in $paths.Keys) {
             if (!$cache[$key] -or [IO.Path]::GetFullPath($cache[$key]) -ne [IO.Path]::GetFullPath($paths[$key])) {
                 $issues += "缓存路径需核对 $key=$($cache[$key])"

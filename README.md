@@ -14,7 +14,7 @@
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 ```
 
-脚本在 `Build/pc` 下构建示例，执行 CTest 并导出两份 CSV。两台合成电机的默认参数快照在 `Build/Parameters/<motorId>/MotorParam.json`。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
+脚本在 `Build/pc` 下构建示例，执行 CTest 并导出两份 CSV。PC 编译与回归直接使用 C 参数库，不生成或检查电机参数快照。Simulink 主机构建会自动导出并核验[电机快照](A08_Doc/DualThreePhase.md#选参与标定)。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
 
 | 示例 | 给定 | 控制周期 | 时长 | 波形 |
 |---|---:|---:|---:|---|

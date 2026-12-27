@@ -67,14 +67,12 @@ if ($ti) {
     if ($test) { $inputs += "$root/A07_Tests/CMakeLists.txt" }
     if ($sim) {
         $bin = "$dir/bin/Release"
-        $params = "$dir/Parameters"
+        $renew += @($info.Model.Snapshots.Values)
         $entry = "$tools/BuildPeDrive.ps1"
         foreach ($file in $info.Model.Libraries) { $expected += [IO.Path]::GetFullPath($file,$info.Project) }
     } else {
-        $params = "$root/Build/Parameters"
         $entry = if ($test) { "$tools/TestPc.ps1" } else { 'CMake' }
     }
-    foreach ($id in 'DTPPMSM_01','DTPPMSM_02') { $renew += "$params/$id/MotorParam.json" }
     if ($test) {
         $testLog = "$dir/Testing/Temporary/LastTest.log"
         $renew += $testLog
@@ -123,7 +121,12 @@ if (!$ti) {
     $exporter = "$bin/pe_export_motor$suffix"
     $expected += $exporter,"$bin/pe_replay$suffix"
 }
-# 增量编译允许复用二进制。快照、回归输出和非增量的 TI 产物须是本次生成的。
+if ($sim) {
+    # 只读模式复用工程检查。构建后重新检查新生成的快照和主机依赖。
+    $model = if ($run) { & "$skills/pectrl-project/scripts/harness.ps1" } else { $info.Model }
+    if ($model.Pending) { throw ($model.Pending -join '，') }
+}
+# 增量编译允许复用二进制。仿真快照、回归输出和非增量的 TI 产物须是本次生成的。
 $artifacts = @(foreach ($file in $expected + $renew) {
     $item = Get-Item -LiteralPath $file
     if (!$item.Length) { throw "空产物 $file" }
@@ -159,24 +162,19 @@ if ($test) {
         }
     }
 }
-if (!$ti) {
-    foreach ($id in 'DTPPMSM_01','DTPPMSM_02') {
-        $text = (Get-Content -Raw -LiteralPath "$params/$id/MotorParam.json").Replace([string][char]13,'')
-        $meta = ($text | ConvertFrom-Json).meta
-        if ($meta.motorId -cne $id -or $meta.schemaVersion -ne 2) { throw "快照身份错误 $id" }
-        if ($run) {
-            $reference = & $exporter $id
-            if ($LASTEXITCODE -or $text -cne (($reference -join [char]10) + [char]10)) { throw "快照与导出器不一致 $id" }
-        }
-    }
-    if ($sim) {
-        $model = & "$skills/pectrl-project/scripts/harness.ps1"
-        if ($model.Pending) { throw ($model.Pending -join '，') }
+if ($sim -and $run) {
+    foreach ($id in $model.Snapshots.Keys) {
+        $text = (Get-Content -Raw -LiteralPath $model.Snapshots[$id]).Replace([string][char]13,'')
+        $reference = & $exporter $id
+        if ($LASTEXITCODE -or $text -cne (($reference -join [char]10) + [char]10)) { throw "快照与导出器不一致 $id" }
     }
 }
 $latest = $artifacts | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-# 本轮每次都会生成的文件构成时间下界，不能用一个刚更新的文件为整组产物背书。
-$threshold = if ($run) { $start } else { (Get-Item -LiteralPath $renew | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc }
+# 纯 PC 编译允许全部增量复用。只读检查没有必刷文件时，按最早的必需产物提示时效。
+$threshold = if ($run) { $start } else {
+    $dated = if ($renew.Count) { Get-Item -LiteralPath $renew } else { $artifacts }
+    ($dated | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
+}
 $newer = @(Get-Item -LiteralPath ($inputs + $headers) | Where-Object { $_.LastWriteTimeUtc -gt $threshold } | Select-Object -ExpandProperty FullName)
 if ($newer) {
     if ($run) { throw "构建期间输入发生变化，请复核 $($newer -join ', ')" }

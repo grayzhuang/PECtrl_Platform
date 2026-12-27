@@ -33,7 +33,7 @@ $sim.Model | Format-List
 | PC 公开回归 | [根工程](../../../CMakeLists.txt)、[测试清单](../../../A07_Tests/CMakeLists.txt)，`Build/pc`，`PE_BUILD_PC=ON`、`BUILD_TESTING=ON` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 会配置、编译和运行测试。纯库构建使用独立目录和 `PE_BUILD_PC=OFF`，不套用回归判据。 |
 | Simulink 主机 | [仿真子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)，`Build/Simulink/Host/Win64`，VS 2022 x64，`pe_sim_host` 依赖 `pe_replay` 和 `pe_snapshots` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 生成并编译 Release 主机依赖。`Sim_PWM_ISR.c` 归模型仿真目标，PC 的 `test_isr` 也单独编入它。 |
 
-检查缓存的源目录、输出目录、生成器和 `PE_PARAMETER_DIR`。发现其他检出、不同生成器或参数目录冲突，先确认应使用的目录，不覆盖或删除旧目录。脚本按本仓库现有的显式 CMake 声明提取清单，并对照已有 VS 编译项。遇到变量展开、条件分支、新宏或其他生成器，另查对应的 CMake 定义和生成结果，避免仅凭文本判定。
+检查缓存的源目录、输出目录和生成器。仅 Simulink 核对 `PE_PARAMETER_DIR` 与 `pe_snapshots` 依赖。PC 保留导出程序供未知电机编号测试使用，默认构建和回归均不依赖参数快照。发现其他检出、不同生成器或参数目录冲突，先确认应使用的目录，不覆盖或删除旧目录。脚本按本仓库现有的显式 CMake 声明提取清单，并对照已有 VS 编译项。遇到变量展开、条件分支、新宏或其他生成器，另查对应的 CMake 定义和生成结果，避免仅凭文本判定。
 
 仅要求生成且确有需要时，用环境检查定位的 `cmake.exe` 完整路径作为 `$cmake`，只执行对应的一行。单配置 PC 生成器按 `TestPc.ps1` 补 `-DCMAKE_BUILD_TYPE=Release`。检查退出码，再重跑对应的只读检查。
 
@@ -44,7 +44,7 @@ $sim.Model | Format-List
 
 ## 固定模型和参数
 
-`Simulink` 分支自动调用 [harness.ps1](scripts/harness.ps1)，只读 [PeDualHarness.slx](../../../A06_Simulation/Simulink/PeDualHarness.slx) 的 Plant 引用、加载回调、工作区初始化、PWM C Caller 和库路径。分别核实 Motor ID 与主机快照的来源版本。PC 的 `Build/Parameters` 和主机的 `Build/Simulink/Host/Win64/Parameters` 不混用。来源版本匹配仍需由 [InitPeDrive.m](../../../A06_Simulation/Simulink/InitPeDrive.m) 与本轮导出器逐字符核对。
+`Simulink` 分支自动调用 [harness.ps1](scripts/harness.ps1)，只读 [PeDualHarness.slx](../../../A06_Simulation/Simulink/PeDualHarness.slx) 的 Plant 引用、加载回调、工作区初始化、PWM C Caller 和库路径。只检查 `Build/Simulink/Host/Win64/Parameters` 下的快照。格式版本取自 [InitPeDrive.m](../../../A06_Simulation/Simulink/InitPeDrive.m) 中 `readMotor` 接受的 `schemaVersion`，另查电机编号和参数源摘要。无法唯一识别版本时核对读取端。缺失、损坏或过期的快照列入 `Pending`，由仿真主机构建重新导出。只读检查不执行导出器。
 
 涉及已打开的模型或即将加载工程时，先在用户的实际 MATLAB 会话中查询。对 [PeDualPlant](../../../A06_Simulation/Simulink/PeDualPlant.slx) 和本次涉及的 `PePlantProbe` 也核对已加载实例的文件位置与未保存状态。独立 `-batch` 无法判断桌面模型状态。会话不可达时只报告磁盘证据，保留待核实项。
 
