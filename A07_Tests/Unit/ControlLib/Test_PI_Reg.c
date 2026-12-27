@@ -1,11 +1,20 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Test_Common.h"
 #include "PI_Reg.h"
+#include "PI_Reg_Internal.h"
 #include <float.h>
 
 static int pi_limits(void)
 {
     float u, next;
+    /* 独立双边投影，逐轴检查边界、反向积分和零增量。 */
+    for (int i=-4;i<=4;++i) for (int e=-6;e<=6;++e) {
+        const float raw=i+0.5f*e, inc=0.75f*e;
+        const float delta=inc>0 ? fmaxf(0,fminf(inc,3-raw)) : fminf(0,fmaxf(inc,-3-raw));
+        float actual;
+        CHECK(PI_Axis_Calc((float)e,0.5f,0.75f,-3,3,(float)i,&u,&next,&actual));
+        CHECK(actual==raw && u==fmaxf(-3,fminf(raw,3)) && next==i+delta);
+    }
     CHECK(pe_pi_step(2, 1, 0.5f, -3, 3, 0, &u, &next) == 1U);
     CHECK(u == 2 && next == 1);
     CHECK(pe_pi_step(4, 1, 0.5f, -3, 3, next, &u, &next) == 1U);
@@ -30,7 +39,13 @@ static int bad_inputs(void)
     CHECK(pe_pi_step(1, -1, 1, -1, 1, 0, &u, &next) == 0U);
     CHECK(pe_pi_step(1, 1, INFINITY, -1, 1, 0, &u, &next) == 0U);
     CHECK(pe_pi_step(FLT_MAX, 2, 1, -1, 1, 0, &u, &next) == 0U);
+    CHECK(!pe_pi_step(1,NAN,1,-1,1,0,&u,&next));
+    CHECK(!pe_pi_step(1,1,-1,-1,1,0,&u,&next));
+    CHECK(!pe_pi_step(1,1,1,-INFINITY,1,0,&u,&next));
+    CHECK(!pe_pi_step(1,1,1,-1,INFINITY,0,&u,&next));
+    CHECK(!pe_pi_step(1,1,1,-1,1,NAN,&u,&next) && u==0 && next==0);
     u = 7; next = 8;
+    CHECK(!pe_pi_step(1,1,1,-1,1,0,&u,NULL));
     CHECK(pe_pi_step(1, 1, 1, -1, 1, 0, NULL, &next) == 0U);
     CHECK(pe_pi_step(1, 1, 1, -1, 1, 0, &u, &u) == 0U);
     CHECK(u == 7 && next == 8);

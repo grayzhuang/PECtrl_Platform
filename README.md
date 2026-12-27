@@ -46,6 +46,22 @@ ctest --test-dir Build/pc -C Release --print-labels
 ctest --test-dir Build/pc -C Release --no-tests=error --output-on-failure
 ```
 
+### 专用测试配置
+
+`TestPc.ps1` 固定关闭两个测试开关，`-Label` 只筛选用例。需要观察内部量时，在独立的构建目录中分别开启单元测试入口或集成观察点。以下命令适用于上面的 CMake 环境。
+
+```sh
+cmake -S . -B Build/ut -DPE_UNIT_TEST=ON -DPE_INTEGRATION_TEST=OFF
+cmake --build Build/ut --config Release
+ctest --test-dir Build/ut -C Release --output-on-failure
+
+cmake -S . -B Build/it -DPE_UNIT_TEST=OFF -DPE_INTEGRATION_TEST=ON
+cmake --build Build/it --config Release
+ctest --test-dir Build/it -C Release --output-on-failure
+```
+
+三种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。入口和观察时点见[测试组织](A08_Doc/Architecture.md#测试组织)。
+
 ## 接入 MATLAB 和 Simulink
 
 在 MATLAB R2025b 中打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)。运行 `PlotPeDemo` 前先执行 PC 脚本。生成 C Caller 库需要 Simulink 和已配置的 C 编译器。

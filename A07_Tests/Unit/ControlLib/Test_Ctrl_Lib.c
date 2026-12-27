@@ -1,10 +1,40 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Test_Common.h"
-#include "Cur_Cmd_Gen.h"
+#include "DTP_Ctrl_Internal.h"
 #include "Flt_Diag.h"
 #include "Flt_Diag_Internal.h"
 #include "PI_Reg.h"
 #include <float.h>
+
+#if PE_UNIT_TEST
+static int phase_coefficients(void)
+{
+    /* 两台电机，各扫一整周、两个时刻和正反向码差。 */
+    for (int pairs=4; pairs<=5; ++pairs) {
+        for (int k=0; k<4096; ++k) {
+            const float now=k*(PE_TAU_F/4096);
+            for (int step=-20; step<=20; ++step) {
+                const float old=((k-step+4096)%4096)*(PE_TAU_F/4096);
+                float delta=now-old;
+                if (delta>PE_PI_F) delta-=PE_TAU_F;
+                if (delta< -PE_PI_F) delta+=PE_TAU_F;
+                for (int us=-50; us<=150; us+=200) {
+                    const float y=pe_angle_wrap(now*pairs)+delta/(100*1e-6f)*pairs*(us*1e-6f);
+                    const float a[2]={pe_angle_wrap(y),pe_angle_wrap(y-PE_PI_DIV_6_F)};
+                    PeRotation shared[2], independent[2];
+                    UT_phase_trig(a,true,shared);
+                    UT_phase_trig(a,false,independent);
+                    CHECK(shared[0].c==cosf(a[0]) && shared[0].s==sinf(a[0]));
+                    CHECK(independent[1].c==cosf(a[1]) && independent[1].s==sinf(a[1]));
+                    CHECK(fabsf(shared[1].c-independent[1].c)<=1e-6f);
+                    CHECK(fabsf(shared[1].s-independent[1].s)<=1e-6f);
+                }
+            }
+        }
+    }
+    return 0;
+}
+#endif
 
 static int diagnostic(void)
 {
@@ -85,9 +115,9 @@ static int signal(void)
     for (size_t i=0; i<sizeof constants/sizeof constants[0]; ++i)
         CHECK(constants[i].value == (float)constants[i].expected);
     float ramp = 0;
-    const float x[] = {3,3,-2,-2}, y[] = {2,3,2,1};
+    const float demand[] = {3,3,-2,-2}, expected[] = {2,3,2,1};
     for (int i = 0; i < 4; ++i)
-        CHECK(pe_ramp_step(x[i], (PeRange){-3,i==3?1.0f:3.0f},200,100,0.01f,&ramp).value == y[i]);
+        CHECK(pe_ramp_step(demand[i], (PeRange){-3,i==3?1.0f:3.0f},200,100,0.01f,&ramp).value == expected[i]);
     CHECK(!pe_ramp_step(3,(PeRange){-1,1},-1,0,1,&ramp).valid && ramp==1);
     CHECK(!pe_limit(3,(PeRange){-2,3}).limited && pe_limit(3.1f,(PeRange){-2,3}).limited);
     CHECK(!pe_limit(0,(PeRange){2,-3}).valid && !pe_limit(INFINITY,(PeRange){0,1}).valid);
@@ -118,8 +148,48 @@ static int signal(void)
     return 0;
 }
 
+/* 参考相轴直接投影。逆变换另给四轴输入，避免正逆两个错误互相抵消。 */
+static int internal_transform(void)
+{
+    const double pi = acos(-1.0);
+    const PeAxes axes = {{-1,3,-2,1}};
+    for (int shared=0; shared<=1; ++shared) for (int k=0; k<16; ++k) {
+        const double a=k*pi/8, b=shared ? a-pi/6 : a+0.37;
+        const float angles[2]={(float)a,(float)(b<0 ? b+2*pi : b)};
+        PePhases phase, actual;
+        PeAxes feedback;
+        for (int n=0; n<6; ++n) {
+            const double x=(n<3 ? a : b)-(n%3)*2*pi/3;
+            phase.x[n]=(float)((n<3 ? 1 : -3)*cos(x)-(n<3 ? 2 : 4)*sin(x));
+        }
+        CHECK(Cur_Fbk_Calc(&phase,angles,shared!=0,&feedback));
+        for (int i=0; i<4; ++i) CHECK(NEAR(feedback.x[i],axes.x[i]));
+        CHECK(Cur_Phase_Calc(&axes,angles,shared!=0,&actual));
+        for (int n=0; n<6; ++n) CHECK(NEAR(actual.x[n],phase.x[n]));
+    }
+    /* 仅用有限输入，分别使共模和差模的 d、q 加减法溢出。 */
+    for (int i=0; i<4; ++i) {
+        PeDq pair[2]={{0}};
+        const float second=i<2 ? FLT_MAX : -FLT_MAX;
+        if (i%2) { pair[0].q=FLT_MAX; pair[1].q=second; }
+        else { pair[0].d=FLT_MAX; pair[1].d=second; }
+        PeAxes keep=axes;
+        CHECK(!pe_dual_to_cmdm(pair,&keep));
+        for (int j=0;j<4;++j) CHECK(keep.x[j]==axes.x[j]);
+        PeAxes wide={{0}};
+        wide.x[i%2]=FLT_MAX;
+        wide.x[2+i%2]=-second;
+        const float zero[2]={0};
+        PePhases old={{1,2,3,4,5,6}};
+        CHECK(!Cur_Phase_Calc(&wide,zero,false,&old));
+        for (int j=0;j<6;++j) CHECK(old.x[j]==j+1);
+    }
+    return 0;
+}
+
 static int transform(void)
 {
+    CHECK(!internal_transform());
     const float angle[2] = {0,-PE_PI_F/6};
     PePhases v = {{0,1.7320508f,-1.7320508f,1,1,-2}}, back;
     PeAxes i;
@@ -161,7 +231,21 @@ static int transform(void)
     CHECK(i.x[PE_MD] == 1.6666667461395264f && i.x[PE_MQ] == 1.7320507764816284f);
     CHECK(i.x[PE_DD] == 0 && i.x[PE_DQ] == 0);
     PeDq currents[2] = {{-3,4},{1,2}};
-    CHECK(pe_dual_to_cmdm(currents,&i) && i.x[2]==2 && i.x[3]==-1);
+    CHECK(pe_dual_to_cmdm(currents,&i) && i.x[0]==-1 && i.x[1]==3 && i.x[2]==2 && i.x[3]==-1);
+    CHECK(!pe_dual_to_cmdm(NULL,&i) && !pe_dual_to_cmdm(currents,NULL));
+    CHECK(!pe_cmdm_to_dual(NULL,currents) && !pe_cmdm_to_dual(&i,NULL));
+    const PeAxes invalid={{NAN,0,0,0}};
+    CHECK(!pe_cmdm_to_dual(&invalid,currents) && currents[0].d==-3 && currents[1].q==2);
+    CHECK(!pe_phase_to_axes(NULL,angle,&i) && !pe_phase_to_axes(&v,NULL,&i) && !pe_phase_to_axes(&v,angle,NULL));
+    CHECK(!pe_axes_to_phase(NULL,angle,&back) && !pe_axes_to_phase(&i,NULL,&back) && !pe_axes_to_phase(&i,angle,NULL));
+    const float bad_angle[]={NAN,0};
+    CHECK(!pe_phase_to_axes(&v,bad_angle,&i) && !pe_axes_to_phase(&i,bad_angle,&back));
+    CHECK(!pe_axes_to_phase(&invalid,angle,&back));
+    /* 两个 dq 分量有限，旋转后的相电压可能溢出。 */
+    const PeAxes high={{FLT_MAX,FLT_MAX,0,0}};
+    const float eighth[]={PE_PI_F/4,0};
+    const PePhases keep=back;
+    CHECK(!pe_axes_to_phase(&high,eighth,&back) && !memcmp(&back,&keep,sizeof keep));
     v.x[5] = NAN;
     CHECK(!pe_phase_to_axes(&v,angle,&i));
     return 0;
@@ -181,6 +265,23 @@ static int modulation(void)
     const double ideal[] = {0.9,0.5,0.1,0.75,0.5,0.25};
     for (int n=0; n<6; ++n) CHECK(NEAR(m.duty.x[n],ideal[n]));
     const PeModulation first=m;
+    CHECK(!pe_bridge_valid(NULL));
+    CHECK(!pe_modulate(NULL,b,volts,24,&m) && !pe_modulate(&v,NULL,volts,24,&m));
+    CHECK(!pe_modulate(&v,b,NULL,24,&m) && !pe_modulate(&v,b,volts,24,NULL));
+    /* 两桥单独失配，错误配置不得发布半组结果。 */
+    for (int k=0;k<7;++k) {
+        PeBridge bad=standard;
+        if (k==0) bad.peak=0;
+        if (k==1) bad.peak=INFINITY;
+        if (k==2) bad.reserve=-1;
+        if (k==3) bad.reserve=INFINITY;
+        if (k==4) bad.duty.low=-0.1f;
+        if (k==5) bad.duty.high=bad.duty.low;
+        if (k==6) bad.duty.high=1.1f;
+        b[k%2]=bad;
+        CHECK(!pe_modulate(&v,b,volts,24,&m) && !memcmp(m.duty.x,first.duty.x,sizeof m.duty.x));
+        b[k%2]=standard;
+    }
     v.x[0]=45; v.x[2]=-45;
     CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1);
     CHECK(!memcmp(m.duty.x+3,first.duty.x+3,3*sizeof(float)));
@@ -239,6 +340,9 @@ static int modulation(void)
     CHECK(m.duty.x[0]==0.5625f && m.duty.x[5]==0.1f && m.scale[0]==1);
     PeModulation saved;
     memcpy(&saved,&m,sizeof m);
+    v.x[0]=FLT_MAX;
+    CHECK(!pe_modulate(&v,b,volts,24,&m) && !memcmp(&m,&saved,sizeof m));
+    v.x[0]=3;
     v.x[5]=NAN;
     CHECK(!pe_modulate(&v,b,volts,24,&m) && !memcmp(&m,&saved,sizeof m));
     v=(PePhases){{0}};
@@ -251,6 +355,11 @@ static int modulation(void)
     CHECK(!pe_modulate(&v,b,volts,24,&m));
     v.x[2]=NAN;
     CHECK(!pe_modulate(&v,b,volts,24,&m));
+    /* 非对称窗口上端的单精度舍入应修正到界内。 */
+    b[0].duty=(PeRange){0.14f,0.91f};
+    v=(PePhases){{25,0,-25,0,0,0}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1 && m.corrected);
+    CHECK(m.duty.x[0]==0.91f && m.duty.x[2]>=0.14f && m.duty.x[3]==0.5f);
     b[0].duty=(PeRange){0.2f,0.7f};
     v=(PePhases){{0}};
     CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting && !m.corrected);
@@ -304,6 +413,12 @@ static int current(void)
     CHECK(pe_decouple(&machine,fb,100,&ff));
     const float ref[] = {-0.6f,4.8f,0.3f,0.1f};
     for (int n = 0; n < 4; ++n) CHECK(NEAR(ff.x[n],ref[n]));
+    CHECK(!pe_decouple(&machine,fb,100,NULL) && !pe_decouple(NULL,fb,100,&ff));
+    CHECK(!pe_decouple(&machine,fb,NAN,&ff));
+    PeMachine extreme=machine;
+    extreme.inductance.x[PE_MQ]=FLT_MAX;
+    CHECK(!pe_decouple(&extreme,fb,100,&ff));
+    for (int n = 0; n < 4; ++n) CHECK(NEAR(ff.x[n],ref[n]));
     CHECK(pe_decouple(&machine,fb,-100,&ff));
     for (int n = 0; n < 4; ++n) CHECK(NEAR(ff.x[n],-ref[n]));
     PeCurrentGains g = {{{2,2,2,2}},{{0.2f,0.2f,0.2f,0.2f}},{{-5,5},{-5,5},{-5,5},{-5,5}},false};
@@ -315,6 +430,15 @@ static int current(void)
     CHECK(pe_cmdm_to_dual(&reg.voltage,u) && u[0].q==1 && u[1].q==-1);
     PeRegulation candidate;
     g.decouple = true;
+    /* 已构建组直调，区分比例原值、轴限幅、解耦后命令和积分候选。 */
+    const PeAxes actual={{-1,2,1,-2}}, initial={{4,-0.5f,1,0}};
+    const double raw[4]={6,-4.5,-1,4}, cmd[4]={4.4,0.3,-0.7,4.1}, next[4]={4,-0.9,0.8,0.4};
+    CHECK(pe_current_prepared(&machine,&g,&zero,&actual,100,&initial,&candidate));
+    CHECK(candidate.limited==1);
+    for (int j=0;j<4;++j) {
+        CHECK(NEAR(candidate.raw.x[j],raw[j]) && NEAR(candidate.next.x[j],next[j]));
+        CHECK(NEAR(candidate.feedforward.x[j],ref[j]) && NEAR(candidate.voltage.x[j],cmd[j]));
+    }
     CHECK(pe_current_step(&machine,&g,zero,fb,100,zero,&reg));
     CHECK(pe_current_step_ref(&machine,&g,&zero,&fb,100,&zero,&candidate));
     CHECK(candidate.limited==reg.limited);
@@ -335,7 +459,12 @@ static int current(void)
     fb.x[3]=-2;
     unsigned char before[sizeof candidate];
     memcpy(before,&candidate,sizeof candidate);
-    for (int k=0;k<9;++k) {
+    CHECK(!pe_current_step_ref(&machine,NULL,&zero,&fb,0,&zero,&candidate));
+    CHECK(!pe_current_step_ref(&machine,&g,NULL,&fb,0,&zero,&candidate));
+    CHECK(!pe_current_step_ref(&machine,&g,&zero,&fb,0,NULL,&candidate));
+    CHECK(!pe_current_step_ref(&machine,&g,&zero,&fb,0,&zero,NULL));
+    CHECK(!memcmp(before,&candidate,sizeof candidate));
+    for (int k=0;k<18;++k) {
         PeCurrentGains bad=g;
         PeAxes old=zero;
         PeMachine motor=machine;
@@ -349,9 +478,27 @@ static int current(void)
         if (k==6) bad.ki_ts.x[3]=FLT_MAX;
         if (k==7) { motor.inductance.x[3]=FLT_MAX; omega=1; }
         if (k==8) { bad.decouple=false; omega=NAN; }
+        if (k==9) bad.ki_ts.x[0]=-1;
+        if (k==10) bad.kp.x[1]=NAN;
+        if (k==11) motor.pairs=0;
+        if (k==12) motor.flux=0;
+        if (k==13) motor.flux=INFINITY;
+        if (k==14) motor.resistance=0;
+        if (k==15) motor.resistance=NAN;
+        if (k==16) motor.inductance.x[0]=0;
+        if (k==17) motor.inductance.x[1]=INFINITY;
         CHECK(!pe_current_step_ref(&motor,&bad,&zero,&fb,omega,&old,&candidate));
         CHECK(!memcmp(before,&candidate,sizeof candidate));
     }
+    /* 有限的轴命令与前馈单独可表示，只有相加才溢出。 */
+    PeMachine high=machine;
+    PeCurrentGains wide=g;
+    PeAxes demand={{0,1,0,0}};
+    high.flux=2;
+    wide.kp.x[1]=FLT_MAX*0.75f;
+    wide.voltage[1].high=FLT_MAX;
+    CHECK(!pe_current_step_ref(&high,&wide,&demand,&zero,FLT_MAX/4,&zero,&candidate));
+    CHECK(!memcmp(before,&candidate,sizeof candidate));
     g.decouple=false;
     zero.x[3]=0.5f;
     CHECK(pe_current_step_ref(&machine,&g,&zero,&fb,0,&zero,&candidate));
@@ -369,6 +516,21 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    /* 独立核算两组磁阻转矩，变换 d、q 符号并保留差模。 */
+    for (int n=-1; n<=1; ++n) {
+        const PeAxes i={{-2,(float)n,1,-2}};
+        CHECK(NEAR(pe_torque_estimate(&m,i),0.624*n+0.012));
+        CHECK(isnan(pe_torque_estimate(NULL,i)));
+    }
+    PeSearch table=s;
+    table.count=2;
+    table.points[1]=-2;
+    float first=-1;
+    CHECK(PeSearch_Bind(&m,&table,&first) && NEAR(first,0.6));
+    PeMachine salient=m;
+    salient.inductance.x[PE_MD]=0.03f;
+    first=-1;
+    CHECK(!PeSearch_Bind(&salient,&table,&first) && first==-1);
     /* 重复首点不会改变最优点。核对可行、投影和禁止降额三种结果。 */
     for (int n=-5;n<=5;++n) {
         PeSearch one=s;
@@ -478,6 +640,9 @@ static int allocation(void)
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
+#if PE_UNIT_TEST
+    if (!strcmp(argv[1],"phase_coefficients")) return phase_coefficients();
+#endif
     if (!strcmp(argv[1],"diagnostic")) return diagnostic();
     if (!strcmp(argv[1],"signal")) return signal();
     if (!strcmp(argv[1],"transform")) return transform();

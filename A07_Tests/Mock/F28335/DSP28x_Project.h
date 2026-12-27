@@ -20,6 +20,7 @@ enum {
 typedef struct {
     uint32_t all;
     struct {
+        uint16_t CPUTIMER2ENCLK, TSS, TIE, TRB, INTSEL, INTEN, INTPRD, INTx1;
         uint16_t TBCLKSYNC, ADCENCLK, SPIAENCLK, REF_SEL, CPS, ADCCLKPS, ACQ_PS;
         uint16_t SMODE_SEL, SEQ_CASC, RST_SEQ1, EPWM_SOCA_SEQ1;
         uint16_t SPICHAR, MASTER_SLAVE, TALK, SPIFFENA, SPISWRESET;
@@ -57,8 +58,8 @@ typedef struct {
     TestRegister GPADIR, GPAMUX1, GPAMUX2, GPAQSEL1, GPAQSEL2;
     TestRegister GPBCLEAR, GPBSET, GPBMUX2, GPBDIR, GPBQSEL2;
 } TestGpio;
-typedef struct { TestRegister PCLKCR0, PCLKCR1, HISPCP, LOSPCP; } TestClock;
-typedef struct { TestRegister TIM; } TestTimer;
+typedef struct { TestRegister PCLKCR0, PCLKCR1, PCLKCR3, HISPCP, LOSPCP; } TestClock;
+typedef struct { TestRegister TIM, TCR, PRD, TPR, TPRH; } TestTimer;
 extern struct EPWM_REGS EPwm1Regs, EPwm2Regs, EPwm3Regs, EPwm4Regs, EPwm5Regs, EPwm6Regs;
 extern TestAdc AdcRegs;
 extern TestSpi SpiaRegs;
@@ -66,4 +67,27 @@ extern TestGpio GpioDataRegs, GpioCtrlRegs;
 extern TestClock SysCtrlRegs;
 TestTimer *test_timer(void);
 #define CpuTimer2Regs (*test_timer())
+
+#if PE_INTEGRATION_TEST
+#include "F28335_Target.h"
+#define DSP28_28335 1
+#define DSP28_PLLCR 10
+#define DSP28_DIVSEL 2
+#define __interrupt
+enum { ET_CTR_ZERO=1, PIEACK_GROUP3=4, M_INT3=4 };
+typedef struct { TestRegister PIEACK, PIEIER3; } TestPie;
+typedef struct { void (*EPWM1_INT)(void); } TestVector;
+extern TestPie PieCtrlRegs;
+extern TestVector PieVectTable;
+extern unsigned IER, IFR, interrupts, watchdog, pll, divider;
+#define DINT (interrupts=0)
+#define EINT (interrupts=1)
+#define DisableDog() (watchdog=0)
+#define InitPll(m,d) ((void)(pll=(m)), (void)(divider=(d)))
+void InitPieCtrl(void);
+void InitPieVectTable(void);
+void Isr_PwmIsr(void);
+int IT_board_start(void);
+int IT_board_check(PeTarget *t, const volatile uint32_t *idle, void (*background)(void));
+#endif
 #endif

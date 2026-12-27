@@ -40,6 +40,16 @@
 
 `Unit` 和 `Integration` 表示层级。含异常激励的用例同时带 `FaultInjection`，`Regression` 选中整套 PC 用例。按模块和层级可组合筛选，例如 `-Label 'Unit,BSW'` 只检查公共服务，`-Label 'Integration,BSW'` 则覆盖驱动及跨层调用。筛选的是整项用例，同一用例中的正常拍与故障拍一并执行。
 
+[PC 专用配置](../README.md#专用测试配置)只在 `PE_BUILD_PC` 与 `BUILD_TESTING` 同时启用时提供。两个开关默认关闭，独立于 CTest 标签。已有入口可给出可判定结果时直接复用，例如用单候选给定检查投影，用独立的轴 PI 入口检查积分裕量。
+
+- `PE_UNIT_TEST` 在 [DTP_Ctrl.c](../A03_ControlLib/DTP_Ctrl.c) 中编入 `UT_phase_trig`，转交给正式计算，供测试直接比较两组旋转系数。
+- `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_current`。仅供 PC 单线程在本次 `MtrCtrl_Run` 返回后、下次调用前读取。先匹配实例和事件，再按 `sampled` 读取基准角和采样共享标志，按 `transformed` 读取作用中心共享标志及六相电压。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
+- 同一集成开关只在 [test_f28335](../A07_Tests/CMakeLists.txt) 中配合 [PC 寄存器替身](../A07_Tests/Mock/F28335/DSP28x_Project.h) 编译 [F28335_Main.c](../A01_BSW/Drivers/F28335/F28335_Main.c)。`IT_board_start` 复用启动体。启动后由 [IT_board_check](../A07_Tests/Integration/BSW/Test_F28335_Drv.c) 通过已登记的向量触发两次中断，并在中断外调用后台函数。正常启动核对计时、事件确认、禁止、请求消费及跳闸锁存。时钟冲突则检查不会启用中断。
+
+[控制库测试](../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c)直接给正逆变换独立输入，在后续限幅前按相轴投影核对。电流环从已知旧积分核对比例项、前馈、候选值与最终提交。[主机回放](../A07_Tests/Integration/ISR/Test_PWM_ISR.c)通过已有入口验证原码、校正来源和版本。两个[参考模型](../A06_Simulation/Simulink/TestPeReferences.m)另查最初三拍、采样时刻、重启和全波形。
+
+正式控制、C Caller 和目标构建不依赖这些测试接口。板端固件仍由原 `main` 无限轮询后台，PC 替身不能验证实际中断时延或引脚电平。
+
 ## F28335 双三相 RAM 工程
 
 原生工程随产品维护。[.project](../A00_Products/DTP/F28335/CCS/.project) 通过路径变量链接仓库与 SDK 原件，[.cproject](../A00_Products/DTP/F28335/CCS/.cproject) 保存 RAM 编译和链接选项，[.ccsproject](../A00_Products/DTP/F28335/CCS/.ccsproject) 选择手动维护的 [XDS100v3 目标配置](../A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。新增编译单元时在 CCS 中按变量链接，映像检查直接读取原生工程的文件清单和编译器版本。

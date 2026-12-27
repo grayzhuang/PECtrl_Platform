@@ -31,7 +31,7 @@ if (-not $cmake) {
     throw '找不到 CMake。请安装 CMake 3.20 或更新版本，或安装 Visual Studio 的 C++ CMake 工具。'
 }
 $ctest = Join-Path (Split-Path -Parent $cmake) ('ctest' + [IO.Path]::GetExtension($cmake))
-$options = @('-DPE_BUILD_PC=ON', '-DBUILD_TESTING=ON')
+$options = @('-DPE_BUILD_PC=ON', '-DBUILD_TESTING=ON', '-DPE_UNIT_TEST=OFF', '-DPE_INTEGRATION_TEST=OFF')
 if (-not $IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja', 'NMake Makefiles', 'MinGW Makefiles') {
     $options += '-DCMAKE_BUILD_TYPE=Release'
 }

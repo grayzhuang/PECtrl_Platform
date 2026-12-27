@@ -6,7 +6,10 @@
 #if !DSP28_28335 || DSP28_PLLCR != 10 || DSP28_DIVSEL != 2 || PE_SYSCLK_MHZ != 150
 #error Unexpected F28335 clock configuration
 #endif
-#if __TI_COMPILER_VERSION__ != 22006001 || defined(__TI_EABI__) || !defined(__TMS320C28XX_FPU32__)
+#if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
+/* 仅 PC 寄存器替身复用启动体。真实 DSP 工程始终核对工具链。 */
+#define main IT_board_start
+#elif __TI_COMPILER_VERSION__ != 22006001 || defined(__TI_EABI__) || !defined(__TMS320C28XX_FPU32__)
 #error Expected TI C2000 CGT 22.6.1.LTS, COFF and FPU32
 #endif
 
@@ -91,5 +94,9 @@ int main(void)
         target.status = PE_INVALID;
         pe_rte_inhibit(&target.rte, &target.output, PE_F_CONFIG, 0);
     }
+#if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
+    return IT_board_check(&target, &idle_count, pe_background_step);
+#else
     for (;;) pe_background_step();
+#endif
 }

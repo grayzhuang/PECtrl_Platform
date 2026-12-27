@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Sim_PWM_ISR.h"
+#if PE_INTEGRATION_TEST
+#include "Drive_Ctrl_Internal.h"
+#endif
 #include "PC_PWM_ISR.h"
 #include "Test_Common.h"
 #include "F28335_ADC_Vectors.h"
@@ -62,6 +65,16 @@ static int raw_startup(void)
             CHECK(pe_isr_host_step(&dirty,&test,sequence,f.y,f.diag,f.event));
             CHECK(!memcmp(reference.y,f.y,sizeof f.y) && !memcmp(reference.diag,f.diag,sizeof f.diag));
             CHECK(!memcmp(reference.event,f.event,sizeof f.event));
+#if PE_INTEGRATION_TEST
+            CHECK(IT_current.event==dirty.input.event && IT_current.instance==dirty.input.instance);
+            CHECK(IT_current.transformed==dirty.output.loop_called);
+            if (IT_current.transformed) {
+                PeAngles a;
+                CHECK(IT_current.sampled && IT_current.same_sample && IT_current.same_center);
+                CHECK(PhaseAngle_Calc(&dirty.rte.active,&dirty.input.time,dirty.output.motion,&a));
+                CHECK(IT_current.sample==a.sample[0] && IT_current.center==a.center[0]);
+            }
+#endif
             CHECK(dirty.output.command.event==clean.output.command.event);
             CHECK(dirty.output.request.load_id==clean.output.request.load_id);
             CHECK(!memcmp(&dirty.output.request.duty,&clean.output.request.duty,sizeof(PePhases)));
@@ -98,8 +111,8 @@ static int raw_startup(void)
         CHECK(pe_isr_host_step(&limited,&opt,stimulus,f.y,f.diag,f.event));
         CHECK(f.event[PE_EVT_EVENT]==(uint32_t)k && !f.event[PE_EVT_FAULTS]);
         if (k==2202) continue;
-        CHECK(f.event[PE_EVT_REQUEST] && f.y[6] && f.event[PE_EVT_MOD_LIMITING]==held);
-        CHECK(f.event[PE_EVT_INTEGRATED]==!held && f.diag[PE_DIAG_SCALE_UVW]==1);
+        CHECK(f.event[PE_EVT_REQUEST] && f.y[6] && f.event[PE_EVT_MOD_LIMITING]==(uint32_t)held);
+        CHECK(f.event[PE_EVT_INTEGRATED]==(uint32_t)!held && f.diag[PE_DIAG_SCALE_UVW]==1);
         CHECK((f.diag[PE_DIAG_SCALE_ABC]<1)==held);
         if (k==2203) memcpy(old,f.y+11,sizeof old);
         if (held) CHECK(!memcmp(old,f.y+11,sizeof old));
@@ -125,10 +138,61 @@ static int raw_startup(void)
     return 0;
 }
 
+/* 入口分别核对工程量帧、原码校正和 C Caller 的失败交付。 */
+static int host_inputs(void)
+{
+    const PeDriveConfig c=ProductConfig_Default();
+    double u[14]={0,0,0,0,0,0,0,0,0,63,0,48,30,3};
+    const uint8_t initial[PE_ISR_STATE]={0};
+    Frame f;
+    PeTarget t;
+    CHECK(pe_target_init(&t,&c)==PE_OK);
+    const double invalid[][4]={{2,0,0,1},{0,-1,0,1},{1,0,4095,1},{0,1,0,0},{0,1,0,NAN}};
+    for (unsigned j=0;j<sizeof invalid/sizeof invalid[0];++j)
+        CHECK(!pe_isr_adc_start(&t,invalid[j]) && t.adc.active.version==1 && !t.entries);
+    for (int mode=0;mode<4;++mode) {
+        const double options[12]={0,1,-1,1,-1,-1,-1,-1,mode&1,mode>>1,mode?4:0,mode?0.999:1};
+        pe_sim_pwm_isr(u,1,options,initial,f.y,f.diag,f.event,f.state,&f.ok);
+        CHECK(f.ok && f.event[PE_EVT_ADC_MANUAL]==(unsigned)mode);
+        CHECK(f.event[PE_EVT_ADC_VERSION]==(mode?2U:1U) && f.event[PE_EVT_ADC_READY]);
+        CHECK(f.diag[PE_DIAG_ADC_ZERO_CODE]==(mode&1 ? 4 : 5));
+        if (mode&2) CHECK(NEAR(f.diag[PE_DIAG_ADC_GAIN],0.999));
+        memcpy(&t,f.state,sizeof t);
+        CHECK(t.entries==1 && !pe_isr_adc_start(&t,options+8));
+    }
+    const double bad[12]={0,1,-1,1,-1,-1,-1,-1,1,1,4,0};
+    pe_sim_pwm_isr(u,1,bad,initial,f.y,f.diag,f.event,f.state,&f.ok);
+    CHECK(!f.ok);
+    for (int i=0;i<19;++i) CHECK(f.y[i]==0);
+    for (int i=0;i<PE_ISR_DIAG;++i) CHECK(f.diag[i]==0);
+    for (int i=0;i<PE_ISR_EVENT;++i) CHECK(!f.event[i]);
+    CHECK(pe_replay_status_ok(PE_WAIT) && pe_replay_status_ok(PE_REJECTED));
+    CHECK(pe_replay_status_ok(PE_OK) && !pe_replay_status_ok(PE_INVALID));
+    PeDriveRte r;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    const double wrong[][2]={{8,2},{9,-1},{9,64},{9,0.5},{13,4},{13,-1},{13,1.5}};
+    for (unsigned j=0;j<sizeof wrong/sizeof wrong[0];++j) {
+        int col=(int)wrong[j][0];
+        double saved=u[col];
+        u[col]=wrong[j][1];
+        CHECK(!pe_replay_step(&r,0,u,f.y) && !r.acquired);
+        u[col]=saved;
+    }
+    for (uint32_t k=0;k<3;++k) CHECK(pe_replay_step(&r,k,u,f.y) && !f.y[6]);
+    CHECK(f.y[16]==1 && f.y[17]==PE_STANDBY && NEAR(f.y[18],0.1));
+    u[10]=0.3;
+    CHECK(pe_replay_step(&r,3,u,f.y) && f.y[16]==2 && NEAR(f.y[18],0.3));
+    u[8]=1;
+    CHECK(!pe_replay_step(&r,4,u,f.y) && r.active.version==2);
+    return 0;
+}
+
 /* 交错推进两个实例。带观测的模型入口和不采集诊断的连续 C 服务逐拍比较。 */
 int main(int argc, char **argv)
 {
     if (argc==2 && !strcmp(argv[1],"raw")) return raw_startup();
+    if (argc==2 && !strcmp(argv[1],"host")) return host_inputs();
+    float last[2][4]={{0}};
     uint8_t history[2][PE_ISR_STATE] = {{0}};
     PeTarget ref[2];
     for (int i = 0; i < 2; ++i) {
@@ -155,6 +219,22 @@ int main(int argc, char **argv)
             CHECK(a.event[PE_EVT_EVENT] == k && a.event[PE_EVT_ASW_CALLS] == k+1);
             const uint32_t speed_due = (uint32_t)(k%10==9);
             CHECK(a.event[PE_EVT_SPEED_DUE] == speed_due);
+            /* 零速、零反馈。此处给定保持在线性区，按本实例上一拍的提交值核对。 */
+            if (a.event[PE_EVT_LOOP_CALLED]) {
+                for (int axis=0;axis<4;++axis) {
+                    const double set=a.diag[PE_DIAG_I_REF_MD+axis];
+                    const double old=last[i][axis];
+                    const double raw=old+(axis<2 ? 1 : 2)*set;
+                    const double next=old+(axis<2 ? 0.1 : 0.2)*set;
+                    CHECK(a.diag[PE_DIAG_I_FBK_MD+axis]==0 && a.diag[PE_DIAG_U_FF_MD+axis]==0);
+                    CHECK(a.diag[PE_DIAG_INT_OLD_MD+axis]==old);
+                    CHECK(NEAR(a.diag[PE_DIAG_U_RAW_MD+axis],raw) && NEAR(a.diag[PE_DIAG_U_CMD_MD+axis],raw));
+                    CHECK(NEAR(a.diag[PE_DIAG_INT_CAND_MD+axis],next));
+                    CHECK(NEAR(a.diag[PE_DIAG_INT_STATE_MD+axis],a.event[PE_EVT_MOD_LIMITING] ? old : next));
+                    CHECK(a.y[11+axis]==a.diag[PE_DIAG_INT_STATE_MD+axis]);
+                    last[i][axis]=a.diag[PE_DIAG_INT_STATE_MD+axis];
+                }
+            }
             if (i && k >= 9) {
                 CHECK(a.event[PE_EVT_SPEED_UPDATED] == speed_due);
                 CHECK(a.event[PE_EVT_TORQUE_ORIGIN] == k-(k+1)%10);

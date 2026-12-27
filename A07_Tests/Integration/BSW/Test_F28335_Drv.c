@@ -59,7 +59,7 @@ TestTimer *test_timer(void)
     return &timer;
 }
 
-static PeF28335Raw sample(void)
+static void setup_sample(void)
 {
     /* 真实驱动读取左对齐寄存器。测试原码与工程量判据分别维护。 */
     const uint16_t *codes = adc_vectors[ADC_PHASE_ORDER];
@@ -82,6 +82,11 @@ static PeF28335Raw sample(void)
     SpiaRegs.SPISTS.bit.INT_FLAG = 0;
     transfers = 0;
     replies = 2;
+}
+
+static PeF28335Raw sample(void)
+{
+    setup_sample();
     PeF28335Raw raw = {0};
     pe_f28335_acquire(&raw);
     return raw;
@@ -194,9 +199,11 @@ static int acquisition(void)
     CHECK(AdcRegs.ADCMAXCONV.all == 5 && AdcRegs.ADCCHSELSEQ1.all == 0x213 &&
           AdcRegs.ADCCHSELSEQ2.all == 0x74 && AdcRegs.ADCTRL2.bit.EPWM_SOCA_SEQ1);
     CHECK(EPwm1Regs.ETSEL.bit.SOCAEN && EPwm1Regs.ETSEL.bit.SOCASEL == ET_CTR_PRD);
+    /* 替身读计数器时递减一次，检查驱动实际取得的首次中断时间。 */
+    timer.TIM.all=UINT32_MAX-99U;
     PeF28335Raw r = sample();
     CHECK(r.adc_ready && r.inhibited && AdcRegs.ADCST.bit.INT_SEQ1_CLR && EPwm1Regs.ETCLR.bit.SOCA);
-    r.irq_us = 100;
+    CHECK(r.irq_us==100);
     CHECK(pe_target_io_step(&t, &r) == PE_OK && !t.output.faults && t.input.sample == 1);
     CHECK(t.input.valid_mask == 63 && t.input.bus_mask == 3 && t.dc_current_valid == 3);
     const double scale = 3.0/4095.0 * (2796.0*3.0/4095.0/2.048);
@@ -816,9 +823,81 @@ static int adc_concurrent(void)
     return 0;
 }
 
+#if PE_INTEGRATION_TEST
+TestPie PieCtrlRegs;
+TestVector PieVectTable;
+unsigned IER, IFR, interrupts=1, watchdog=1, pll, divider;
+static bool clock_conflict;
+
+void InitPieCtrl(void)
+{
+    PieCtrlRegs=(TestPie){0};
+    IER=IFR=0xffffU;
+}
+
+void InitPieVectTable(void)
+{
+    PieVectTable=(TestVector){0};
+    /* 仅模拟外设时钟冲突，不修改目标实例或控制许可。 */
+    if (clock_conflict) SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC=1;
+}
+
+int IT_board_check(PeTarget *t, const volatile uint32_t *idle, void (*background)(void))
+{
+    CHECK(!watchdog && pll==10 && divider==2 && !IFR && *idle==0);
+    CHECK(SysCtrlRegs.PCLKCR3.bit.CPUTIMER2ENCLK==1 && timer.TCR.bit.TIE==0);
+    CHECK(timer.PRD.all==UINT32_MAX && timer.TPR.all==149 && !timer.TPRH.all && timer.TCR.bit.TRB);
+    if (clock_conflict) {
+        CHECK(t->status==PE_INVALID && t->rte.pwm.inhibited && (t->output.faults&PE_F_CONFIG));
+        CHECK(!IER && !interrupts && !PieVectTable.EPWM1_INT && timer.TCR.bit.TSS);
+        return 0;
+    }
+    CHECK(t->status==PE_WAIT && t->rte.pwm.inhibited && t->tbprd==7500);
+    CHECK(PieVectTable.EPWM1_INT==Isr_PwmIsr && interrupts && IER==M_INT3);
+    CHECK(SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC && !timer.TCR.bit.TSS);
+    CHECK(EPwm1Regs.ETSEL.bit.INTSEL==ET_CTR_ZERO && EPwm1Regs.ETSEL.bit.INTEN);
+    CHECK(EPwm1Regs.ETPS.bit.INTPRD==ET_1ST && PieCtrlRegs.PIEIER3.bit.INTx1);
+    background();
+    CHECK(*idle==1 && !t->entries);
+    const PeCalibration edit={1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(pe_cal_request(&t->rte,edit)==PE_QUEUED);
+    /* 从安装好的中断向量进入。ISR 不处理后台的 QUEUED 请求。 */
+    setup_sample();
+    EPwm1Regs.ETCLR.bit.INT=0;
+    PieCtrlRegs.PIEACK.all=0;
+    timer.TIM.all=UINT32_MAX-99U;
+    PieVectTable.EPWM1_INT();
+    CHECK(t->input.now_us==100 && t->entries==1 && t->completed==1 && !t->input.command.enable);
+    CHECK(transfers==2 && t->input.valid_mask==63 && t->input.bus_mask==3);
+    CHECK(t->rte.cal.status==PE_QUEUED && t->rte.pwm.inhibited && *idle==1);
+    CHECK(EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
+    for (int i=0;i<6;++i) CHECK(phases[i]->AQCSFRC.all==5 && phases[i]->CMPA.half.CMPA==3750);
+    background();
+    CHECK(t->rte.cal.status==PE_IDLE && *idle==2 && t->rte.cal.pending.machine.resistance==0.3f);
+    background();
+    CHECK(*idle==3 && t->rte.active.version==1 && t->rte.active.machine.resistance==0.1f);
+    setup_sample();
+    EPwm1Regs.ETCLR.bit.INT=0;
+    PieCtrlRegs.PIEACK.all=0;
+    EPwm6Regs.TZFLG.bit.OST=1;
+    timer.TIM.all=UINT32_MAX-199U;
+    PieVectTable.EPWM1_INT();
+    CHECK(transfers==2 && EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
+    CHECK(t->input.now_us==200 && t->entries==2 && t->trip_phases==32 && t->rte.drive.trip_bridge==2);
+    CHECK((t->output.faults&PE_F_TRIP) && t->rte.pwm.inhibited && EPwm6Regs.TZFLG.bit.OST);
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc == 2) {
+#if PE_INTEGRATION_TEST
+        if (!strcmp(argv[1], "board") || !strcmp(argv[1], "clock_conflict")) {
+            clock_conflict=!strcmp(argv[1], "clock_conflict");
+            return IT_board_start();
+        }
+#endif
         if (!strcmp(argv[1], "adc_sources")) return adc_sources();
         if (!strcmp(argv[1], "adc_switch")) return adc_switch();
         if (!strcmp(argv[1], "adc_evidence")) return adc_evidence();

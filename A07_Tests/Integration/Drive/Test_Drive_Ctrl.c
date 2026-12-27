@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Drive_PC.h"
+#if PE_INTEGRATION_TEST
+#include "Drive_Ctrl_Internal.h"
+#endif
 #include "Test_Common.h"
 #include <float.h>
 
@@ -97,7 +100,7 @@ static int bus_protection(void)
     c.common_flt.on_us=c.common_flt.off_us=200;
     for (int high=0;high<2;++high) for (int j=0;j<2;++j) {
         CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-        const float trip=high ? 61 : 23;
+        const float trip=high ? 61.0f : 23.0f;
         for (uint32_t k=0;k<=3;++k) {
             float v[2]={30,30};
             if (k<2) v[1-j]=trip;
@@ -244,6 +247,13 @@ static int timing(void)
         PeModulation mod;
         CHECK(pe_phase_to_axes(&v.phase,a.sample,&expected));
         CHECK(pe_axes_to_phase(&o.control.voltage,a.center,&phase));
+#if PE_INTEGRATION_TEST
+        CHECK(IT_current.instance==v.instance && IT_current.event==v.event);
+        CHECK(IT_current.sampled && IT_current.transformed);
+        CHECK(IT_current.same_sample==!(j&1) && IT_current.same_center==!(j&2));
+        CHECK(IT_current.sample==a.sample[0] && IT_current.center==a.center[0]);
+        for (int i=0;i<6;++i) CHECK(NEAR(IT_current.voltage.x[i],phase.x[i]));
+#endif
         CHECK(pe_modulate(&phase,c.bridge,v.Dc_Bus_Volt_Meas,c.mod.Dc_Bus_Volt_Min,&mod));
         for (int i=0;i<4;++i) CHECK(NEAR(o.feedback.x[i],expected.x[i]));
         for (int i=0;i<6;++i) CHECK(NEAR(o.request.duty.x[i],mod.duty.x[i]));
@@ -420,8 +430,35 @@ static int phase_evidence(void)
     return 0;
 }
 
+/* 拍初、候选与清零值互异。四个桥掩码逐一判定提交或保持。 */
+static int commit_paths(void)
+{
+    const PeDriveInput in={.time={.load_id=41,.clock=7}};
+    const PeAxes old={{1,2,3,4}}, next={{-1,-2,-3,-4}};
+    for (int k=0;k<7;++k) {
+        PeCurrentState state={.previous=true,.integral=old};
+        PeDriveOutput out={0};
+        out.loop_called=k<4;
+        out.modulation.limiting=k<4 ? (uint16_t)k : 0;
+        out.modulation.duty=(PePhases){{0.2f,0.3f,0.4f,0.5f,0.6f,0.7f}};
+        out.control.next=next;
+        if (k==5) out.faults=PE_F_COMMAND;
+        CurCtrl_Commit(&state,&in,k==6 ? PE_GATE_OFF : PE_GATE_PWM,&out);
+        CHECK(state.previous==(k<5) && out.request.valid==(k<4) && out.request.permit==(k<4));
+        CHECK(out.limited==(k>0 && k<4));
+        for (int j=0;j<4;++j)
+            CHECK(state.integral.x[j]==(k==0 ? next.x[j] : k<4 ? old.x[j] : 0));
+        if (k<4) {
+            CHECK(out.request.gate==PE_GATE_PWM && out.request.load_id==41 && out.request.clock==7);
+            for (int j=0;j<6;++j) CHECK(out.request.duty.x[j]==out.modulation.duty.x[j]);
+        }
+    }
+    return 0;
+}
+
 static int electrical(void)
 {
+    CHECK(!commit_paths());
     CHECK(!phase_evidence());
     PeDriveRte r;
     PeDriveOutput o;
@@ -563,6 +600,10 @@ static int speed(void)
     PeSpeed s = {0};
     in.command.target = 120;
     CHECK(SpdCtrl_Exec(&s,&r.active,&in,c.search.torque,100) && NEAR(s.torque,1));
+    CHECK(NEAR(s.integral,0.02) && s.ramp==120);
+    CHECK(SpdCtrl_Exec(&s,&r.active,&in,(PeRange){0,0},100));
+    CHECK(s.torque==0 && s.limited && NEAR(s.integral,0.02));
+    CHECK(!SpdCtrl_Exec(&s,&r.active,&in,c.search.torque,NAN) && s.ramp==120);
     s.torque_ramp = 6;
     float torque;
     CHECK(TrqCmd_Exec(&s,&r.active,c.search.torque,6,&torque) && torque==3);
@@ -803,6 +844,19 @@ static int qualification(void)
     PeDriveOutput o;
     PeDriveParam p;
     CHECK(AswParam_Build(&c,7,&p) && p.derived_version==7);
+    /* 两种参数基准的映射及拒绝混填。 */
+    CHECK(!MtrParam_Find(MTR_NONE));
+    const MtrParam_t *second=MtrParam_Find(MTR_DTPPMSM_02);
+    PeMachine m;
+    CHECK(second && MtrParam_Convert(second,&m) && m.pairs==5);
+    const double modal[4]={0.0025,0.004,0.0015,0.002};
+    for (int i=0;i<4;++i) CHECK(NEAR(m.inductance.x[i],modal[i]));
+    MtrParam_t mixed=*second;
+    mixed.modal.x[3]=1;
+    CHECK(!MtrParam_Convert(&mixed,&m) && NEAR(m.inductance.x[3],0.002));
+    mixed=*MtrParam_Find(MTR_DTPPMSM_01);
+    mixed.mutual_q=0.002f;
+    CHECK(!MtrParam_Convert(&mixed,&m) && m.pairs==5);
     CHECK(NEAR(p.base.first_factor,0.6) && p.base.peak==3);
     CHECK(p.base.duty[1].mid==0.5f && p.base.duty[0].width==c.bridge[0].duty.high-c.bridge[0].duty.low);
     PeDriveConfig odd=c;
@@ -853,6 +907,15 @@ static int qualification(void)
     CHECK(step(&r,frame(&r,4),&o)==PE_OK && !r.pwm.inhibited);
     CHECK(!CtrlSw_ParamValid(NULL,&p) && !CtrlSw_ParamValid(&r.drive,NULL));
     CHECK(CtrlSw_Init(NULL,1,&p)==PE_INVALID);
+    /* 独立初始化失败时旧许可不可继续使用。 */
+    for (int k=0;k<4;++k) {
+        PeDrive copy=r.drive;
+        PeDriveParam arg=r.active;
+        if (k==2) arg.version=0;
+        if (k==3) ++arg.derived_version;
+        CHECK(CtrlSw_Init(&copy,k==0 ? 0U : 1U,k==1 ? NULL : &arg)==PE_INVALID);
+        CHECK(copy.latched==PE_F_CONFIG && !copy.param.valid && !copy.instance);
+    }
     for (int n=0; n<6; ++n) {
         /* 独立入口分别接收状态与参数。保持运行实例只读。 */
         PeDrive s = r.drive;
