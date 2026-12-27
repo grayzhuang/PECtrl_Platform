@@ -125,6 +125,23 @@ static int pwm_quantization(void)
         }
     }
     PeActuation a=good;
+    /* 逐个半计数及左右相邻浮点值对照取整定义，覆盖最大合法 top。 */
+    for (unsigned n=750; n<6750; ++n) {
+        const float h=((float)n+0.5f)/7500.0f;
+        a.duty.x[0]=nextafterf(h,0);
+        a.duty.x[1]=h;
+        a.duty.x[2]=nextafterf(h,1);
+        pe_pwm_compare_prepared(&a.duty,&p);
+        for (int i=0; i<3; ++i)
+            CHECK(p.compare[i]==(uint16_t)floorf(a.duty.x[i]*7500.0f+0.5f));
+    }
+    PeBridge full[2]={{3,0,{0,1}},{3,0,{0,1}}};
+    PePwm largest={.top=UINT16_MAX};
+    CHECK(pe_pwm_bounds_prepare(full,largest.top,&largest.bounds));
+    a.duty=(PePhases){{0,0.5f,1,1,0,0.5f}};
+    pe_pwm_compare_prepared(&a.duty,&largest);
+    CHECK(largest.compare[0]==0 && largest.compare[1]==32768 && largest.compare[2]==65535);
+    a=good;
     const float half[]={nextafterf(0.125f,0),0.125f,nextafterf(0.125f,1)};
     const uint16_t values[2][3]={{12,13,13},{937,938,938}};
     for (int j=0; j<2; ++j) {

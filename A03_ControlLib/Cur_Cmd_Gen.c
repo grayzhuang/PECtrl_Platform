@@ -85,17 +85,25 @@ static bool project_q(const PeMachine *m, float w, float d, float demand,
 }
 
 static bool select_base(const PeMachine *m, const PeSearch *s, float w, float torque,
-                        float imax, float umax, PePoint *point)
+                        float imax, float umax, const PeBaseLimits *base, PePoint *point)
 {
     float best_error = FLT_MAX, best_norm = FLT_MAX;
     bool found = false;
     for (int n = 0; n < s->count; ++n) {
-        const float d = s->points[n], k = torque_factor(m, d);
+        const float d = s->points[n];
+        const float k = !n && base ? base->first_factor : torque_factor(m, d);
         const float demand = torque/k;
         if (!isfinite(demand)) return false;
         float q = demand;
         if (!feasible(m, w, d, q, imax, umax) &&
             (!s->derate || !project_q(m, w, d, demand, imax, umax, &q))) continue;
+        /* 唯一候选已可行，首点不属于弱磁扩展，无需比较误差与范数。 */
+        if (s->count == 1) {
+            point->current = (PeAxes){{d, q, 0, 0}};
+            point->factor = k;
+            point->derated = q != demand;
+            return true;
+        }
         const float error = q == demand ? 0 : fabsf(torque - k*q);
         const float norm = d*d + q*q;
         if (error < best_error || (error == best_error && norm < best_norm)) {
@@ -133,7 +141,7 @@ static bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, const PeRange *
     }
     for (int j = 0; j < 2; ++j)
         if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j]) || bridge[j].peak > 1e18f) return false;
-    return pe_command_prepared(m, s, limits, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
+    return pe_command_prepared(m, s, limits, bridge, NULL, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
 }
 
 bool pe_current_command(const PeMachine *m, const PeSearch *s,
@@ -151,17 +159,20 @@ bool pe_current_command_in_range(const PeMachine *m, const PeSearch *s, PeRange 
 }
 
 bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
-                         const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
+                         const PeBridge bridge[2], const PeBaseLimits *base, const float Dc_Bus_Volt_Meas[2],
                          float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
-    float imax = FLT_MAX, umax = FLT_MAX;
+    const float imax = base ? base->peak :
+        (bridge[0].peak < bridge[1].peak ? bridge[0].peak : bridge[1].peak);
+    float available[2];
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        const float u = Dc_Bus_Volt_Meas[j]*(b->duty.high - b->duty.low)*PE_INV_SQRT3_F - b->reserve;
+        const float width = base ? base->duty[j].width : b->duty.high - b->duty.low;
+        const float u = Dc_Bus_Volt_Meas[j]*width*PE_INV_SQRT3_F - b->reserve;
         if (!(u > 0 && u <= 1e18f)) return false;
-        umax = fminf(umax, u);
-        imax = fminf(imax, b->peak);
+        available[j] = u;
     }
+    const float umax = available[0] < available[1] ? available[0] : available[1];
     PePoint point = {0};
     if (direct) {
         if (!(direct->d >= s->min_d) || !feasible(m, w, direct->d, direct->q, imax, umax))
@@ -169,7 +180,7 @@ bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
         point.current = (PeAxes){{direct->d, direct->q, 0, 0}};
         point.factor = torque_factor(m, direct->d);
         if (!(point.factor > s->min_factor) || !isfinite(point.factor)) return false;
-    } else if (!select_base(m, s, w, torque, imax, umax, &point)) return false;
+    } else if (!select_base(m, s, w, torque, imax, umax, base, &point)) return false;
 
     point.estimate = estimate_torque(m, &point.current, point.factor);
     if (!(point.estimate >= limits.low && point.estimate <= limits.high)) return false;

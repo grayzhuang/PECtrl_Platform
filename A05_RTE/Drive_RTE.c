@@ -55,14 +55,17 @@ PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
     /* 只重算与新机组合的固定点分母。失败前不改活动组。 */
     const PeSearch *search = &r->active.config.search;
     const float *l = machine.inductance.x;
+    float first_factor = 0;
     for (unsigned i = 0; i < search->count; ++i) {
         const float factor = 3.0f*machine.pairs*
             (machine.flux + (l[PE_MD] - l[PE_MQ])*search->points[i]);
         if (!(factor > search->min_factor) || !isfinite(factor)) return PE_INVALID;
+        if (!i) first_factor = factor;
     }
     const uint32_t instance = r->drive.instance;
     const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
     r->active.machine = machine;
+    r->active.base.first_factor = first_factor;
     r->active.config.motor = motor;
     r->active.shift = record->shift;
     ++r->active.version;
@@ -153,9 +156,11 @@ PeCalStatus pe_cal_idle(PeDriveRte *r)
             r->drive.source != PE_SPEED || !speed_rate_only(q) ||
             !(q->speed_rate > 0 && q->speed_rate <= active->config.speed_rate)) break;
         /* 旧斜率的步长已有限，收紧只可能下溢。 */
-        if (q->speed_rate*active->speed_period == 0) break;
+        const float step = q->speed_rate*active->speed_period;
+        if (step == 0) break;
         cal->pending = *active;
         cal->pending.config.speed_rate = q->speed_rate;
+        cal->pending.speed_step = step;
         cal->pending.version = cal->pending.derived_version = q->base + 1U;
         result = PE_READY;
         break;
@@ -270,11 +275,21 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
             faults |= PE_F_COMMAND;
         if (!in->service_released) faults |= PE_F_SERVICE;
     }
+    const bool duplicate = r->acquired && in->event == r->event;
+    const bool local_late = path == PE_PATH_ACTIVE && c->period_us > c->prediction_us;
+    if (path == PE_PATH_ACTIVE && r->acquired && !duplicate && !local_late) {
+        /* 本地续拍必进 ASW。先撤销请求，未执行阶段的观测由该阶段清零。 */
+        out->request = empty_output.request;
+        out->command.valid = false;
+        out->speed_feedback = 0;
+        out->speed_called = out->loop_called = out->waiting = out->limited = false;
+    } else {
+        *out = empty_output;
+    }
     /* 只把本拍输入的故障交给 ASW，外部窗口原因仍按原顺序锁存。 */
-    *out = empty_output;
     out->faults = faults;
     faults |= w->faults;
-    if (r->acquired && in->event == r->event) {
+    if (duplicate) {
         if (faults) {
             if (r->cal.status == PE_READY) r->cal.status = PE_DENIED;
             pe_rte_inhibit(r, out, faults, in->event);
@@ -334,7 +349,7 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
             if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;
         }
     }
-    if (path == PE_PATH_ACTIVE ? c->period_us > c->prediction_us :
+    if (path == PE_PATH_ACTIVE ? local_late :
         (in->time.clock != r->clock || w->clock != r->clock || in->time.load_id != w->load_id ||
          in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us)) {
         if (faults) pe_rte_inhibit(r, out, faults, in->event);

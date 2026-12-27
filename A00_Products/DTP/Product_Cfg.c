@@ -72,26 +72,37 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
         const PeBridge *b = &c->bridge[j];
         if (!pe_bridge_valid(b) || b->peak >= c->sustained ||
             b->peak > 1e18f) return false;
+        p.base.duty[j].width = b->duty.high - b->duty.low;
+        p.base.duty[j].mid = (b->duty.high + b->duty.low)*0.5f;
     }
+    p.base.peak = c->bridge[0].peak < c->bridge[1].peak ? c->bridge[0].peak : c->bridge[1].peak;
     /* 配置表的每个候选都必须能作为求解分母，包括首点和弱磁扩展。 */
     const float *l = p.machine.inductance.x;
     for (unsigned i = 0; i < c->search.count; ++i) {
         const float factor = 3.0f*p.machine.pairs*
             (p.machine.flux + (l[PE_MD] - l[PE_MQ])*c->search.points[i]);
         if (!(factor > c->search.min_factor) || !isfinite(factor)) return false;
+        if (!i) p.base.first_factor = factor;
     }
     p.config = *c;
     p.version = version;
     p.shift = record->shift;
     p.period = (float)c->period_us * 1e-6f;
+    /* 与 acquire 的整数微秒对齐，奇数周期只截断半周期。 */
+    const uint32_t half = c->period_us/2U;
+    const uint32_t sample = 0U - half;
+    p.sample_s = (sample <= c->prediction_us ? (float)sample : -(float)half)*1e-6f;
+    p.center_s = (float)(c->period_us + half)*1e-6f;
     p.speed_period = p.period*c->speed_div;
     p.speed_ki_ts = c->speed_ki*p.speed_period;
+    p.speed_step = c->speed_rate*p.speed_period;
+    p.torque_step = c->torque_rate*p.period;
     /* 周期达到 18 倍时间常数时，单精度系数已舍入为 1，避免 FastRTS 指数表越界。 */
     p.alpha = c->speed_tau <= p.period*SPEED_FILTER_INV_LIMIT
               ? 1.0f : 1.0f - expf(-p.period/c->speed_tau);
     if (!positive(p.alpha) || p.alpha > 1 ||
-        !isfinite(p.speed_ki_ts) || !positive(c->speed_rate*p.speed_period) ||
-        (c->torque_rate > 0 && !positive(c->torque_rate*p.period))) return false;
+        !isfinite(p.speed_ki_ts) || !positive(p.speed_step) ||
+        (c->torque_rate > 0 && !positive(p.torque_step))) return false;
     p.gains.decouple = c->decouple;
     p.gains.kp = c->kp;
     for (int i = 0; i < PE_AXES; ++i) {

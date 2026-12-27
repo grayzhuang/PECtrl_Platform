@@ -43,8 +43,13 @@ PeScalar pe_lpf_step(float sample, float alpha, PeFilter *state)
 
 float pe_angle_wrap(float angle)
 {
-    if (!(fabsf(angle) <= 128.0f * PE_TAU_F)) return NAN;
-    float x = fmodf(angle, PE_TAU_F);
+    /* 第一周无需取余。正向第二周内相减可精确表示。 */
+    float x = angle;
+    if (!(fabsf(angle) < PE_TAU_F)) {
+        if (angle >= PE_TAU_F && angle < 2.0f*PE_TAU_F) return angle - PE_TAU_F;
+        if (!(fabsf(angle) <= 128.0f*PE_TAU_F)) return NAN;
+        x = fmodf(angle, PE_TAU_F);
+    }
     if (x < 0) x += PE_TAU_F;
     return x >= PE_TAU_F ? 0 : x;
 }

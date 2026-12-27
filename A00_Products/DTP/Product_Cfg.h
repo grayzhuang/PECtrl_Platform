@@ -44,6 +44,9 @@ typedef struct {
     PeDriveConfig config;
     PeMachine machine;
     PeCurrentGains gains;
+    PeBaseLimits base;
+    float speed_step, torque_step; /* 每次任务的斜坡步长，r/min、N·m */
+    float sample_s, center_s; /* 本地原码相对位置锁存的预测时间，s */
     float period, speed_period, speed_ki_ts, alpha, shift;
     uint32_t version, derived_version; /* 仅完整构建成功后，两者才同版 */
 } PeDriveParam;

@@ -155,9 +155,13 @@ static void init_pins(void)
 
 uint16_t pe_f28335_trips(void)
 {
-    uint16_t mask = 0;
-    for (uint16_t i = 0; i < 6; ++i)
-        if (pwm[i]->TZFLG.bit.OST) mask |= (uint16_t)(1U << i);
+    /* 各语句分别读一次实时锁存，先读到跳闸也必须采齐其余五相。 */
+    uint16_t mask = EPwm1Regs.TZFLG.bit.OST;
+    mask |= EPwm2Regs.TZFLG.bit.OST << 1;
+    mask |= EPwm3Regs.TZFLG.bit.OST << 2;
+    mask |= EPwm4Regs.TZFLG.bit.OST << 3;
+    mask |= EPwm5Regs.TZFLG.bit.OST << 4;
+    mask |= EPwm6Regs.TZFLG.bit.OST << 5;
     return mask;
 }
 
@@ -268,21 +272,26 @@ void pe_f28335_acquire(PeF28335Raw *raw)
 
 void pe_f28335_write(const uint16_t compare[6])
 {
-    if (!pins_isolated()) {
+    if (!pins_isolated() ||
+        compare[0] >= EPwm1Regs.TBPRD || compare[1] >= EPwm2Regs.TBPRD ||
+        compare[2] >= EPwm3Regs.TBPRD || compare[3] >= EPwm4Regs.TBPRD ||
+        compare[4] >= EPwm5Regs.TBPRD || compare[5] >= EPwm6Regs.TBPRD) {
         pe_f28335_inhibit();
         return;
     }
-    for (int i = 0; i < 6; ++i) {
-        if (compare[i] >= pwm[i]->TBPRD) {
-            pe_f28335_inhibit();
-            return;
-        }
-    }
     /* 异步跳闸停止后续访问，锁存留给紧邻的 ISR 出口处理。 */
-    for (int i = 0; i < 6; ++i) {
-        if (pe_f28335_trips()) return;
-        pwm[i]->CMPA.half.CMPA = compare[i];
-    }
+    if (pe_f28335_trips()) return;
+    EPwm1Regs.CMPA.half.CMPA = compare[0];
+    if (pe_f28335_trips()) return;
+    EPwm2Regs.CMPA.half.CMPA = compare[1];
+    if (pe_f28335_trips()) return;
+    EPwm3Regs.CMPA.half.CMPA = compare[2];
+    if (pe_f28335_trips()) return;
+    EPwm4Regs.CMPA.half.CMPA = compare[3];
+    if (pe_f28335_trips()) return;
+    EPwm5Regs.CMPA.half.CMPA = compare[4];
+    if (pe_f28335_trips()) return;
+    EPwm6Regs.CMPA.half.CMPA = compare[5];
     /* 仅允许内部波形。比较值与解除连续强制均在零点装载，GPIO 保持隔离。 */
     for (int i = 0; i < 6; ++i) {
         pwm[i]->DBCTL.bit.POLSEL = DB_ACTV_HIC;

@@ -43,9 +43,10 @@ $providers = @{
     _sqrtf = @($fast,'sqrt_f32.obj')
     _expf = @($fast,'exp_f32.obj')
     _c_int00 = @($rts,'boot28.asm.obj')
-    _floorf = @($rts,'s_floorf.c.obj')
     _fmodf = @($rts,'e_fmodf.c.obj')
 }
+# 六相量化直接截断非负乘加结果，本版 RAM 不再需要取整库函数。
+if ($symbols | Where-Object name -CEQ '_floorf') { throw 'RAM 量化路径重新引入了 floorf。' }
 foreach ($name in $providers.Keys) {
     $symbol = @($symbols | Where-Object name -CEQ $name)
     if ($symbol.Count -ne 1) { throw "运行库符号缺失或重复。$name" }

@@ -17,6 +17,13 @@ typedef struct {
     uint16_t harmonic_count;
     float harmonic_speed; /* 已验证的最大电角速度绝对值 rad/s */
 } PeSearch;
+
+/* 整拍随参数版发布的静态约束。母线电压仍逐拍读取。 */
+typedef struct { float width, mid; } PeDutyWindow;
+typedef struct {
+    float first_factor, peak; /* 首点转矩系数 N·m/A，两桥较小峰值 A */
+    PeDutyWindow duty[2];
+} PeBaseLimits;
 typedef struct {
     PeAxes current;
     float estimate, factor;

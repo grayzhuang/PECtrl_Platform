@@ -47,6 +47,12 @@ bool CtrlSw_AdcMatches(const PeDrive *s, const PeDriveInput *in)
            (!s->adc_seen || q->sample != s->adc_sample);
 }
 
+/* 只用于本地构造的证据。healthy 已蕴含 NEW、无强制动作、无间断且允许恢复。 */
+static inline bool recovered(const PeConfirm *state)
+{
+    return state->release_ok && state->timer == PE_TIMER_IDLE && !state->confirmed;
+}
+
 static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                                PeMotion *motion, bool *healthy, PeMotorPath path)
 {
@@ -93,10 +99,12 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
                              .tick = in->time.sample_us[j], .detect = true, .recover = true};
         sample.trip = valid && in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt;
         sample.healthy = valid && !sample.trip;
-        Flt_Prot_Step(&bus->under, &sample, flt->on_us, flt->off_us);
+        if (!sample.healthy || !recovered(&bus->under))
+            Flt_Prot_Step(&bus->under, &sample, flt->on_us, flt->off_us);
         sample.trip = valid && in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt;
         sample.healthy = valid && !sample.trip;
-        Flt_Prot_Step(&bus->over, &sample, flt->on_us, flt->off_us);
+        if (!sample.healthy || !recovered(&bus->over))
+            Flt_Prot_Step(&bus->over, &sample, flt->on_us, flt->off_us);
         if (bus->under.confirmed) faults |= PE_F_UNDER;
         if (bus->over.confirmed) faults |= PE_F_OVER;
         *healthy &= bus->under.release_ok && bus->over.release_ok;
@@ -131,6 +139,7 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
             sample.detect = sample.recover = true;
             sample.gap_before = false;
             sample.force_trip = valid && amp >= c->instant;
+            if (sample.healthy && recovered(&s->phase[i])) continue;
             Flt_Prot_Step(&s->phase[i], &sample, c->on_us, c->off_us);
             if (s->phase[i].confirmed) {
                 faults |= PE_F_PHASE;
@@ -141,8 +150,11 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
     }
     if (!in->position_valid || !in->present ||
         !MotionFbk_Upd(&s->motion, p, in->mechanical, in->time.position_us, motion)) {
+        static const PeMotionState reset = {0};
+        static const PeMotion stopped = {0};
         faults |= PE_F_MOTION;
-        s->motion = (PeMotionState){0};
+        s->motion = reset;
+        if (path == PE_PATH_ACTIVE) *motion = stopped;
     } else if (fabsf(motion->rpm) >= c->rpm_max) faults |= PE_F_SPEED;
     return faults;
 }

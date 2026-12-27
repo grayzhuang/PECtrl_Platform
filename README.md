@@ -103,7 +103,7 @@ legend('给定','反馈')
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
 - 双三相算法可用 [`pe_current_step_ref`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`pe_current_command_in_range`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
-- [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。升级时重新编译全部调用方，重新初始化整机状态。
+- [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。`PeDriveParam` 新增[快环派生量](A08_Doc/DualThreePhase.md#入口和所有权)，升级时重新编译全部调用方并初始化整机状态，旧版二进制状态不能复用。
 - [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。有限占空比和舍入后的计数分别按桥限幅，六路整组交付。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `PePwm` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [BSP_Intf.h](A04_Interface/BSP_Intf.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。

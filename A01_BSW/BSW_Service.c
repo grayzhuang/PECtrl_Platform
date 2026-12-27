@@ -149,7 +149,8 @@ bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *
 #endif
 static uint16_t pwm_quantize(float duty, uint16_t top, uint16_t low, uint16_t high)
 {
-    const uint16_t n = (uint16_t)floorf(duty*top + 0.5f);
+    /* 两入口均保证 0 ≤ duty ≤ 1。非负单精度值截断后至多为 top。 */
+    const uint16_t n = (uint16_t)(duty*top + 0.5f);
     return n < low ? low : n > high ? high : n;
 }
 

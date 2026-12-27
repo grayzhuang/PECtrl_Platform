@@ -227,6 +227,29 @@ static int timing(void)
     c.prediction_us = 205;
     CHECK(AswParam_Build(&c,1,&standalone));
     CHECK(!PhaseAngle_Calc(&standalone,&t,m,&a));
+    /* 采样、作用中心分别同刻或错开，和独立角数组变换交叉核对。 */
+    for (int j=0; j<4; ++j) {
+        PeDriveRte trial;
+        CHECK(!startup(&trial,&o,1));
+        PeDriveInput v=frame(&trial,4);
+        v.mechanical=0.0025f;
+        v.phase=(PePhases){{1,-2,1,-1,0.5f,0.5f}};
+        v.time.sample_us[0]-=20;
+        v.time.sample_us[1]-=(j&1) ? 10 : 20;
+        if (j&2) v.time.center_us[1]+=10;
+        CHECK(step(&trial,v,&o)==PE_OK && o.request.valid && !o.faults);
+        CHECK(PhaseAngle_Calc(&trial.active,&v.time,o.motion,&a));
+        PeAxes expected;
+        PePhases phase;
+        PeModulation mod;
+        CHECK(pe_phase_to_axes(&v.phase,a.sample,&expected));
+        CHECK(pe_axes_to_phase(&o.control.voltage,a.center,&phase));
+        CHECK(pe_modulate(&phase,c.bridge,v.Dc_Bus_Volt_Meas,c.mod.Dc_Bus_Volt_Min,&mod));
+        for (int i=0;i<4;++i) CHECK(NEAR(o.feedback.x[i],expected.x[i]));
+        for (int i=0;i<6;++i) CHECK(NEAR(o.request.duty.x[i],mod.duty.x[i]));
+        if (j&1) CHECK(!memcmp(&o.feedback,&expected,sizeof expected));
+        if (j&2) CHECK(!memcmp(&o.request.duty,&mod.duty,sizeof mod.duty));
+    }
     c = ProductConfig_Default();
     c.period_us = 1000; c.speed_div = 1; c.speed_phase = 0;
     CHECK(AswParam_Build(&c,1,&standalone));
@@ -362,6 +385,37 @@ static int phase_evidence(void)
         in.valid_mask^=bit;
         CHECK(!CtrlSw_Check(&missing,&r.active,&in,&out) && out.faults==PE_F_SENSOR);
         CHECK(missing.bad_phase==bit && !missing.phase[i].release_ok);
+    }
+    /* 环绕计时后稳定健康，再经历回差、失效、瞬时动作和恢复。 */
+    PeConfirm ref[10]={0};
+    PeDrive s;
+    CHECK(CtrlSw_Init(&s,1,&r.active)==PE_OK);
+    s.mode=PE_STANDBY;
+    for (uint32_t k=0; k<30; ++k) {
+        in=frame(&r,k);
+        in.time.sample_us[0]=in.time.sample_us[1]=k*100U-150U;
+        if (k==6) in.valid_mask=62;
+        if (k==7) in.bus_mask=1;
+        if (k==8) in.phase.x[1]=c.release;
+        if (k==9) in.phase.x[2]=c.instant;
+        if (k>=10 && k<13) in.phase.x[3]=-c.sustained;
+        if (k==13) in.Dc_Bus_Volt_Meas[0]=25;
+        if (k==14) in.Dc_Bus_Volt_Meas[1]=60;
+        CtrlSw_Check(&s,&r.active,&in,&out);
+        for (int i=0;i<10;++i) {
+            const bool phase=i<6;
+            const int j=phase ? i/3 : (i-6)/2;
+            const bool valid=phase ? (in.valid_mask & (1U<<i)) : (in.bus_mask & (1U<<j));
+            const float x=phase ? fabsf(in.phase.x[i]) : in.Dc_Bus_Volt_Meas[j];
+            const bool trip=phase ? x>=c.sustained : (i%2 ? x>=60 : x<=25);
+            PeEvidence e={.kind=valid ? PE_NEW : PE_BREAK,.tick=in.time.sample_us[j],
+                .trip=valid && trip,.healthy=valid && (phase ? x<c.release : !trip),
+                .detect=true,.recover=true,.force_trip=valid && phase && x>=c.instant};
+            CHECK(pe_fault_confirm(&ref[i],e,phase ? c.on_us : 0,phase ? c.off_us : 0)==valid);
+            const PeConfirm *actual=phase ? &s.phase[i] : (i%2 ? &s.bus[j].over : &s.bus[j].under);
+            CHECK(actual->timer==ref[i].timer && actual->start==ref[i].start);
+            CHECK(actual->confirmed==ref[i].confirmed && actual->release_ok==ref[i].release_ok);
+        }
     }
     return 0;
 }
@@ -749,6 +803,13 @@ static int qualification(void)
     PeDriveOutput o;
     PeDriveParam p;
     CHECK(AswParam_Build(&c,7,&p) && p.derived_version==7);
+    CHECK(NEAR(p.base.first_factor,0.6) && p.base.peak==3);
+    CHECK(p.base.duty[1].mid==0.5f && p.base.duty[0].width==c.bridge[0].duty.high-c.bridge[0].duty.low);
+    PeDriveConfig odd=c;
+    odd.period_us=101;
+    PeDriveParam offsets;
+    CHECK(AswParam_Build(&odd,1,&offsets));
+    CHECK(offsets.sample_s==-50*1e-6f && offsets.center_s==151*1e-6f);
     CHECK(fabsf(p.alpha-0.39346934f)<1e-6f);
     c.speed_tau=100e-6f/18.0f;
     CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
@@ -1005,6 +1066,7 @@ static int rate_update(void)
     CHECK(r.cal.applied_event==9 && o.command.version==2 && o.request.version==2);
     CHECK(NEAR(r.drive.speed.ramp,5) && r.calls==10 && r.active.gains.kp.x[0]==1);
     CHECK(r.active.machine.resistance==0.1f && r.active.config.speed_rate==5000);
+    CHECK(r.active.speed_step==5000*r.active.speed_period);
     CHECK(step(&late,in,&o)==PE_OK && o.speed_called && NEAR(late.drive.speed.ramp,10));
     CHECK(pe_cal_idle(&late)==PE_READY);
     for (int i=0;i<11;++i) {

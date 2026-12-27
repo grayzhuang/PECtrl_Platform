@@ -98,6 +98,20 @@ static int signal(void)
     f.valid = false;
     CHECK(pe_lpf_step(4,0.25f,&f).value==4 && !pe_lpf_step(4,0,&f).valid);
     CHECK(NEAR(pe_angle_wrap(-PE_PI_F/2),1.5*PE_PI_F) && pe_angle_wrap(PE_TAU_F)==0);
+    const float turns[]={-128,-2,-1,-0.0f,0,1,2,128};
+    for (unsigned j=0; j<sizeof turns/sizeof turns[0]; ++j) {
+        const float t=turns[j]*PE_TAU_F;
+        const float x[]={nextafterf(t,-INFINITY),t,nextafterf(t,INFINITY)};
+        for (int i=0; i<3; ++i) {
+            const float y=pe_angle_wrap(x[i]);
+            if (fabsf(x[i])>128*PE_TAU_F) { CHECK(isnan(y)); continue; }
+            float ref=fmodf(x[i],PE_TAU_F);
+            if (ref<0) ref+=PE_TAU_F;
+            if (ref>=PE_TAU_F) ref=0;
+            CHECK(!memcmp(&ref,&y,sizeof y));
+        }
+    }
+    CHECK(isnan(pe_angle_wrap(NAN)) && isnan(pe_angle_wrap(INFINITY)));
     float u, next;
     CHECK(pe_pi_step(2,1,0.5f,-3,3,0.5f,&u,&next) && u==2.5f && next==1);
     CHECK(pe_pi_step(2,1,0.5f,-3,3,next,&u,&next) && u==3 && next==1);
@@ -355,6 +369,21 @@ static int allocation(void)
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
     PePoint p;
+    /* 重复首点不会改变最优点。核对可行、投影和禁止降额三种结果。 */
+    for (int n=-5;n<=5;++n) {
+        PeSearch one=s;
+        one.derate=n>=0;
+        PeSearch two=one;
+        two.count=2;
+        PePoint a,z;
+        const float request=0.6f*n;
+        const bool ok=pe_current_command(&m,&one,b,volts,0,0,request,NULL,&a);
+        CHECK(pe_current_command(&m,&two,b,volts,0,0,request,NULL,&z)==ok);
+        if (ok) {
+            CHECK(!memcmp(&a.current,&z.current,sizeof a.current) && a.estimate==z.estimate);
+            CHECK(a.factor==z.factor && a.derated==z.derated && !a.weakening && !z.weakening);
+        }
+    }
     /* 表可非单调。最小 d 在中间，必须在取首个可行点以前淘汰坏组合。 */
     s.count=3;
     s.points[1]=-2;

@@ -40,6 +40,36 @@ static int raw_startup(void)
         CHECK(host.rte.pwm.inhibited && !f.y[6] && board.rte.pwm.inhibited && !board.output.request.valid);
     }
     CHECK(board.output.mode==PE_STANDBY && board.zero.count==1000);
+    /* 从同一初态预填旧诊断，逐拍核对等待、调节、停机、再启动与故障。 */
+    for (int speed=0; speed<2; ++speed) {
+        PeTarget clean=host, dirty=host;
+        PeIsrOptions test=opt;
+        test.speed_mode=speed!=0;
+        test.rdc_timeout_at=2234;
+        double sequence[PE_REPLAY_INPUTS]={0,0,0,0,0,0,0,speed ? 12 : 1.2,0,63,0,48,48,3};
+        for (int k=2202; k<=2235; ++k) {
+            sequence[8]=k<2214 || k>=2217;
+            dirty.output=(PeDriveOutput){
+                .mode=PE_RUN,.faults=PE_F_TRIP,.speed_feedback=999,.limited=true,
+                .speed_called=true,.loop_called=true,.waiting=true,.old={{1,2,3,4}},
+                .request={.valid=true,.permit=true,.gate=PE_GATE_PWM,.load_id=99,.duty={{1,1,1,1,1,1}}},
+                .command={.valid=true,.event=99,.point={.estimate=1}},.motion={1,2,3,true},
+                .feedback={{1,2,3,4}},.control={.limited=15,.next={{1,2,3,4}}},
+                .modulation={.limiting=3,.scale={1,1},.duty={{1,1,1,1,1,1}}}};
+            clean.output=(PeDriveOutput){0};
+            Frame reference;
+            CHECK(pe_isr_host_step(&clean,&test,sequence,reference.y,reference.diag,reference.event));
+            CHECK(pe_isr_host_step(&dirty,&test,sequence,f.y,f.diag,f.event));
+            CHECK(!memcmp(reference.y,f.y,sizeof f.y) && !memcmp(reference.diag,f.diag,sizeof f.diag));
+            CHECK(!memcmp(reference.event,f.event,sizeof f.event));
+            CHECK(dirty.output.command.event==clean.output.command.event);
+            CHECK(dirty.output.request.load_id==clean.output.request.load_id);
+            CHECK(!memcmp(&dirty.output.request.duty,&clean.output.request.duty,sizeof(PePhases)));
+            if (k>=2214 && k<2217) CHECK(dirty.output.mode==PE_STANDBY && !dirty.output.request.permit);
+            if (k==2233) CHECK(dirty.output.request.permit && dirty.output.loop_called);
+            if (k==2234) CHECK(dirty.output.faults==PE_F_MOTION && !dirty.output.request.permit);
+        }
+    }
     PeTarget damaged=board;
     PeF28335Raw bad=raw;
     bad.adc[1]=4095;
