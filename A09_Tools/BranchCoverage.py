@@ -23,7 +23,10 @@ def collect(functions):
         if source.startswith("A07_"):
             continue
         name = fn["name"].split(":")[-1]
-        if file.name == "F28335_Main.c" and name == "IT_Board_Start":
+        # 测试目标单独命名的入口与原文件 main 共用同一组源码区间。
+        if (file.name, name) in (("F28335_Main.c", "IT_Board_Start"),
+                                 ("Export_Mtr.c", "Test_Export_Mtr_Main"),
+                                 ("Loop_Demo.c", "Test_Loop_Demo_Main")):
             name = "main"
         label = source + "::" + name
         counts[label] += fn["count"]

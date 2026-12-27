@@ -16,7 +16,9 @@ pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 
 `-PythonExe` 可指定解释器路径。省略时依次使用 `PE_TEST_PYTHON`、本机 Conda 已登记的 `pectrl` 环境和 PATH 中的 `python`。也可先运行 `conda activate pectrl`，供后面的命令行示例使用。
 
-脚本在 `Build/pc` 下构建示例和测试动态库，由 pytest 按 CTest 清单逐例启动独立进程。全量通过后执行闭环自检并导出两份 CSV。PC 编译与回归直接使用 C 参数库，不生成或检查电机参数快照。Simulink 主机构建会自动导出并核验[电机快照](A08_Doc/DualThreePhase.md#选参与标定)。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
+脚本在 `Build/pc` 下构建 `pe_pc_tests`，只编译测试动态库及其依赖。pytest 按 CTest 清单逐例启动独立的 Python 进程，每例只装入一个测试库。默认构建和日常回归均不编译或启动项目 EXE。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
+
+`demo_selfcheck` 验证两个对象连续自检的结果。`winding` 和 `buck` 分别执行带波形的闭环，未筛选的全量回归通过后，脚本从本轮日志生成下表中的两份 CSV。PC 回归直接使用 C 参数库。Simulink 主机构建会单独生成并核验[电机快照](A08_Doc/DualThreePhase.md#选参与标定)。
 
 | 示例 | 给定 | 控制周期 | 时长 | 波形 |
 |---|---:|---:|---:|---|
@@ -51,9 +53,18 @@ python -B -m pytest -q A07_Tests/Framework/test_framework.py
 
 ```sh
 cmake -S . -B Build/pc
-cmake --build Build/pc --config Release
+cmake --build Build/pc --config Release --target pe_pc_tests
 ctest --test-dir Build/pc -C Release --print-labels
 ctest --test-dir Build/pc -C Release --no-tests=error --output-on-failure
+```
+
+Visual Studio 生成器首次配置时可能在 `CMakeFiles` 下生成 CMake 自己的 `CompilerIdC.exe`。若需验证空目录中连编译器探测也不产生 EXE，可在装有 Ninja 的 VS x64 开发终端使用下列独立目录。MSVC 的 `/c` 让识别步骤只生成对象文件，其余试编译使用静态库。已有 `Build/pc` 可继续沿用原生成器。
+
+```powershell
+$python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+cmake -S . -B Build/pc-libs -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_C_FLAGS=/c -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release "-DPython3_EXECUTABLE=$python"
+cmake --build Build/pc-libs
+& $python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/pc-libs --pe-profile 00
 ```
 
 ### 专用测试配置
@@ -78,7 +89,13 @@ python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut_it 
 
 ### PC 工具与分支覆盖
 
-[工具回归](A07_Tests/Integration/ISR/Test_PC_Tools.py)检查示例、参数导出和回放命令的输入、输出及退出码。可单独运行 `python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/pc/Release`，单配置构建传入实际包含可执行文件的目录。使用 Python 3.9 或更新版本并启用断言。
+以下步骤会显式构建和运行项目命令行程序，仅用于独立的[工具接口验收](A07_Tests/Integration/ISR/Test_PC_Tools.py)或包含工具的覆盖率统计。日常测试使用上面的 `TestPc.ps1`。验收使用独立目录，检查参数、输入流、输出和退出码。下面以多配置生成器为例，单配置生成器将最后一行目录改为 `Build/cli`。使用 Python 3.9 或更新版本并启用断言。
+
+```sh
+cmake -S . -B Build/cli -DBUILD_TESTING=OFF
+cmake --build Build/cli --config Release --target pe_demo pe_export_motor pe_replay
+python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/cli/Release
+```
 
 需要分支记录时，在 VS x64 开发环境中使用同一版本的 clang-cl、llvm-profdata 和 llvm-cov，并确保 CMake、CTest 和 Ninja 可用。以下示例将两种测试开关同时启用。`$records` 指向一轮 `TestPeDrive` 输出目录，包含 31 对原始输入和参考输出。省略 `--replay $records` 可仅运行登记用例和工具用例。每轮使用新的记录目录。
 
@@ -88,7 +105,7 @@ cmake -S . -B Build/llvm -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_BUILD_TYPE
   '-DCMAKE_C_FLAGS=/clang:-fprofile-instr-generate /clang:-fcoverage-mapping /utf-8' `
   "-DCMAKE_EXE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib" `
   "-DCMAKE_MODULE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib"
-cmake --build Build/llvm
+cmake --build Build/llvm --target pe_pc_tests pe_demo pe_export_motor pe_replay
 $run = 'Build/coverage-' + (Get-Date -Format yyyyMMdd-HHmmss)
 python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/llvm --profiles $run --replay $records
 python A09_Tools/BranchCoverage.py "$run/manifest.json" "$run/report"

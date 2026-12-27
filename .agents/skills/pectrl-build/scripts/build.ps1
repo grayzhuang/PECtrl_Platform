@@ -103,7 +103,7 @@ if ($run) {
         elseif ($test) {
             if ($Label) { & $entry -Label $Label } else { & $entry }
         } else {
-            # 仅编译时不调用会执行 pytest、自检和波形导出的 TestPc.ps1。
+            # 仅编译测试库，不执行 pytest 或发布波形。
             $cmake = Get-Command cmake -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
             if (!$cmake -and $IsWindows) {
                 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -114,24 +114,22 @@ if ($run) {
             if (!$IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja','NMake Makefiles','MinGW Makefiles') { $flags += '-DCMAKE_BUILD_TYPE=Release' }
             & $cmake -S $root -B $dir @flags
             if ($LASTEXITCODE) { throw 'PC 配置失败。' }
-            & $cmake --build $dir --config Release --parallel
+            & $cmake --build $dir --config Release --target pe_pc_tests --parallel
             if ($LASTEXITCODE) { throw 'PC 编译失败。' }
         }
     } 2>&1 | Tee-Object -FilePath $log | Out-Host
 }
 
-if (!$ti) {
-    $suffix = if ($IsWindows) { '.exe' } else { '' }
-    if (!$sim) {
-        $bin = if (Test-Path -LiteralPath "$dir/Release/pe_demo$suffix") { "$dir/Release" } else { $dir }
-        $expected += "$bin/pe_demo$suffix"
-        $ext = if ($IsWindows) { '.dll' } else { '.so' }
-        foreach ($module in $info.TestModules.Values) { $expected += "$bin/$module$ext" }
-    }
-    $exporter = "$bin/pe_export_motor$suffix"
-    $expected += $exporter,"$bin/pe_replay$suffix"
+if (!$ti -and !$sim) {
+    $cache = Get-Content -LiteralPath "$dir/CMakeCache.txt"
+    $bin = if ($cache -cmatch '^CMAKE_CONFIGURATION_TYPES:') { "$dir/Release" } else { $dir }
+    $ext = if ($IsWindows) { '.dll' } else { '.so' }
+    foreach ($module in $info.TestModules.Values) { $expected += "$bin/$module$ext" }
 }
 if ($sim) {
+    $suffix = if ($IsWindows) { '.exe' } else { '' }
+    $exporter = "$bin/pe_export_motor$suffix"
+    $expected += $exporter,"$bin/pe_replay$suffix"
     # 只读模式复用工程检查。构建后重新检查新生成的快照和主机依赖。
     $model = if ($run) { & "$skills/pectrl-project/scripts/harness.ps1" } else { $info.Model }
     if ($model.Pending) { throw ($model.Pending -join '，') }
@@ -157,7 +155,6 @@ if (!$run -and $Target -eq 'Probe') {
     }
 }
 if (!$ti -and !$sim) {
-    $cache = Get-Content -LiteralPath "$dir/CMakeCache.txt"
     $switches = @($cache -cmatch '^PE_(UNIT|INTEGRATION)_TEST:BOOL=')
     if ($switches -cnotcontains 'PE_UNIT_TEST:BOOL=OFF' -or $switches -cnotcontains 'PE_INTEGRATION_TEST:BOOL=OFF') {
         throw "REVIEW 请核实 PC 正式配置和库的编译选项。$switches"
@@ -168,7 +165,7 @@ if ($test) {
     $testCount = $results.selected
     if (!$results.success -or !$testCount -or $results.profile -cne '00' -or $results.config -ine 'Release' -or
         $results.build -ne $dir -or $results.counts.PASS -ne $testCount -or $results.cases.Count -ne $testCount -or
-        ($results.cases | Where-Object { $_.status -cne 'PASS' }) -or
+        ($results.cases | Where-Object { $_.status -cne 'PASS' -or [IO.Path]::GetExtension($_.image) -ne $ext }) -or
         (!$Label -and ($results.labels.Count -or $results.names.Count -or $testCount -ne $results.registered))) {
         throw "检查 pytest 的配置、筛选和执行结果 $testLog"
     }

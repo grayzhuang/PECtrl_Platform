@@ -43,13 +43,17 @@
 
 每个 PC 测试目标编成一个动态库。默认入口读取 CTest 的 JSON 清单，每条 C 测试登记启动一个新的 [Python 子进程](../A07_Tests/Framework/case_runner.py)。子进程只加载该项对应的测试库，核对只读的 `Test_Profile`，再调用一次 [Test_Case_Step](../A07_Tests/Common/Test_Intf.h)。选择串使用清单中的参数，省略时用登记名。C 返回 0 表示通过，1 表示断言失败，2 表示未知选择。崩溃、超时、加载或配置错误及漏跑分别记录，均不能放行。
 
-进程退出后，静态状态、模拟寄存器和加载的模块随之释放。pytest 为每项分配独立的工作目录、临时目录和日志。同一登记内保留连续多拍、组合断言和多实例比较。`pe_demo`、`pe_export_motor`、`pe_replay` 保留原有命令行接口。工具退出码按各自的判据检查，`unknown_motor` 在默认回归中须返回 2。
+进程退出后，静态状态、模拟寄存器和加载的模块随之释放。pytest 为每项分配独立的工作目录、临时目录和日志。同一登记内保留连续多拍、组合断言和多实例比较。
+
+日常回归只构建 `pe_pc_tests` 依赖的测试库和静态库。[PC 工具测试库](../A07_Tests/Integration/PC/Test_PC_Tools.c)直接编入原导出器和闭环示例的源文件。两个 `main` 仅在测试目录编译时分别命名，避免符号冲突。`unknown_motor` 向导出器传入 `unknown`，只有导出入口返回 2 时测试才返回 0。测试入口自身返回 2 始终表示未知用例。
+
+`demo_selfcheck` 调用无参数入口，依次检查绕组与 Buck。`winding`、`buck` 复用单对象入口的逐拍检查和波形输出。全量通过后从各例的 `stdout.log` 发布 CSV，不再重复执行这两个闭环。`pe_demo`、`pe_export_motor`、`pe_replay` 仅供[显式工具构建](../README.md#pc-工具与分支覆盖)或仿真主机按依赖选择。
 
 | 目录 | 职责 |
 |---|---|
 | `Framework/` | 从 CTest 读取用例和标签，逐项执行并归档结果。C 测试内保留激励和独立判据。 |
 | `Unit/` | 分别验证 ControlLib 算法、ASW 适配器、BSW 的 ADC 换算与 PWM 比较值服务。 |
-| `Integration/` | RTE 检查状态与实例隔离，Drive 检查整机，ISR 检查调度和回放，BSW 检查 F28335 驱动。配置导出器和闭环示例直接复用产品程序。 |
+| `Integration/` | RTE 检查状态与实例隔离，Drive 检查整机，ISR 检查调度和回放，BSW 检查 F28335 驱动，PC 检查配置拒绝行为和闭环示例。 |
 | `Common/`、`Vectors/` | 共享断言和固定输入。相序映射和启动校零使用各自的原始码向量，预期值由测试独立给出。 |
 | `Mock/F28335/` | 仅供 `test_f28335` 在 PC 上编译真实驱动。寄存器替身不进入目标构建。 |
 | `Target/F28335/` | 由 `TestC28x.ps1` 单独链接的离线探针，不计入 PC 测试数。 |

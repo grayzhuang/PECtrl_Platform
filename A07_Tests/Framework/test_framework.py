@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from case_catalog import Case, catalog, classify, execute
+from case_catalog import Case, RUNNER, catalog, execute
 
 
 HERE = Path(__file__).resolve().parent
@@ -36,11 +36,55 @@ def test_runner_errors(cases, tmp_path):
         execute(pi, tmp_path / "after")
 
 
-def test_tool_refusal(cases):
+def test_dll_catalog(cases):
+    for case in cases.values():
+        assert case.command[1:3] == ("-I", "-B")
+        assert Path(case.command[3]).resolve() == RUNNER
+        assert Path(case.command[4]) == case.image
+        assert case.image.suffix.lower() in (".dll", ".so", ".dylib")
+    assert {"unknown_motor", "winding", "buck", "demo_selfcheck"} <= cases.keys()
+
+
+def test_reject_programs(cases, monkeypatch):
+    # 旧清单、伪装成模块的程序和反向判定均不得进入执行阶段。
+    cmd = cases["unknown_motor"].command
+    program = str(BUILD / "pe_export_motor.exe")
+    for command, invert in (
+        ((program, "unknown"), True),
+        ((program, *cmd[1:]), False),
+        ((*cmd[:4], program, *cmd[5:]), False),
+        (cmd, True),
+    ):
+        props = [dict(name="WILL_FAIL", value=invert)]
+        data = dict(tests=[dict(name="unknown_motor", command=command, properties=props)])
+        monkeypatch.setattr(subprocess, "check_output", lambda args: json.dumps(data))
+        with pytest.raises(ValueError, match="unknown_motor"):
+            catalog(BUILD)
+
+
+def test_tool_refusal(cases, tmp_path):
     case = cases["unknown_motor"]
-    assert classify(case, 2) == "PASS"
-    for code in (0, 1, 3, -1):
-        assert classify(case, code) != "PASS"
+    result = execute(case, tmp_path / "refuse")
+    assert result["status"] == "PASS" and result["code"] == 0
+    assert (tmp_path / "refuse/stdout.log").read_bytes() == b""
+    bad = replace(case, command=(*case.command[:-2], "missing", "00"))
+    result = execute(bad, tmp_path / "missing")
+    assert result["status"] == "UNKNOWN_CASE" and result["code"] == 2
+
+
+def test_closed_loops(cases, tmp_path):
+    for name, count, header in (
+        ("winding", 1200, b"time_s,target_a,current_a,voltage_v"),
+        ("buck", 6000, b"time_s,target_v,output_v,duty"),
+    ):
+        assert execute(cases[name], tmp_path / name)["status"] == "PASS"
+        rows = (tmp_path / name / "stdout.log").read_bytes().splitlines()
+        assert len(rows) == count + 1 and rows[0] == header
+        assert all(len(row.split(b",")) == 4 for row in rows[1:])
+    assert execute(cases["demo_selfcheck"], tmp_path / "both")["status"] == "PASS"
+    lines = (tmp_path / "both/stdout.log").read_bytes().splitlines()
+    assert len(lines) == 2 and lines[0].startswith(b"winding:") and b" A," in lines[0]
+    assert lines[1].startswith(b"buck:") and b" V," in lines[1]
 
 
 def test_process_boundaries(tmp_path):

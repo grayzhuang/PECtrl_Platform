@@ -59,10 +59,14 @@ def run(folder, profiles=None, replay=None):
     lines = check("demo", "pe_demo", [], 0).splitlines()
     assert len(lines) == 2 and lines[0].startswith(b"winding:") and b" A," in lines[0]
     assert lines[1].startswith(b"buck:") and b" V," in lines[1]
+    for name, count in (("winding", 1200), ("buck", 6000)):
+        trace = check("demo_" + name, "pe_demo", [name], 0).splitlines()
+        assert len(trace) == count + 1 and trace[0].startswith(b"time_s,")
     for name, args in (("extra", ["buck", "extra"]), ("unknown", ["missing"])):
         check("demo_" + name, "pe_demo", args, 2)
     check("motor_empty", "pe_export_motor", [], 2)
     check("motor_extra", "pe_export_motor", ["1", "2"], 2)
+    check("motor_unknown", "pe_export_motor", ["unknown"], 2)
     for motor in ("01", "02"):
         key = "DTPPMSM_" + motor
         snapshot = json.loads(check("motor" + motor, "pe_export_motor", [key], 0))

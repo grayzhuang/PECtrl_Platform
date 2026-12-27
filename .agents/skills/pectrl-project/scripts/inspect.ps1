@@ -78,11 +78,18 @@ if ($Target -eq 'CCS') {
     $sources = @{}
     $edges = @{}
     $testModules = @{}
+    $programs = @()
     foreach ($list in $lists) {
         $text = (Get-Content -Raw -LiteralPath $list) -replace '(?m)#.*$', ''
         foreach ($item in [regex]::Matches($text,'(?is)\b(add_library|add_executable|pe_test_program|target_link_libraries|add_custom_target)\s*\(\s*(\w+)\s+([^)]*)\)')) {
             $kind,$owner,$body = $item.Groups[1..3].Value
             $tokens = @($body.Trim() -split '\s+' -replace '"','')
+            if ($kind -eq 'add_executable') {
+                $programs += $owner
+                if (!$hostBuild -and 'EXCLUDE_FROM_ALL' -notin $tokens) {
+                    $issues += "PC 默认构建包含可执行目标 $owner"
+                }
+            }
             if ($kind -eq 'pe_test_program') {
                 $testModules[$owner] = [IO.Path]::GetFileNameWithoutExtension($tokens[0])
             }
@@ -107,10 +114,10 @@ if ($Target -eq 'CCS') {
             if ($needed -notin $targets) { $issues += "pe_sim_host 依赖缺项 $needed" }
         }
     } else {
-        $targets = @($sources.Keys)
+        $targets = @($sources.Keys | Where-Object { $_ -notin $programs })
         $details.TestModules = $testModules
         if (!$testModules.Count) { $issues += '未找到 PC 测试模块' }
-        foreach ($needed in 'pe_control','pe_replay','pe_export_motor','pe_demo') {
+        foreach ($needed in 'pe_control','test_pc_tools') {
             if ($needed -notin $targets) { $issues += "PC 工程缺少目标 $needed" }
         }
     }

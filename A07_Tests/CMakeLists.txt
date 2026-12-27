@@ -9,9 +9,11 @@ if(UNIX)
         pe_drive_rte pe_drive_pc pe_board_pc PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
+add_custom_target(pe_pc_tests)
 function(pe_test_program target source)
     get_filename_component(module "${source}" NAME_WE)
     add_library(${target} MODULE "${source}" ${ARGN})
+    add_dependencies(pe_pc_tests ${target})
     target_include_directories(${target} PRIVATE Common)
     target_compile_definitions(${target} PRIVATE PE_TEST_PROFILE="${pe_profile}")
     set_target_properties(${target} PROPERTIES
@@ -23,28 +25,34 @@ function(pe_test_program target source)
     endif()
 endfunction()
 
-# CTest 与 pytest 共用生成后的命令、标签和选择项。三个 PC 工具继续独立构建。
+# CTest 与 pytest 共用生成后的命令、标签和选择项。每例只装入一个测试库。
 function(pe_case name level labels target)
     if(NOT level MATCHES "^(Unit|Integration)$")
         message(FATAL_ERROR "${name} 的测试层级无效: ${level}")
     endif()
     get_target_property(kind ${target} TYPE)
-    if(kind STREQUAL "MODULE_LIBRARY")
-        set(selector "${name}")
-        if(ARGC GREATER 4)
-            set(selector "${ARGV4}")
-        endif()
-        add_test(NAME ${name} COMMAND "${Python3_EXECUTABLE}" -I -B "${pe_runner}"
-                 "$<TARGET_FILE:${target}>" "${selector}" "${pe_profile}")
-    else()
-        add_test(NAME ${name} COMMAND ${target} ${ARGN})
+    if(NOT kind STREQUAL "MODULE_LIBRARY")
+        message(FATAL_ERROR "${name} 必须使用测试动态库，实际为 ${target} (${kind})")
     endif()
+    set(selector "${name}")
+    if(ARGC GREATER 4)
+        set(selector "${ARGV4}")
+    endif()
+    add_test(NAME ${name} COMMAND "${Python3_EXECUTABLE}" -I -B "${pe_runner}"
+             "$<TARGET_FILE:${target}>" "${selector}" "${pe_profile}")
     set_tests_properties(${name} PROPERTIES LABELS "Regression;${level};${labels}" TIMEOUT 40)
 endfunction()
 
-# 主机导出器的异常路径。只有拒绝未知电机编号才通过。
-pe_case(unknown_motor Integration "Config;FaultInjection" pe_export_motor unknown)
-set_tests_properties(unknown_motor PROPERTIES WILL_FAIL TRUE)
+# 仅本测试目录重命名两个 main，保持原参数解析、闭环判据和输出格式。
+pe_test_program(test_pc_tools Integration/PC/Test_PC_Tools.c
+    ../A09_Tools/Export_Mtr.c ../A00_Products/PC/Loop_Demo.c ../A06_Simulation/PC/Loop_Plant.c)
+set_source_files_properties(../A09_Tools/Export_Mtr.c PROPERTIES
+    COMPILE_DEFINITIONS "main=Test_Export_Mtr_Main;PE_PARAM_SOURCE=\"${param_revision}\"")
+set_source_files_properties(../A00_Products/PC/Loop_Demo.c PROPERTIES
+    COMPILE_DEFINITIONS "main=Test_Loop_Demo_Main")
+target_include_directories(test_pc_tools PRIVATE ../A06_Simulation/PC)
+target_link_libraries(test_pc_tools PRIVATE pe_dtp_config pe_rte pe_board_pc)
+pe_case(unknown_motor Integration "Config;FaultInjection" test_pc_tools)
 
 pe_test_program(test_drive Integration/Drive/Test_Drive_Ctrl.c)
 target_link_libraries(test_drive PRIVATE pe_drive_pc)
@@ -130,8 +138,8 @@ pe_test_program(test_adapter Unit/ASW/Test_Loop_Ctrl.c)
 target_link_libraries(test_adapter PRIVATE pe_asw)
 pe_case(adapter Unit "ASW;PI;FaultInjection" test_adapter)
 
-foreach(plant IN ITEMS winding buck)
-    pe_case(${plant} Integration "Plant;RTE;PI" pe_demo ${plant})
+foreach(plant IN ITEMS winding buck demo_selfcheck)
+    pe_case(${plant} Integration "Plant;RTE;PI" test_pc_tools)
 endforeach()
 
 pe_test_program(test_services Unit/BSW/Test_BSW_Service.c)

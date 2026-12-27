@@ -52,14 +52,15 @@ target_include_directories(pe_drive_rte PUBLIC A05_RTE)
 target_link_libraries(pe_drive_rte PUBLIC pe_drive pe_services)
 
 # 硬件实现由最终产品选择，控制库和应用层没有 PC 依赖。
-option(PE_BUILD_PC "Build the PC examples and tests" ON)
+option(PE_BUILD_PC "Build the PC libraries and enable PC targets" ON)
 if(PE_BUILD_PC)
     add_library(pe_drive_pc STATIC A06_Simulation/PC/Drive_PC.c A06_Simulation/PC/Drive_Replay.c
         A06_Simulation/PC/PC_PWM_ISR.c A00_Products/DTP/F28335/F28335_Target.c)
     target_include_directories(pe_drive_pc PUBLIC A06_Simulation/PC A00_Products/DTP/F28335)
     target_compile_definitions(pe_drive_pc PRIVATE PE_VIRTUAL_IO=1)
     target_link_libraries(pe_drive_pc PUBLIC pe_drive_rte)
-    add_executable(pe_replay A00_Products/PC/Replay_Main.c)
+    # 命令行工具仅由显式目标或独立的 Simulink 主机构建请求。
+    add_executable(pe_replay EXCLUDE_FROM_ALL A00_Products/PC/Replay_Main.c)
     target_link_libraries(pe_replay PRIVATE pe_drive_pc)
 
     set(PE_PARAMETER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Build/Parameters" CACHE PATH "Motor snapshots")
@@ -71,10 +72,10 @@ if(PE_BUILD_PC)
         string(APPEND param_hashes "${hash}")
     endforeach()
     string(SHA256 param_revision "${param_hashes}")
-    add_executable(pe_export_motor A09_Tools/Export_Mtr.c)
+    add_executable(pe_export_motor EXCLUDE_FROM_ALL A09_Tools/Export_Mtr.c)
     target_link_libraries(pe_export_motor PRIVATE pe_dtp_config)
     target_compile_definitions(pe_export_motor PRIVATE PE_PARAM_SOURCE="${param_revision}")
-    # 仿真主机显式依赖此目标。PC 构建与回归只需编译导出器。
+    # 仿真主机显式依赖此目标。日常 PC 回归直接使用 C 参数库。
     add_custom_target(pe_snapshots
         COMMAND ${CMAKE_COMMAND} "-DEXPORTER=$<TARGET_FILE:pe_export_motor>"
             "-DDEST=${PE_PARAMETER_DIR}" "-DREVISION=${param_revision}"
@@ -84,7 +85,7 @@ if(PE_BUILD_PC)
     target_include_directories(pe_board_pc PUBLIC A01_BSW/PC)
     target_link_libraries(pe_board_pc PUBLIC pe_interface)
 
-    add_executable(pe_demo A00_Products/PC/Loop_Demo.c A06_Simulation/PC/Loop_Plant.c)
+    add_executable(pe_demo EXCLUDE_FROM_ALL A00_Products/PC/Loop_Demo.c A06_Simulation/PC/Loop_Plant.c)
     target_include_directories(pe_demo PRIVATE A06_Simulation/PC)
     target_link_libraries(pe_demo PRIVATE pe_rte pe_board_pc)
 

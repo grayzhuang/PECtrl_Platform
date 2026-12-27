@@ -19,10 +19,6 @@ class Case:
     image: Path
     timeout: float
 
-    @property
-    def library(self):
-        return self.image != Path(self.command[0])
-
 
 def catalog(build, config=None, expected=None):
     build = Path(build).resolve()
@@ -42,6 +38,7 @@ def catalog(build, config=None, expected=None):
     if config and fixed and config.lower() != fixed.lower():
         raise ValueError(f"{build} 编译配置为 {fixed}，期望 {config}")
     config = config or fixed or "Release"
+    python = Path(cache.get("Python3_EXECUTABLE") or cache["_Python3_EXECUTABLE"]).resolve()
     args = [cache["CMAKE_CTEST_COMMAND"], "--test-dir", build, "-C", config, "-N", "--show-only=json-v1"]
     data = json.loads(subprocess.check_output(args))
     cases = []
@@ -55,16 +52,14 @@ def catalog(build, config=None, expected=None):
         seen.add(name)
         props = {entry["name"]: entry["value"] for entry in test["properties"]}
         cmd = tuple(test.get("command", []))
-        if not cmd:
-            raise ValueError(f"{name} 无可执行命令，核对配置和构建产物")
-        if len(cmd) == 7 and cmd[1:3] == ("-I", "-B") and Path(cmd[3]).resolve() == RUNNER:
-            image = Path(cmd[4])
-            if cmd[-1] != profile:
-                raise ValueError(f"{name} 登记配置 {cmd[-1]} 与缓存 {profile} 不符")
-        else:
-            image = Path(cmd[0])
-            if image.stem not in ("pe_demo", "pe_export_motor"):
-                raise ValueError(f"{name} 不是本工程的测试库或工具命令")
+        if (len(cmd) != 7 or Path(cmd[0]).resolve() != python or cmd[1:3] != ("-I", "-B")
+                or Path(cmd[3]).resolve() != RUNNER or props.get("WILL_FAIL")):
+            raise ValueError(f"{name} 必须通过 Python 单例入口运行测试库，请重新生成工程")
+        image = Path(cmd[4])
+        if image.suffix.lower() not in (".dll", ".so", ".dylib"):
+            raise ValueError(f"{name} 需要测试动态库 {image}")
+        if cmd[-1] != profile:
+            raise ValueError(f"{name} 登记配置 {cmd[-1]} 与缓存 {profile} 不符")
         if not image.resolve().is_relative_to(build):
             raise ValueError(f"{name} 指向其他构建目录 {image}")
         cases.append(Case(name, tuple(props["LABELS"]), cmd, image, props["TIMEOUT"]))
@@ -73,11 +68,7 @@ def catalog(build, config=None, expected=None):
     return profile, config, cases
 
 
-def classify(case, code):
-    if not case.library:
-        # unknown_motor 专门检查拒绝编号，其他异常退出不能替代该结果。
-        expected = 2 if case.name == "unknown_motor" else 0
-        return "PASS" if code == expected else "FAIL"
+def classify(code):
     return {0: "PASS", 1: "FAIL", 2: "UNKNOWN_CASE", 10: "LOAD_ERROR",
             11: "CONFIG_ERROR"}.get(code, "CRASH")
 
@@ -104,7 +95,7 @@ def execute(case, folder, profile_file=None):
                     child.wait()
                     status = "TIMEOUT"
                 else:
-                    status = classify(case, code)
+                    status = classify(code)
         except OSError as exc:
             status = "LOAD_ERROR"
             err.write(str(exc).encode("utf8"))

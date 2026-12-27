@@ -42,8 +42,8 @@ $build = './.agents/skills/pectrl-build/scripts/build.ps1'
 
 | 目标 | 入口与核验 |
 |---|---|
-| `PC` | [根 CMake](../../../CMakeLists.txt) 的 Release 工具和测试模块，显式关闭两开关。不执行测试、自检或导出。 |
-| `Regression` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 运行 0/0 配置。pytest 读取 CTest 清单，按用例启动新进程。标签区分大小写，逗号取交集，零匹配失败。核对 `Build/pc/TestResult.json` 及本轮目录，区分部分与全量。全量才运行自检和波形校验。 |
+| `PC` | [根 CMake](../../../CMakeLists.txt) 的 `pe_pc_tests`，只构建 Release 测试动态库及其依赖，显式关闭两开关。不运行用例。 |
+| `Regression` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 运行 0/0 配置。pytest 读取 CTest 清单，每例由独立 Python 进程装入测试库。日常 PC 构建和回归不生成或启动项目可执行程序。标签区分大小写，逗号取交集，零匹配失败。核对 `Build/pc/TestResult.json` 及本轮目录，区分部分与全量。`demo_selfcheck` 属于登记用例，未筛选的全量通过后才发布并校验两份 CSV。 |
 | `Simulink` | [主机构建](../../../A09_Tools/BuildPeDrive.ps1) 核对库、回放、导出器与快照。实际构建与本轮导出逐字符比对，旧产物按[模型检查](../pectrl-project/scripts/harness.ps1)核身份。 |
 | `C28x` | [离线入口](../../../A09_Tools/TestC28x.ps1) 按选定编译器与源清单检查对象，忽略旧探针。 |
 | `Probe` | 额外传入已核实的 SDK。核[探针](../../../A07_Tests/Target/F28335/Test_DTP_Link.c)对象、链接脚本、库、OUT 和 MAP。缺启动与 ISR，不能用作 RAM 验收。 |

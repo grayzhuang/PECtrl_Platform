@@ -87,7 +87,7 @@ foreach ($flag in 'PE_UNIT_TEST','PE_INTEGRATION_TEST') {
     if ($cache -cnotcontains "${flag}:BOOL=OFF") { throw "FAIL PC 回归配置不符 $flag" }
 }
 Write-Host "INFO PC 正式配置，CMake 缓存 UT=OFF IT=OFF。状态审核 $auditResult。专用配置另验。"
-& $cmake --build $out --config Release --parallel
+& $cmake --build $out --config Release --target pe_pc_tests --parallel
 if ($LASTEXITCODE) { throw '编译失败。' }
 $run = Join-Path $root ("Build/TestResults/{0:yyyyMMdd-HHmmss-fff}-{1}" -f (Get-Date), $PID)
 $last = Join-Path $out 'TestResult.json'
@@ -105,16 +105,11 @@ if ($rc -or !$report.success -or !$report.selected -or $report.counts.PASS -ne $
 if ($filters.Count) { return }
 if ($report.selected -ne $report.registered) { throw '全量回归未执行全部登记用例。' }
 
-$demo = if ($IsWindows) { 'pe_demo.exe' } else { 'pe_demo' }
-$exe = @((Join-Path $out "Release/$demo"), (Join-Path $out $demo)) |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if (-not $exe) { throw '找不到 PC 示例程序。' }
-& $exe
-if ($LASTEXITCODE) { throw '闭环自检未通过。' }
+# pytest 已按例捕获原始输出。仅发布本轮全量通过的结果，不再重跑闭环。
+Get-Content -LiteralPath "$run/cases/demo_selfcheck/stdout.log"
 foreach ($plant in 'winding', 'buck') {
     $csv = Join-Path $out "$plant.csv"
-    $lines = & $exe $plant
-    if ($LASTEXITCODE) { throw "$plant 波形导出失败。" }
+    $lines = Get-Content -LiteralPath "$run/cases/$plant/stdout.log"
     $lines | Set-Content -LiteralPath $csv -Encoding utf8NoBOM
     Write-Output $csv
 }
