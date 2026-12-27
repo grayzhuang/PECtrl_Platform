@@ -16,7 +16,7 @@ typedef enum {
     PE_DIAG_TORQUE_HOLD, /* Nm */
     PE_DIAG_TORQUE_READ, /* Nm */
     PE_DIAG_TORQUE_EST, /* Nm */
-    PE_DIAG_SCALE, /* 1 */
+    PE_DIAG_SCALE_ABC, /* 1 */
     PE_DIAG_SPAN_ABC, /* V */
     PE_DIAG_SPAN_UVW, /* V */
     PE_DIAG_I_REF_MD, /* A */
@@ -83,6 +83,7 @@ typedef enum {
     PE_DIAG_ADC_V_IDC2, /* V */
     PE_DIAG_ADC_V_BUS1, /* V */
     PE_DIAG_ADC_V_BUS2, /* V */
+    PE_DIAG_SCALE_UVW, /* 1 */
     PE_DIAG_COUNT
 } PeDiagIndex;
 
@@ -103,7 +104,7 @@ typedef enum {
     PE_EVT_LOOP_CALLED,
     PE_EVT_INTEGRATED,
     PE_EVT_LIMIT_MASK,
-    PE_EVT_UNRESOLVED,
+    PE_EVT_MOD_LIMITING,
     PE_EVT_REQUEST,
     PE_EVT_LOAD_ID,
     PE_EVT_ASW_CALLS,
@@ -166,6 +167,7 @@ typedef enum {
     PE_EVT_ADC_FIRST_EVENT,
     PE_EVT_ADC_FIRST_SAMPLE,
     PE_EVT_ADC_FIRST_REASON,
+    PE_EVT_BUS_LATCHED,
     PE_EVT_COUNT
 } PeEventIndex;
 
@@ -174,7 +176,6 @@ typedef struct {
     bool speed_mode, board_timing;
     double exit_trip_at;
     bool raw_io;
-    double dc[2]; /* 理想直流电源电压，V */
     double adc_miss_at, rdc_timeout_at, rdc_fault_at, bad_zero_at;
 } PeIsrOptions;
 

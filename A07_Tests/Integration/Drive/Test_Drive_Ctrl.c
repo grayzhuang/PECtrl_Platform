@@ -3,9 +3,11 @@
 #include "Test_Common.h"
 #include <float.h>
 
+static const float test_bus[2] = {48,48};
+
 static PeDriveInput frame(const PeDriveRte *r, uint32_t k)
 {
-    PeDriveInput in = pe_pc_frame(r,k,k*100U);
+    PeDriveInput in = pe_pc_frame(r,k,k*100U,test_bus,3);
     in.command.enable = k >= 3;
     return in;
 }
@@ -28,6 +30,113 @@ static int startup(PeDriveRte *r, PeDriveOutput *o, uint32_t instance)
     return 0;
 }
 
+/* 同一套阈值，两个独立采样时钟、方向、首发事件和锁存来源。 */
+static int bus_protection(void)
+{
+    PeDriveConfig c=ProductConfig_Default();
+    PeDriveParam p;
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(c.common_flt.Dc_Bus_Under_Volt==25 && c.common_flt.Dc_Bus_Over_Volt==60);
+    CHECK(!c.common_flt.on_us && !c.common_flt.off_us && c.mod.Dc_Bus_Volt_Min==24);
+    const float bad[][3]={{0,60,24},{25,25,24},{61,60,24},{NAN,60,24},
+                          {25,INFINITY,24},{25,60,0},{25,60,NAN},{25,60,INFINITY}};
+    for (unsigned i=0;i<sizeof bad/sizeof bad[0];++i) {
+        PeDriveConfig b=c;
+        b.common_flt.Dc_Bus_Under_Volt=bad[i][0];
+        b.common_flt.Dc_Bus_Over_Volt=bad[i][1];
+        b.mod.Dc_Bus_Volt_Min=bad[i][2];
+        CHECK(!AswParam_Build(&b,1,&p));
+    }
+    /* 初始化的零与实测的零由采样质量区分。 */
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    const float zero[2]={0,0};
+    CHECK(step(&r,pe_pc_frame(&r,0,0,zero,0),&o)==PE_WAIT && !r.acquired && !r.drive.latched);
+    CHECK(step(&r,pe_pc_frame(&r,1,100,zero,3),&o)==PE_OK && r.acquired);
+    CHECK(o.faults==PE_F_UNDER && r.drive.bus_latched==0x28 && r.pwm.inhibited);
+
+    const float boundary[]={0,10,24,24.5f,nextafterf(25,0),25,nextafterf(25,INFINITY),
+                            nextafterf(60,0),60,nextafterf(60,INFINITY)};
+    for (unsigned j=0;j<2;++j) {
+        for (unsigned i=0;i<sizeof boundary/sizeof boundary[0];++i) {
+            CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+            float v[2]={30,30};
+            v[j]=boundary[i];
+            const uint32_t reason=i<6 ? PE_F_UNDER : i>=8 ? PE_F_OVER : 0;
+            const unsigned source=i<6 ? (8U<<(2*j)) : i>=8 ? (16U<<(2*j)) : 0;
+            CHECK(step(&r,pe_pc_frame(&r,0,0,v,3),&o)==PE_OK && o.faults==reason);
+            CHECK(r.drive.bus_latched==source && r.pwm.inhibited);
+        }
+    }
+    const float pair[][2]={{23,23},{61,61},{23,61},{61,23}};
+    const unsigned bits[]={0x28,0x50,0x48,0x30};
+    for (int i=0;i<4;++i) for (int j=0;j<2;++j) {
+        CHECK(!startup(&r,&o,1));
+        CHECK(step(&r,pe_pc_frame(&r,4,400,pair[i],3),&o)==PE_OK);
+        CHECK(r.drive.bus_latched==bits[i] && r.pwm.inhibited && !o.request.valid);
+        for (int b=0;b<2;++b) {
+            const PeBusFault *fb=&r.drive.bus[b];
+            CHECK((pair[i][b]<25 ? fb->first_under_event : fb->first_over_event)==4);
+        }
+        float partial[]={pair[i][0],pair[i][1]};
+        partial[j]=48;
+        CHECK(step(&r,pe_pc_frame(&r,5,500,partial,3),&o)==PE_OK);
+        CHECK(r.drive.bus[j].under.release_ok && r.drive.bus[j].over.release_ok);
+        CHECK(!(r.drive.bus[1-j].under.release_ok && r.drive.bus[1-j].over.release_ok));
+        CHECK(r.drive.bus_latched==bits[i] && r.pwm.inhibited);
+        for (uint32_t k=6;k<=9;++k) {
+            PeDriveInput v=pe_pc_frame(&r,k,k*100,test_bus,3);
+            v.command.reset=k==7 || k==9;
+            v.reset_authorized=k==9;
+            CHECK(step(&r,v,&o)==PE_OK && r.pwm.inhibited);
+            CHECK(r.drive.bus_latched==(k<9 ? bits[i] : 0));
+        }
+        CHECK(!r.drive.latched && o.mode==PE_INIT);
+    }
+    /* 只在此项启用 200 µs 确认时间。错开一拍后再交换两桥。 */
+    c.common_flt.on_us=c.common_flt.off_us=200;
+    for (int high=0;high<2;++high) for (int j=0;j<2;++j) {
+        CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+        const float trip=high ? 61 : 23;
+        for (uint32_t k=0;k<=3;++k) {
+            float v[2]={30,30};
+            if (k<2) v[1-j]=trip;
+            if (k>=1) v[j]=trip;
+            PeDriveInput in=pe_pc_frame(&r,k,k*100,v,3);
+            CHECK(step(&r,in,&o)==PE_OK);
+            CHECK(r.drive.bus_latched==(k<3 ? 0 : (8U<<(2*j+high))));
+            CHECK(o.faults==(k<3 ? 0 : high ? PE_F_OVER : PE_F_UNDER));
+            if (k==1) {
+                PeBusFault copy[2];
+                memcpy(copy,r.drive.bus,sizeof copy);
+                CHECK(step(&r,in,&o)==PE_DUPLICATE && !memcmp(copy,r.drive.bus,sizeof copy));
+            }
+        }
+        const PeBusFault *f=&r.drive.bus[j];
+        const PeConfirm *state=high ? &f->over : &f->under;
+        CHECK((high ? f->first_over_event : f->first_under_event)==3);
+        for (uint32_t k=4;k<=8;++k) {
+            PeDriveInput in=pe_pc_frame(&r,k,k*100,test_bus,3);
+            if (k==5) in.bus_mask=(uint16_t)(1U<<(1-j));
+            CHECK(step(&r,in,&o)==PE_OK && r.pwm.inhibited);
+            CHECK(state->release_ok==(k==8) && state->confirmed==(k<8));
+        }
+    }
+    PeDriveRte second;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK && pe_drive_init(&second,&c,2,0,1)==PE_OK);
+    for (uint32_t k=0;k<=3;++k) {
+        PeDriveInput in=pe_pc_frame(&r,k,k*100,pair[2],3);
+        if (k==1) in.bus_mask=2;
+        CHECK(step(&r,in,&o)==PE_OK);
+        if (k>=1) CHECK(o.faults & PE_F_BUS);
+        CHECK(r.drive.bus_latched==(k>=2 ? 0x40 : 0));
+        CHECK(step(&second,pe_pc_frame(&second,k,k*100,test_bus,3),&o)==PE_OK);
+        CHECK(!o.faults && !second.drive.bus_latched);
+    }
+    CHECK(r.drive.bus[1].first_over_event==2);
+    return 0;
+}
+
 static int trace(void)
 {
     PeDriveRte r;
@@ -36,7 +145,8 @@ static int trace(void)
     CHECK(step(&r,frame(&r,4),&o)==PE_OK && o.loop_called && !o.speed_called && !r.pwm.inhibited);
     CHECK(NEAR(o.command.point.current.x[1],2) && NEAR(o.control.voltage.x[1],2));
     CHECK(NEAR(r.drive.current.integral.x[1],0.2));
-    const double duty[] = {0.5,0.5+sqrt(3.0)/10,0.5-sqrt(3.0)/10,0.65,0.65,0.35};
+    const double duty[] = {0.5,0.5+sqrt(3.0)/48,0.5-sqrt(3.0)/48,
+                           0.5+1.5/48,0.5+1.5/48,0.5-1.5/48};
     for (int i=0; i<6; ++i) CHECK(NEAR(o.request.duty.x[i],duty[i]));
     PeDriveRte copy = r;
     CHECK(step(&r,frame(&r,4),&o)==PE_DUPLICATE && r.calls==5 && !r.pwm.inhibited);
@@ -74,14 +184,14 @@ static int timing(void)
     CHECK(step(&first,in,&o)==PE_DUPLICATE && first.calls==1);
     in.present = false;
     CHECK(step(&r,in,&o)==PE_WAIT && !r.calls);
-    in = pe_pc_frame(&r,1,c.timeout_us);
+    in = pe_pc_frame(&r,1,c.timeout_us,test_bus,3);
     CHECK(step(&r,in,&o)==PE_REJECTED && o.faults==PE_F_FRAME && !r.calls);
-    in = pe_pc_frame(&r,2,c.timeout_us+100);
+    in = pe_pc_frame(&r,2,c.timeout_us+100,test_bus,3);
     CHECK(step(&r,in,&o)==PE_REJECTED && !r.calls);
-    in = pe_pc_frame(&r,3,c.timeout_us+200);
+    in = pe_pc_frame(&r,3,c.timeout_us+200,test_bus,3);
     in.command.reset = in.reset_authorized = true;
     CHECK(step(&r,in,&o)==PE_WAIT && !r.calls && !r.drive.latched);
-    CHECK(step(&r,pe_pc_frame(&r,4,c.timeout_us+300),&o)==PE_OK && o.mode==PE_INIT);
+    CHECK(step(&r,pe_pc_frame(&r,4,c.timeout_us+300,test_bus,3),&o)==PE_OK && o.mode==PE_INIT);
     CHECK(!startup(&r,&o,1));
     PeDriveRte copy = r;
     in = frame(&r,4); in.sample = 3;
@@ -352,12 +462,38 @@ static int electrical(void)
     for (uint32_t k=0;k<4;++k) CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults);
     CHECK(step(&a,frame(&a,4),&o)==PE_OK && o.faults==PE_F_CONTROL && !o.request.valid);
     for (int i=0;i<4;++i) CHECK(a.drive.current.integral.x[i]==0);
-    c.kp.x[1] = 4;
-    CHECK(pe_drive_init(&a,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<4;++k) CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults);
-    CHECK(step(&a,frame(&a,4),&o)==PE_OK && o.request.valid && o.unresolved);
-    CHECK(o.modulation.scale<1 && NEAR(o.control.next.x[1],0.2));
-    CHECK(step(&a,frame(&a,5),&o)==PE_OK && o.unresolved && !o.request.valid);
+    /* 受限桥收窄到 20% 占空跨度。小给定先建立积分，再连续两拍饱和。 */
+    for (unsigned mask=1; mask<=3; ++mask) {
+        c=ProductConfig_Default();
+        c.kp.x[1]=4;
+        for (int j=0;j<2;++j)
+            if (mask&(1U<<j)) c.bridge[j].duty=(PeRange){0.4f,0.6f};
+        CHECK(pe_drive_init(&a,&c,1,0,1)==PE_OK);
+        for (uint32_t k=0;k<=4;++k) {
+            PeDriveInput v=frame(&a,k);
+            v.command.target=0.3f;
+            if (k==4) {
+                v.phase.x[0]=0.12f;
+                v.phase.x[1]=-0.02f;
+                v.phase.x[2]=-0.10f;
+            }
+            CHECK(step(&a,v,&o)==PE_OK && !o.faults && !o.modulation.limiting);
+        }
+        PeAxes old=a.drive.current.integral;
+        for (int j=0;j<4;++j) CHECK(old.x[j]!=0);
+        for (uint32_t k=5;k<=6;++k) {
+            CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults && o.loop_called);
+            CHECK(o.request.valid && o.limited && o.modulation.limiting==mask);
+            CHECK(!memcmp(&old,&a.drive.current.integral,sizeof old));
+            CHECK(NEAR(o.control.next.x[1],old.x[1]+0.2));
+            for (int j=0;j<2;++j) CHECK((o.modulation.scale[j]<1)==!!(mask&(1U<<j)));
+        }
+        PeDriveInput v=frame(&a,7);
+        v.command.target=0.3f;
+        CHECK(step(&a,v,&o)==PE_OK && !o.faults && o.request.valid && !o.modulation.limiting);
+        CHECK(NEAR(a.drive.current.integral.x[1],old.x[1]+0.05));
+        CHECK(!memcmp(&o.control.next,&a.drive.current.integral,sizeof old));
+    }
     return 0;
 }
 
@@ -479,7 +615,7 @@ static int calibration(void)
 static const PeDriveOutput stale = {
     .request = {.gate=PE_GATE_PWM, .valid=true, .permit=true, .duty={{1,2,3,4,5,6}}},
     .command = {.valid=true, .event=99}, .loop_called=true, .speed_called=true,
-    .faults=PE_F_BUS, .limited=true, .unresolved=true
+    .faults=PE_F_BUS, .limited=true, .modulation.limiting=3
 };
 
 static bool cleared(const PeDriveOutput *o)
@@ -487,7 +623,7 @@ static bool cleared(const PeDriveOutput *o)
     for (int i=0; i<6; ++i) if (o->request.duty.x[i]!=0) return false;
     return !o->request.valid && !o->request.permit && o->request.gate==PE_GATE_OFF &&
            !o->command.valid && !o->command.event && !o->loop_called && !o->speed_called &&
-           !o->limited && !o->unresolved;
+           !o->limited && !o->modulation.limiting;
 }
 
 static int snapshot(void)
@@ -620,17 +756,17 @@ static int qualification(void)
     CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
     c.speed_tau=0;
     CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
-    /* 9 V 乘单精度根号三倒数。构建和运行都要求扣除预留后严格为正。 */
+    /* 9 V 乘单精度根号三倒数。静态构建不依赖实测，运行时扣除预留后须严格为正。 */
     c=ProductConfig_Default();
-    c.bridge[1].dc=9.0f;
+    const float volts[2]={48,9};
     c.bridge[1].duty=(PeRange){0,1};
     c.bridge[1].reserve=5.1961522102355957f;
     PePoint point;
-    CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
-    CHECK(!pe_current_command(&p.machine,&c.search,c.bridge,0,0,0,NULL,&point));
+    CHECK(AswParam_Build(&c,8,&p) && p.version==8);
+    CHECK(!pe_current_command(&p.machine,&c.search,c.bridge,volts,0,0,0,NULL,&point));
     c.bridge[1].reserve=nextafterf(c.bridge[1].reserve,0.0f);
     CHECK(AswParam_Build(&c,7,&p));
-    CHECK(pe_current_command(&p.machine,&c.search,c.bridge,0,0,0,NULL,&point));
+    CHECK(pe_current_command(&p.machine,&c.search,c.bridge,volts,0,0,0,NULL,&point));
     c=ProductConfig_Default();
     c.bridge[1].duty = (PeRange){0.6f,0.5f};
     CHECK(!AswParam_Build(&c,8,&p) && p.version==7 && p.derived_version==7);
@@ -768,7 +904,7 @@ static int publication(void)
     CHECK(pe_cal_request(&r,q)==PE_DENIED);
     CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
     for (uint32_t k=3; k<6; ++k) {
-        CHECK(step(&r,pe_pc_frame(&r,k,k*100),&o)==PE_OK && o.mode==PE_STANDBY);
+        CHECK(step(&r,pe_pc_frame(&r,k,k*100,test_bus,3),&o)==PE_OK && o.mode==PE_STANDBY);
         CHECK(r.active.version==1 && r.calls==k+1 && r.cal.status==PE_QUEUED);
     }
     CHECK(pe_cal_idle(&r)==PE_IDLE && r.cal.pending.gains.kp.x[3]==2);
@@ -783,28 +919,33 @@ static int publication(void)
     CHECK(pe_cal_request(&r,conflict)==PE_DENIED);
     CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,600,true,true)==PE_REJECTED);
     CHECK(r.cal.pending.config.motor==c.motor && r.cal.pending.config.kp.x[3]==2);
-    for (int i=0;i<7;++i) {
+    for (int i=0;i<11;++i) {
         PeDriveRte b=r;
-        PeDriveInput in=pe_pc_frame(&b,6,600);
+        PeDriveInput in=pe_pc_frame(&b,6,600,test_bus,3);
+        if (i>=7) {
+            const int j=(i-7)%2;
+            in.Dc_Bus_Volt_Meas[j]=i<9 ? c.common_flt.Dc_Bus_Under_Volt :
+                                         c.common_flt.Dc_Bus_Over_Volt;
+        }
         if (i==0) in.trip_mask=1;
         if (i==1) in.service_released=false;
         if (i==2) in.inhibited=false;
         if (i==3) in.command.enable=true;
         if (i==4) in.phase.x[5]=c.release;
-        if (i==5) in.dc[1]=c.dc_high;
+        if (i==5) in.Dc_Bus_Volt_Meas[1]=c.common_flt.Dc_Bus_Over_Volt;
         if (i==6) in.valid_mask=31;
         CHECK(step(&b,in,&o)==PE_OK && b.cal.status==PE_DENIED);
         CHECK(b.active.version==1 && CtrlSw_ParamValid(&b.drive,&b.active) && b.pwm.inhibited);
         if (i==0) CHECK(o.faults==PE_F_TRIP && !o.request.permit);
         if (i==1) {
             CHECK(o.faults==PE_F_SERVICE);
-            CHECK(step(&b,pe_pc_frame(&b,7,700),&o)==PE_OK);
-            PeDriveInput reset=pe_pc_frame(&b,8,800);
+            CHECK(step(&b,pe_pc_frame(&b,7,700,test_bus,3),&o)==PE_OK);
+            PeDriveInput reset=pe_pc_frame(&b,8,800,test_bus,3);
             reset.command.reset=reset.reset_authorized=true;
             CHECK(step(&b,reset,&o)==PE_OK && o.faults==PE_F_SERVICE && b.pwm.inhibited);
         }
     }
-    CHECK(step(&r,pe_pc_frame(&r,6,600),&o)==PE_OK && r.cal.status==PE_APPLIED);
+    CHECK(step(&r,pe_pc_frame(&r,6,600,test_bus,3),&o)==PE_OK && r.cal.status==PE_APPLIED);
     CHECK(r.active.machine.resistance==0.3f && r.active.gains.kp.x[3]==2 && o.request.version==2);
     CHECK(r.cal.applied_event==6 && r.drive.param.version==2 && r.active.derived_version==2);
     CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,700,true,true)==PE_OK);
@@ -915,7 +1056,7 @@ static int dynamic_limits(void)
         if (i==4) in.command.torque.high=INFINITY;
         if (i==5) in.command.target=NAN;
         if (i==6) in.command.torque=(PeRange){1,-1};
-        if (i==7) in.dc[1]=b.active.config.bridge[1].dc_min;
+        if (i==7) in.Dc_Bus_Volt_Meas[1]=b.active.config.common_flt.Dc_Bus_Under_Volt;
         CHECK(step(&b,in,&o)==PE_OK);
         if (i<3) {
             CHECK(!o.faults && o.command.valid && o.command.point.derated && o.limited);
@@ -943,10 +1084,24 @@ static int dynamic_limits(void)
     for (int j=0;j<3;++j) {
         PeDriveInput v=frame(&r,4);
         v.command.target=3;
-        if (j) v.dc[j-1]=5;
+        if (j) v.Dc_Bus_Volt_Meas[j-1]=5;
         CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
         CHECK(given.valid==(j==0) && given.point.current.x[PE_MQ]==(j ? 0 : 2));
         CHECK(!memcmp(saved,p.config.bridge,sizeof saved));
+    }
+    /* 两个预留量分别为 1、2 V。交换母线后可用半径从 12.856 V 变为 11.856 V。 */
+    p.machine.resistance=6;
+    p.config.bridge[1].reserve=2;
+    for (int j=0;j<2;++j) {
+        PeDriveInput v=frame(&r,4);
+        v.command.target=3;
+        v.Dc_Bus_Volt_Meas[j]=30;
+        PePoint point;
+        CHECK(pe_current_command(&p.machine,&p.config.search,p.config.bridge,
+                                 v.Dc_Bus_Volt_Meas,0,0,3,NULL,&point)==(j==0));
+        CHECK(pe_current_command_in_range(&p.machine,&p.config.search,p.config.search.torque,
+                                          p.config.bridge,v.Dc_Bus_Volt_Meas,0,0,3,NULL,&point)==(j==0));
+        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
     }
     /* 独立给定：运动量失败在斜坡写点之后。整拍故障收尾则清状态。 */
     PeDriveConfig ramp_cfg=ProductConfig_Default();
@@ -1027,7 +1182,7 @@ static int pwm_permission(void)
     CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
     CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
     CHECK(o.request.gate==PE_GATE_PWM && o.request.valid && o.request.permit);
-    const uint16_t expected[6]={5000,6732,3268,6500,6500,3500};
+    const uint16_t expected[6]={5000,5361,4639,5313,5313,4688};
     for (int i=0; i<27; ++i) {
         if (i>=4 && i<9) {
             PeDriveRte b;
@@ -1097,6 +1252,7 @@ static int motion_division(void)
 int main(int argc, char **argv)
 {
     if (argc!=2) return 2;
+    if (!strcmp(argv[1],"bus_protection")) return bus_protection();
     if (!strcmp(argv[1],"trace")) return trace();
     if (!strcmp(argv[1],"timing")) return timing();
     if (!strcmp(argv[1],"motion_division")) return motion_division();

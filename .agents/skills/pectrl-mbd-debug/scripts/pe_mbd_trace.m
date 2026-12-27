@@ -25,8 +25,8 @@ hasY = isfield(s,'y');
 hasU = isfield(s,'u');
 if hasY, assert(isequal(size(s.y),[n 19]),'PE:MbdControl','需要每拍 19 列 control。'); end
 if hasU
-    assert(isequal(size(s.u),[n 11]) && all(isfinite(s.u),'all'), ...
-        'PE:MbdSamples','需要每拍 11 列有限输入。');
+    assert(isequal(size(s.u),[n 14]) && all(isfinite(s.u),'all'), ...
+        'PE:MbdSamples','需要每拍 14 列有限输入。');
 end
 fprintf('MBD motor=%s version=%d events=%d raw=%d speed=%d T=%.9g s samples=%d control=%d\n',...
     p.meta.motorId,p.meta.parameterVersion,n,p.rawIO,p.speedMode,p.T,hasU,hasY);
@@ -53,13 +53,13 @@ else
     ref = fullfile(recordDir,[base '.isr.csv']);
     fid = fopen(samples,'wt');
     assert(fid>=0,'PE:MbdInput','无法创建本轮输入文件。');
-    fprintf(fid,[repmat('%.17g ',1,10) '%.17g\n'],s.u.');
+    fprintf(fid,[repmat('%.17g ',1,size(s.u,2)-1) '%.17g\n'],s.u.');
     fclose(fid);
     args = [double(p.speedMode) double(p.boardTiming) p.exitTripAt];
     kind = '--isr';
     if p.rawIO
         kind = '--raw';
-        args = [args p.dc(:).' p.adcMissAt p.rdcTimeoutAt p.rdcFaultAt p.badZeroAt p.adcCal(:).'];
+        args = [args p.adcMissAt p.rdcTimeoutAt p.rdcFaultAt p.badZeroAt p.adcCal(:).'];
     end
     options = [sprintf('%d %s',motor,kind) sprintf(' %.17g',args)];
     fprintf('MBD replay=%s samples=%s\n',options,samples);

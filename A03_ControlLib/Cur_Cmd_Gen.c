@@ -112,12 +112,12 @@ static bool select_base(const PeMachine *m, const PeSearch *s, float w, float to
 }
 
 static bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, const PeRange *subset,
-                          const PeBridge bridge[2], float w, float angle, float torque,
-                          const PeDq *direct, PePoint *out)
+                          const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
+                          float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
     float lowest;
-    if (!out || !s || !bridge || !isfinite(w) || !(fabsf(angle) <= 128.0f*PE_TAU_F) ||
-        !pe_machine_valid(m) || !search_valid(s, &lowest)) return false;
+    if (!out || !s || !bridge || !Dc_Bus_Volt_Meas || !isfinite(w) ||
+        !(fabsf(angle) <= 128.0f*PE_TAU_F) || !pe_machine_valid(m) || !search_valid(s, &lowest)) return false;
     const PeRange limits = subset ? *subset : s->torque;
     if (subset && !(limits.low >= s->torque.low && limits.low <= 0 &&
                     limits.high >= 0 && limits.high <= s->torque.high)) return false;
@@ -131,33 +131,33 @@ static bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, const PeRange *
             if (!(last > s->min_factor) || !isfinite(last)) return false;
         }
     }
-    const float dc[2] = {bridge[0].dc, bridge[1].dc};
     for (int j = 0; j < 2; ++j)
-        if (!PWM_Bridge_Check(&bridge[j], dc[j]) || bridge[j].peak > 1e18f) return false;
-    return pe_command_prepared(m, s, limits, bridge, dc, w, angle, torque, direct, out);
+        if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j]) || bridge[j].peak > 1e18f) return false;
+    return pe_command_prepared(m, s, limits, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
 }
 
-bool pe_current_command(const PeMachine *m, const PeSearch *s, const PeBridge bridge[2],
+bool pe_current_command(const PeMachine *m, const PeSearch *s,
+                        const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
                         float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
-    return Cur_Cmd_Check(m, s, NULL, bridge, w, angle, torque, direct, out);
+    return Cur_Cmd_Check(m, s, NULL, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
 }
 
 bool pe_current_command_in_range(const PeMachine *m, const PeSearch *s, PeRange limits,
-                                 const PeBridge bridge[2], float w, float angle, float torque,
-                                 const PeDq *direct, PePoint *out)
+                                 const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
+                                 float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
-    return Cur_Cmd_Check(m, s, &limits, bridge, w, angle, torque, direct, out);
+    return Cur_Cmd_Check(m, s, &limits, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
 }
 
 bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
-                         const PeBridge bridge[2], const float dc[2], float w, float angle,
-                         float torque, const PeDq *direct, PePoint *out)
+                         const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
+                         float w, float angle, float torque, const PeDq *direct, PePoint *out)
 {
     float imax = FLT_MAX, umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
-        const float u = dc[j]*(b->duty.high - b->duty.low)*PE_INV_SQRT3_F - b->reserve;
+        const float u = Dc_Bus_Volt_Meas[j]*(b->duty.high - b->duty.low)*PE_INV_SQRT3_F - b->reserve;
         if (!(u > 0 && u <= 1e18f)) return false;
         umax = fminf(umax, u);
         imax = fminf(imax, b->peak);

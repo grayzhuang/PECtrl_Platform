@@ -19,14 +19,13 @@ int main(int argc, char **argv)
     config.motor = r->id;
     if (!AswParam_Build(&config,1,&p)) return 3;
     const bool modal = r->basis == MTR_MODAL;
-    printf("{\n \"meta\":{\"motorId\":\"%s\",\"motorType\":\"DTPPMSM\",\"schemaVersion\":2,"
+    printf("{\n \"meta\":{\"motorId\":\"%s\",\"motorType\":\"DTPPMSM\",\"schemaVersion\":3,"
            "\"parameterVersion\":%u,\"snapshotType\":\"default\",\"sourceRevision\":\"%s\","
            "\"buildConfig\":\"PC-%u\"},\n",r->name,(unsigned)r->version,
            PE_PARAM_SOURCE,(unsigned)CFG_MOTOR);
     printf(" \"configuration\":{\"phaseCount\":6,\"windingCount\":2,\"windingShiftDeg\":%.9g,"
-           "\"polePairs\":%u,\"periodUs\":%lu,\"busV\":[%.9g,%.9g]},\n",
-           r->shift*180.0f/PE_PI_F,(unsigned)r->pairs,(unsigned long)config.period_us,
-           config.bridge[0].dc,config.bridge[1].dc);
+           "\"polePairs\":%u,\"periodUs\":%lu},\n",
+           r->shift*180.0f/PE_PI_F,(unsigned)r->pairs,(unsigned long)config.period_us);
     printf(" \"electrical\":{\"Rs\":%.9g,\"Psif\":%.9g,",r->resistance,r->flux);
     if (modal) {
         printf("\"inductanceBasis\":\"modal\",\"LdMu\":%.9g,\"LqMu\":%.9g,"

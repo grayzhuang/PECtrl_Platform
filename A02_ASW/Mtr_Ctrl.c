@@ -171,11 +171,10 @@ static bool current_command(const PeDriveParam *p, const PeDriveInput *in, PeMot
     /* 独立给定按历史顺序先推进斜坡，外来运动异常只阻止本次求解。 */
     if (path == PE_PATH_UNIT) {
         if (!isfinite(motion.omega) || !(fabsf(motion.angle) <= 128.0f*PE_TAU_F)) return false;
-        for (int j = 0; j < 2; ++j)
-            if (!(in->dc[j] > p->config.bridge[j].dc_min)) return false;
     }
-    if (!pe_command_prepared(&p->machine, &p->config.search, limits, p->config.bridge, in->dc,
-                             motion.omega, motion.angle, torque, direct, &out->point)) return false;
+    if (!pe_command_prepared(&p->machine, &p->config.search, limits, p->config.bridge,
+                             in->Dc_Bus_Volt_Meas, motion.omega, motion.angle, torque, direct,
+                             &out->point)) return false;
     out->point.derated |= torque != request;
     out->torque_read = request;
     out->origin = origin;
@@ -209,12 +208,7 @@ static bool Cur_Ctrl_Check(const PeCurrentState *s, const PeDriveParam *p, const
         else out->faults |= PE_F_CONFIG;
         return false;
     }
-    if (gate != PE_GATE_PWM) return false;
-    if (!s->unresolved) return true;
-    /* 未选择联合限幅积分律，不能把任一候选当成下一拍初值。 */
-    out->unresolved = true;
-    out->faults |= PE_F_CONTROL;
-    return false;
+    return gate == PE_GATE_PWM;
 }
 
 void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out)
@@ -234,10 +228,12 @@ void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDr
         request->duty = out->modulation.duty;
         request->permit = request->valid = true;
         out->limited |= out->control.limited != 0;
-        if (out->modulation.scale == 1) next.integral = out->control.next;
-        else {
-            out->limited = out->unresolved = true;
-            next.unresolved = true;
+        /* 任一桥跨度饱和时只保持四轴积分，下一拍仍按有效前拍调节。 */
+        if (out->modulation.limiting) {
+            out->limited = true;
+            next.integral = s->integral;
+        } else {
+            next.integral = out->control.next;
         }
     }
     *s = next;
@@ -258,7 +254,8 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
         if (!pe_current_prepared(&p->machine, &p->gains, &out->command.point.current,
                                  &out->feedback, out->motion.omega, &s->integral, &out->control) ||
             !Cur_Phase_Calc(&out->control.voltage, angle.center, &voltage) ||
-            !pe_modulate_prepared(&voltage, p->config.bridge, in->dc, &out->modulation))
+            !pe_modulate_prepared(&voltage, p->config.bridge, in->Dc_Bus_Volt_Meas,
+                                  p->config.mod.Dc_Bus_Volt_Min, &out->modulation))
             out->faults |= PE_F_CONTROL;
     }
     return PE_GATE_PWM;
@@ -366,7 +363,7 @@ void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
     if (path == PE_PATH_UNIT) {
         static const PeActuation idle = {0};
         out->request = idle;
-        out->loop_called = out->unresolved = false;
+        out->loop_called = false;
         if (in->trip_mask) out->faults |= PE_F_TRIP;
     }
     /* 外来原值可能含高位，不能用诊断合成后的六位代替。 */

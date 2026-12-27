@@ -5,6 +5,8 @@
 #include "BSW_Service_Internal.h"
 #include "Test_Common.h"
 
+static const float test_bus[2] = {48,48};
+
 static int clock_limits(void)
 {
     PeTarget t;
@@ -110,7 +112,7 @@ static int wait_and_trip(void)
     /* 同样的完整禁用帧，到达期限当拍先判超时。 */
     for (uint32_t now = 4999; now <= 5001; ++now) {
         CHECK(pe_target_init(&t, &c) == PE_OK);
-        PeDriveInput first = pe_pc_frame(&t.rte, 0, now);
+        PeDriveInput first = pe_pc_frame(&t.rte, 0, now,test_bus,3);
         const bool early = now < 5000;
         CHECK(pe_target_pwm_step(&t, now, &first) == (early ? PE_OK : PE_REJECTED));
         CHECK(t.rte.calls == (early ? 1U : 0U) && t.rte.pwm.inhibited);
@@ -121,7 +123,7 @@ static int wait_and_trip(void)
     CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
     CHECK(t.output.faults == PE_F_TRIP && !t.rte.calls && !t.busy);
     CHECK(pe_target_init(&t, &c) == PE_OK);
-    in = pe_pc_frame(&t.rte, 0, 0);
+    in = pe_pc_frame(&t.rte, 0, 0,test_bus,3);
     in.version++;
     CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
     CHECK(t.output.faults == PE_F_COMMAND && !t.rte.calls);
@@ -142,7 +144,7 @@ static int dispatch(void)
     CHECK(t.input.event == 17 && t.output.request.event == 17 && t.output.request.valid);
     CHECK(pe_target_init(&t, &c) == PE_OK);
     for (uint32_t k = 0; k <= 4; ++k) {
-        PeDriveInput in = pe_pc_frame(&t.rte, k, k*100);
+        PeDriveInput in = pe_pc_frame(&t.rte, k, k*100,test_bus,3);
         in.command.enable = k >= 3;
         CHECK(pe_target_pwm_step(&t, k*100, &in) == PE_OK);
         CHECK(t.entries == k+1 && t.completed == k+1 && t.rte.calls == k+1 && !t.busy);
@@ -150,12 +152,12 @@ static int dispatch(void)
         CHECK(t.output.request.permit==(k==4));
     }
     CHECK(t.output.mode==PE_RUN && !t.rte.drive.first_cause);
-    const uint16_t expected[6]={3750,5049,2451,4875,4875,2625};
+    const uint16_t expected[6]={3750,4021,3479,3984,3984,3516};
     CHECK(!memcmp(t.rte.pwm.compare,expected,sizeof expected));
     /* 外部样本号独立于事件号。新事件重放或跳号时，整拍和分段入口均须锁存。 */
     for (uint32_t sample = 4; sample <= 6; sample += 2) {
         PeTarget run = t;
-        PeDriveInput in = pe_pc_frame(&run.rte, 5, 500);
+        PeDriveInput in = pe_pc_frame(&run.rte, 5, 500,test_bus,3);
         in.command.enable = true;
         in.sample = sample;
         CHECK(pe_target_pwm_step(&run, 500, &in) == PE_OK);
@@ -171,10 +173,10 @@ static int dispatch(void)
     /* 通过外部首帧建立回绕前的历史。电流帧龄达到一个周期时才过期。 */
     for (uint32_t age = 99; age <= 100; ++age) {
         CHECK(pe_target_init(&t, &c) == PE_OK);
-        PeDriveInput in = pe_pc_frame(&t.rte, 0, 0);
+        PeDriveInput in = pe_pc_frame(&t.rte, 0, 0,test_bus,3);
         in.sample = UINT32_MAX;
         CHECK(pe_target_pwm_step(&t, 0, &in) == PE_OK && !t.output.faults);
-        in = pe_pc_frame(&t.rte, 1, 100);
+        in = pe_pc_frame(&t.rte, 1, 100,test_bus,3);
         in.sample = 0;
         in.time.sample_us[1] -= age;
         CHECK(pe_target_pwm_step(&t, 100, &in) == PE_OK);
@@ -182,7 +184,7 @@ static int dispatch(void)
     }
     /* 先交入带非零服务和命令字段的外部无效帧，再切到缺测原码。 */
     CHECK(pe_target_init(&t,&c)==PE_OK);
-    PeDriveInput seed=pe_pc_frame(&t.rte,0,0);
+    PeDriveInput seed=pe_pc_frame(&t.rte,0,0,test_bus,3);
     seed.present=false;
     seed.adc.low=seed.adc.bus_failed=seed.adc.saturated=7;
     seed.command.reset=seed.command.direct_authorized=seed.reset_authorized=true;

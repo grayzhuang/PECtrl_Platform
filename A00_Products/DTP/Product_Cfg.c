@@ -23,12 +23,14 @@ PeDriveConfig ProductConfig_Default(void)
     c.release = 8;
     c.sustained = 12;
     c.instant = 18;
-    c.dc_high = 60;
+    c.mod.Dc_Bus_Volt_Min = 24;
+    c.common_flt.Dc_Bus_Under_Volt = 25;
+    c.common_flt.Dc_Bus_Over_Volt = 60;
     c.on_us = c.off_us = 200;
     c.charge_us = 1000;
     c.exit_us = 300;
     c.total_us = 1600;
-    c.bridge[0] = c.bridge[1] = (PeBridge){10, 2, 3, 0, {0.1f, 0.9f}};
+    c.bridge[0] = c.bridge[1] = (PeBridge){3, 0, {0.1f, 0.9f}};
     c.search.torque = (PeRange){-3, 3};
     c.search.min_d = -3;
     c.search.min_factor = 0.001f;
@@ -61,15 +63,15 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
         !isfinite(c->speed_kp) || c->speed_kp < 0 || !isfinite(c->speed_ki) || c->speed_ki < 0 ||
         !isfinite(c->torque_rate) || c->torque_rate < 0 ||
         !(c->release > 0 && c->release < c->sustained && c->sustained < c->instant) ||
-        !isfinite(c->instant) || !positive(c->dc_high) ||
+        !isfinite(c->instant) || !positive(c->common_flt.Dc_Bus_Under_Volt) ||
+        !(c->common_flt.Dc_Bus_Under_Volt < c->common_flt.Dc_Bus_Over_Volt) ||
+        !isfinite(c->common_flt.Dc_Bus_Over_Volt) || !positive(c->mod.Dc_Bus_Volt_Min) ||
         (c->bootstrap && (!c->charge_us || !c->exit_us || c->charge_us >= c->total_us)))
         return false;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &c->bridge[j];
-        if (!pe_bridge_valid(b) || b->dc >= c->dc_high || b->peak >= c->sustained ||
+        if (!pe_bridge_valid(b) || b->peak >= c->sustained ||
             b->peak > 1e18f) return false;
-        const float available = b->dc*(b->duty.high - b->duty.low)*PE_INV_SQRT3_F - b->reserve;
-        if (!(available > 0 && available <= 1e18f)) return false;
     }
     /* 配置表的每个候选都必须能作为求解分母，包括首点和弱磁扩展。 */
     const float *l = p.machine.inductance.x;

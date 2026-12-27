@@ -26,14 +26,13 @@ bool pe_machine_valid(const PeMachine *m)
 
 bool pe_bridge_valid(const PeBridge *b)
 {
-    return b && PWM_Bridge_Check(b, b->dc);
+    return b && b->peak > 0 && isfinite(b->peak) && b->reserve >= 0 && isfinite(b->reserve) &&
+           b->duty.low >= 0 && b->duty.low < b->duty.high && b->duty.high <= 1;
 }
 
-bool PWM_Bridge_Check(const PeBridge *b, float dc)
+bool PWM_Bridge_Check(const PeBridge *b, float Vdc)
 {
-    return b->dc_min > 0 && dc > b->dc_min && isfinite(dc) &&
-           b->peak > 0 && isfinite(b->peak) && b->reserve >= 0 && isfinite(b->reserve) &&
-           b->duty.low >= 0 && b->duty.low < b->duty.high && b->duty.high <= 1;
+    return pe_bridge_valid(b) && isfinite(Vdc);
 }
 
 static bool Dual_Axes_Calc(const PeDq pair[2], PeAxes *axes)
@@ -117,73 +116,71 @@ bool Cur_Phase_Calc(const PeAxes *axes, const float center[2], PePhases *phase)
     return true;
 }
 
-bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2], PeModulation *out)
+bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2],
+                 const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
 {
-    if (!voltage || !bridge || !out) return false;
-    const float dc[2] = {bridge[0].dc, bridge[1].dc};
-    return PWM_Mod_Check(voltage, bridge, dc, out);
+    if (!voltage || !bridge || !Dc_Bus_Volt_Meas || !out) return false;
+    return PWM_Mod_Check(voltage, bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, out);
 }
 
 bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
-                   const float dc[2], PeModulation *out)
+                   const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
 {
-    for (int j = 0; j < 2; ++j) {
-        const PeBridge *b = &bridge[j];
-        if (!PWM_Bridge_Check(b, dc[j]) || dc[j]*(b->duty.high - b->duty.low) == 0) return false;
+    if (!(Vdc_Mod_Min > 0 && isfinite(Vdc_Mod_Min))) return false;
+    for (int j = 0; j < 2; ++j)
+        if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j])) return false;
+    return pe_modulate_prepared(voltage, bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, out);
+}
+
+static bool PWM_3Ph_Calc(const float v[3], float Vdc, float Vdc_Mod_Min, PeRange duty_range,
+                         float duty[3], float *span, float *scale, bool *limited, bool *corrected)
+{
+    float high = v[0], low = v[0];
+    for (int i = 0; i < 3; ++i) {
+        if (!(fabsf(v[i]) <= FLT_MAX * 0.5f)) return false;
+        if (v[i] > high) high = v[i];
+        if (v[i] < low) low = v[i];
     }
-    return pe_modulate_prepared(voltage, bridge, dc, out);
+    const float center = (high + low) * 0.5f;
+    const float mid = (duty_range.high + duty_range.low) * 0.5f;
+    const float width = duty_range.high - duty_range.low;
+    const float effective = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
+    *span = high - low;
+    *limited = *span > effective * width;
+    /* 本桥只求一次倒数。饱和时直接把指令跨度映射到可用占空区间。 */
+    const float reciprocal = 1.0f / (*limited ? *span : effective);
+    const float gain = *limited ? width * reciprocal : reciprocal;
+    *scale = *limited ? effective * gain : 1.0f;
+    if (!(gain > 0 && isfinite(gain) && *scale > 0 && isfinite(*scale))) return false;
+    *corrected = false;
+    for (int i = 0; i < 3; ++i) {
+        float value = mid + (v[i] - center) * gain;
+        if (!isfinite(value)) return false;
+        if (value < duty_range.low) {
+            value = duty_range.low;
+            *corrected = true;
+        } else if (value > duty_range.high) {
+            value = duty_range.high;
+            *corrected = true;
+        }
+        duty[i] = value;
+    }
+    return true;
 }
 
 bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
-                          const float dc[2], PeModulation *out)
+                          const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
 {
-    /* 两桥共用一个电压比例，六路占空比算齐后一次发布。 */
     PeModulation m;
-    float center[2];
-    m.scale = 1;
     m.limiting = 0;
     m.corrected = false;
     for (int j = 0; j < 2; ++j) {
-        const PeBridge *b = &bridge[j];
-        const float *v = voltage->x + 3*j;
-        float high = v[0], low = v[0];
-        for (int i = 0; i < 3; ++i) {
-            if (!(fabsf(v[i]) <= FLT_MAX * 0.5f)) return false;
-            if (v[i] > high) high = v[i];
-            if (v[i] < low) low = v[i];
-        }
-        center[j] = (high + low) * 0.5f;
-        m.span[j] = high - low;
-        const float available = dc[j] * (b->duty.high - b->duty.low);
-        if (m.span[j] > available) {
-            const float scale = available / m.span[j];
-            if (scale < m.scale) m.limiting = 0;
-            if (scale <= m.scale) {
-                m.limiting |= (uint16_t)(1U << j);
-                m.scale = scale;
-            }
-        }
-    }
-    if (!(m.scale > 0)) return false;
-    m.first = m.scale;
-    for (unsigned j = 0; j < 2; ++j) {
-        const PeRange range = bridge[j].duty;
-        const float mid = (range.high + range.low) * 0.5f;
-        for (unsigned k = 0; k < 3; ++k) {
-            const unsigned i = 3U*j + k;
-            const float scaled = m.scale * (voltage->x[i] - center[j]);
-            float duty = mid + scaled / dc[j];
-            if (!isfinite(duty)) return false;
-            /* 有限越界只限本相，不改变两桥共同电压比例。 */
-            if (duty < range.low) {
-                duty = range.low;
-                m.corrected = true;
-            } else if (duty > range.high) {
-                duty = range.high;
-                m.corrected = true;
-            }
-            m.duty.x[i] = duty;
-        }
+        bool limited, corrected;
+        if (!PWM_3Ph_Calc(voltage->x + 3*j, Dc_Bus_Volt_Meas[j], Vdc_Mod_Min, bridge[j].duty,
+                          m.duty.x + 3*j, &m.span[j], &m.scale[j], &limited, &corrected))
+            return false;
+        if (limited) m.limiting |= (uint16_t)(1U << j);
+        m.corrected |= corrected;
     }
     *out = m;
     return true;

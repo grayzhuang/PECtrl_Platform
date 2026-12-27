@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Drive_PC.h"
 
-PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now)
+PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now,
+                         const float Dc_Bus_Volt_Meas[2], uint16_t bus_mask)
 {
     PeDriveInput in = {0};
     const PeDriveConfig *c = &r->active.config;
@@ -26,10 +27,10 @@ PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now)
     in.inhibited = r->pwm.inhibited;
     in.service_released = true;
     in.valid_mask = 63;
-    in.bus_mask = 3;
+    in.bus_mask = bus_mask;
     for (uint16_t i = 0; i < 6; ++i) in.identity[i] = i;
-    in.dc[0] = c->bridge[0].dc;
-    in.dc[1] = c->bridge[1].dc;
+    in.Dc_Bus_Volt_Meas[0] = Dc_Bus_Volt_Meas[0];
+    in.Dc_Bus_Volt_Meas[1] = Dc_Bus_Volt_Meas[1];
     return in;
 }
 

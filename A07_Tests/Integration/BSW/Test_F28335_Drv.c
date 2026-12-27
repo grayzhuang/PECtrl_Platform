@@ -5,6 +5,8 @@
 #include "Test_Common.h"
 #include "F28335_ADC_Vectors.h"
 
+static const float test_bus[2] = {48,48};
+
 struct EPWM_REGS EPwm1Regs, EPwm2Regs, EPwm3Regs, EPwm4Regs, EPwm5Regs, EPwm6Regs;
 static struct EPWM_REGS *const phases[] = {
     &EPwm1Regs, &EPwm2Regs, &EPwm3Regs, &EPwm4Regs, &EPwm5Regs, &EPwm6Regs
@@ -200,7 +202,7 @@ static int acquisition(void)
     const double scale = 3.0/4095.0 * (2796.0*3.0/4095.0/2.048);
     for (int i = 0; i < 6; ++i)
         CHECK(NEAR(t.input.phase.x[i], ((2195 + i*10)*scale - 1.65)*24.99));
-    CHECK(NEAR(t.input.dc[0], 137*scale*99.920457) && NEAR(t.input.dc[1], 150*scale*99.920457));
+    CHECK(NEAR(t.input.Dc_Bus_Volt_Meas[0], 656*scale*99.920457) && NEAR(t.input.Dc_Bus_Volt_Meas[1], 669*scale*99.920457));
     CHECK(NEAR(t.dc_current[0], (2255*scale-1.65)*24.99));
     CHECK(NEAR(t.dc_current[1], (2265*scale-1.65)*24.99));
     CHECK(t.input.time.sample_us[0] == 50 && t.input.time.position_us == 100 &&
@@ -514,7 +516,7 @@ static int pwm(void)
         compare[j] = saved;
     }
     for (uint32_t k = 0; k < 5; ++k) {
-        PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k);
+        PeDriveInput in = pe_pc_frame(&t.rte, k, 100*k,test_bus,3);
         in.command.enable = k >= 3;
         CHECK(pe_target_pwm_step(&t, 100*k, &in) == PE_OK && !t.output.faults);
     }

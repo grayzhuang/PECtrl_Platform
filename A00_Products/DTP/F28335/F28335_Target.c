@@ -121,7 +121,7 @@ static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
             in->identity[i] = 0;
             in->phase.x[i] = 0;
         }
-        in->dc[0] = in->dc[1] = 0;
+        in->Dc_Bus_Volt_Meas[0] = in->Dc_Bus_Volt_Meas[1] = 0;
         static const PeAdcData empty = {0};
         *f = empty;
         q->reason = PE_ADC_MISSING;
@@ -140,7 +140,7 @@ static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
                 (f->volts[i] - t->zero.offset[i])*24.99f : 0;
         }
         for (unsigned j = 0; j < 2; ++j) {
-            in->dc[j] = (in->bus_mask & (1U << j)) ? f->volts[8U+j]*99.920457f : 0;
+            in->Dc_Bus_Volt_Meas[j] = (in->bus_mask & (1U << j)) ? f->volts[8U+j]*99.920457f : 0;
             if (t->dc_current_valid & (1U << j))
                 t->dc_current[j] = (f->volts[6U+j] - t->zero.offset[6U+j])*24.99f;
         }

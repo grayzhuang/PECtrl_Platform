@@ -37,7 +37,7 @@ typedef struct {
 } PeCurrentCommand;
 typedef struct {
     PeAxes integral;
-    bool previous, unresolved;
+    bool previous;
 } PeCurrentState;
 /* 单写者发布。实例、电机、配置版与派生版必须同时匹配。 */
 typedef struct {
@@ -45,6 +45,17 @@ typedef struct {
     MtrId_t motor;
     bool valid;
 } PeParamPermit;
+
+/* 故障字 b3～b6，按母线及方向保留来源。整机故障类别见 PE_F_UNDER、PE_F_OVER。 */
+enum {
+    PE_BUS_ABC_UNDER = 1U << 3, PE_BUS_ABC_OVER = 1U << 4,
+    PE_BUS_UVW_UNDER = 1U << 5, PE_BUS_UVW_OVER = 1U << 6
+};
+typedef struct {
+    PeConfirm under, over;
+    uint32_t first_under_event, first_over_event; /* 本轮首次确认的控制事件号 */
+} PeBusFault;
+
 typedef struct {
     uint32_t instance, entered_us, latched, first_cause, first_event;
     PeDriveMode mode;
@@ -54,6 +65,8 @@ typedef struct {
     PeBootstrap boot;
     PeMotionState motion;
     PeConfirm phase[6];
+    PeBusFault bus[2]; /* ABC、UVW 分别计时 */
+    uint16_t bus_latched; /* 已确认且尚未授权清除的来源位 */
     PeSpeed speed;
     PeCurrentState current;
     bool published;
@@ -72,7 +85,7 @@ typedef struct {
     PeModulation modulation;
     float speed_feedback; /* 速度环实调时使用的拍初反馈，r/min */
     uint32_t faults;
-    bool speed_called, loop_called, waiting, limited, unresolved;
+    bool speed_called, loop_called, waiting, limited;
 } PeDriveOutput;
 
 /* 单写者。指针非空，输入、状态与输出区不重叠。时间戳同一微秒时基。

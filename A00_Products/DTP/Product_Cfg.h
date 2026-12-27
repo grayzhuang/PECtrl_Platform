@@ -9,6 +9,16 @@
 #define CFG_MOTOR MTR_DTPPMSM_01
 #endif
 
+/* 两路母线共用同一组保护参数。零时长表示当前有效样本即可确认。 */
+typedef struct {
+    float Dc_Bus_Under_Volt, Dc_Bus_Over_Volt; /* V，动作包含等号 */
+    uint32_t on_us, off_us; /* 动作及恢复确认时长，µs */
+} PeCommonFltConfig;
+
+typedef struct {
+    float Dc_Bus_Volt_Min; /* V，仅供调制换算 */
+} PeModConfig;
+
 typedef struct {
     MtrId_t motor;
     uint32_t period_us, timeout_us, prediction_us, skew_us, command_us;
@@ -16,8 +26,10 @@ typedef struct {
     float zero, max_step, speed_tau; /* 电角零偏 rad、机械步进上限 rad、滤波 s */
     float speed_kp, speed_ki, speed_rate, rpm_max; /* N·m/(r/min)、每秒积分、(r/min)/s、r/min */
     float torque_rate; /* N·m/s，0 表示本产品未选斜坡 */
-    float release, sustained, instant, dc_high; /* A、A、A、V */
+    float release, sustained, instant; /* 相电流保护，A */
     uint32_t on_us, off_us;
+    PeCommonFltConfig common_flt;
+    PeModConfig mod;
     bool bootstrap;
     uint32_t charge_us, exit_us, total_us;
     PeBridge bridge[2];

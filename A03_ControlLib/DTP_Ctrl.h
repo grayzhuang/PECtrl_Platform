@@ -16,12 +16,12 @@ typedef struct {
     uint16_t pairs;
 } PeMachine;
 typedef struct {
-    float dc, dc_min, peak, reserve; /* V，严格下界 V，电流上限 A，预留电压 V */
+    float peak, reserve; /* 电流上限 A，预留电压 V */
     PeRange duty; /* 无量纲 */
 } PeBridge;
 typedef struct {
     PePhases duty;
-    float span[2], first, scale; /* 各桥跨度 V，first 与 scale 均为共同电压比例 */
+    float span[2], scale[2]; /* 分桥跨度 V、无量纲电压比例 */
     uint16_t limiting; /* 位 0、1 对应 ABC、UVW */
     bool corrected; /* 至少一相占空比触及区间外并被限幅 */
 } PeModulation;
@@ -43,7 +43,9 @@ bool pe_dual_to_cmdm(const PeDq pair[2], PeAxes *axes);
 bool pe_cmdm_to_dual(const PeAxes *axes, PeDq pair[2]);
 bool pe_phase_to_axes(const PePhases *phase, const float angle[2], PeAxes *axes);
 bool pe_axes_to_phase(const PeAxes *axes, const float angle[2], PePhases *phase);
-bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2], PeModulation *out);
+/* 两路实测和调制下限均为 V，按 ABC、UVW 排列。 */
+bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2],
+                 const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out);
 bool pe_decouple(const PeMachine *machine, PeAxes feedback, float omega, PeAxes *out);
 bool pe_current_step(const PeMachine *machine, const PeCurrentGains *gains,
                      PeAxes ref, PeAxes feedback, float omega, PeAxes old,

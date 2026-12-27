@@ -72,13 +72,17 @@ open_system(libraryFile);
 | `Switching`（默认） | 理想半导体开关与反并联二极管，10 kHz 同步三角载波，互补门极死区 2 μs | 0.25 μs，每周期 400 步 |
 | `Average` | 默认与开关模型共用原始码及校零流程，按装载后的占空比驱动 | 5 μs，每周期 20 步 |
 
+两座桥共用一个三相调制函数，各自用本桥实测母线电压换算占空比，每桥一次除法。任一桥跨度饱和时，保持四轴旧积分，下一拍继续调节。两路母线共用 25 V 欠压和 60 V 过压阈值，分别检测和锁存。24 V 仅是调制计算的输入下限。
+
+Plant 的两路直流源由 `plant.Dc_Bus_Volt_Set` 设置，默认均为 48 V。PC 回放在原 11 列之后逐拍追加 ABC、UVW 的母线电压和有效掩码，正常示例追加 `48 48 3`。[回放接口](A08_Doc/DualThreePhase.md#sim-controller)和电机快照已换版，旧记录需要补齐对应的实测列。使用新版本前重新构建并从初态启动。
+
 两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。第 7 路控制量 `PWM_PERMIT` 表示本拍软件许可。Plant 的 `PwmPermit` 为零时当拍封锁十二路门极，重新许可要等新命令装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，板端 RAM 工程仍固定禁用。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
 
 可在 MATLAB 中按[测点名](A08_Doc/DualThreePhase.md#sim-controller)查看内部信号。每一行对应一个 PWM 事件，事件从 0 开始计数。
 
 ```matlab
 out = sim('PeDualHarness');
-[D,E] = PeDriveDiag(out);   % out.Diag 为 76 列 single，out.Event 为 79 列 uint32
+[D,E] = PeDriveDiag(out);   % out.Diag 为 77 列 single，out.Event 为 80 列 uint32
 E(2200:2205,{'EVENT','MODE','ZERO_COUNT','ZERO_READY','OFFSETS_USED','ACCEPTED'})
 plot(double(E.EVENT),[D.I_REF_MQ D.I_FBK_MQ])
 xlabel('PWM 事件号')

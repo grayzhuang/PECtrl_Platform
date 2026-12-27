@@ -153,106 +153,134 @@ static int transform(void)
     return 0;
 }
 
-static const PeBridge ten = {10,1,3,0,{0.1f,0.9f}};
+static const PeBridge standard = {3,0,{0.1f,0.9f}};
 static const PeMachine machine = {0.1f,0.05f,{{0.002f,0.003f,0.001f,0.0015f}},4};
 
 static int modulation(void)
 {
-    PeBridge bridge[2] = {ten, ten};
-    PePhases v = {{6,0,-6,3,0,-3}};
+    PeBridge b[2] = {standard,standard};
+    PePhases v = {{15,0,-15,7.5f,0,-7.5f}};
+    float volts[2] = {30,30};
     PeModulation m;
-    CHECK(pe_modulate(&v,bridge,&m) && NEAR(m.scale,2.0/3) && m.limiting==1);
-    const double ideal[] = {0.9,0.5,0.1,0.7,0.5,0.3};
-    for (int n = 0; n < 6; ++n) CHECK(NEAR(m.duty.x[n],ideal[n]));
-    v.x[0] = 3; v.x[2] = -3;
-    bridge[1].dc = 5;
-    CHECK(pe_modulate(&v,bridge,&m) && m.limiting==2);
-    for (int n = 0; n < 6; ++n) CHECK(NEAR(m.duty.x[n],ideal[(n+3)%6]));
-    /* 两桥交换与幅值上界。三相相等时跨度为零，可单独观测输入域。 */
-    bridge[0].dc=5; bridge[1].dc=10;
-    CHECK(pe_modulate(&v,bridge,&m) && m.limiting==1);
-    for (int j=0;j<6;++j) CHECK(NEAR(m.duty.x[j],ideal[j]));
-    PePhases same = {{0}};
-    const float edge = FLT_MAX*0.5f;
-    for (int j=0;j<3;++j) same.x[j]=edge;
-    CHECK(pe_modulate(&same,bridge,&m) && m.scale==1 && m.duty.x[0]==0.5f);
-    same.x[2]=nextafterf(edge,INFINITY);
-    CHECK(!pe_modulate(&same,bridge,&m));
-    same.x[2]=NAN;
-    CHECK(!pe_modulate(&same,bridge,&m));
-    bridge[0].dc=10; bridge[1].dc=5;
-    CHECK(pe_modulate(&v,bridge,&m));
-    bridge[1].dc = NAN;
-    CHECK(!pe_modulate(&v,bridge,&m));
-    bridge[0].dc = bridge[1].dc = 300;
-    v = (PePhases){{155,0,-155,0,0,0}};
-    CHECK(pe_modulate(&v,bridge,&m) && m.corrected);
-    CHECK(m.first==0.774193525f && m.scale==m.first && m.duty.x[2]==0.1f);
-    v.x[0] = FLT_MAX;
-    CHECK(!pe_modulate(&v,bridge,&m));
-    v = (PePhases){{0}};
-    CHECK(pe_modulate(&v,bridge,&m) && m.scale==1 && m.duty.x[5]==0.5f);
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1);
+    CHECK(m.span[0]==30 && m.span[1]==15 && NEAR(m.scale[0],0.8) && m.scale[1]==1);
+    const double ideal[] = {0.9,0.5,0.1,0.75,0.5,0.25};
+    for (int n=0; n<6; ++n) CHECK(NEAR(m.duty.x[n],ideal[n]));
+    const PeModulation first=m;
+    v.x[0]=45; v.x[2]=-45;
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1);
+    CHECK(!memcmp(m.duty.x+3,first.duty.x+3,3*sizeof(float)));
+    v=(PePhases){{7.5f,0,-7.5f,15,0,-15}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==2);
+    for (int i=0;i<6;++i) CHECK(NEAR(m.duty.x[i],ideal[(i+3)%6]));
 
-    /* W 触发限幅，不改变已计算的 ABC 和共同电压比例。 */
-    bridge[0] = (PeBridge){10,1,3,0,{0.125f,0.875f}};
-    v = (PePhases){{3,0,-3,155,0,-155}};
-    CHECK(pe_modulate(&v,bridge,&m) && m.corrected && m.limiting==2);
-    CHECK(m.duty.x[5]==0.1f && m.first==0.774193525f && m.scale==m.first);
-    CHECK(m.duty.x[0]==0.5f + (m.first*3.0f)/10.0f);
-    const PeModulation saved=m;
+    /* 同一指令仅交换实测，两座桥的限制位和比例均随之交换。 */
+    v=(PePhases){{15,0,-15,15,0,-15}};
+    for (int j=0;j<2;++j) {
+        volts[j]=30; volts[1-j]=48;
+        CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==(1U<<j));
+        CHECK(NEAR(m.scale[j],0.8) && m.scale[1-j]==1);
+        CHECK(NEAR(m.duty.x[3*j],0.9) && NEAR(m.duty.x[3*j+2],0.1));
+        CHECK(m.duty.x[3*(1-j)]==0.8125f && m.duty.x[3*(1-j)+2]==0.1875f);
+    }
+    volts[0]=30; volts[1]=48;
+    v.x[3]=32; v.x[5]=-32;
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==3);
+    CHECK(NEAR(m.scale[0],0.8) && NEAR(m.scale[1],0.6));
+    v=(PePhases){{6,0,-6,6,0,-6}};
+    const float input[]={0,9,18,23,nextafterf(24,0),24,nextafterf(24,INFINITY),30};
+    for (unsigned i=0;i<sizeof input/sizeof input[0];++i) {
+        volts[0]=input[i];
+        CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting);
+        CHECK(volts[0]==input[i] && m.duty.x[3]==0.625f && m.duty.x[5]==0.375f);
+        CHECK(NEAR(m.duty.x[0],0.5+6.0/fmax(24,input[i])));
+        CHECK(NEAR(m.duty.x[2],0.5-6.0/fmax(24,input[i])));
+    }
+    const float edgeV[]={23,24,24.5f,25,60};
+    const double top[]={0.75,0.75,0.744897959,0.74,0.6};
+    for (int j=0;j<2;++j) for (int i=0;i<5;++i) {
+        volts[j]=edgeV[i]; volts[1-j]=48;
+        CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==0);
+        CHECK(NEAR(m.duty.x[3*j],top[i]) && NEAR(m.duty.x[3*j+2],1-top[i]));
+        CHECK(m.duty.x[3*(1-j)]==0.625f && m.duty.x[3*(1-j)+2]==0.375f);
+    }
+    volts[0]=volts[1]=10;
+    v=(PePhases){{6,0,-6,3,0,-3}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting);
+    CHECK(m.duty.x[0]==0.75f && m.duty.x[2]==0.25f && m.duty.x[3]==0.625f && m.duty.x[5]==0.375f);
+    volts[1]=5;
+    v=(PePhases){{3,0,-3,3,0,-3}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting);
+    CHECK(m.duty.x[0]==0.625f && m.duty.x[2]==0.375f && !memcmp(m.duty.x,m.duty.x+3,3*sizeof(float)));
+    v=(PePhases){{6,0,-6,6,0,-6}};
+    volts[0]=48; volts[1]=30;
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.duty.x[0]==0.625f && NEAR(m.duty.x[3],0.7));
+    CHECK(!pe_modulate(&v,b,NULL,24,&m) && !pe_modulate(&v,b,volts,0,&m));
+    CHECK(!pe_modulate(&v,b,volts,NAN,&m) && !pe_modulate(&v,b,volts,INFINITY,&m));
+    volts[1]=NAN;
+    CHECK(!pe_modulate(&v,b,volts,24,&m));
+    volts[1]=30;
+    v=(PePhases){{3,0,-3,15,0,-15}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==2 && m.corrected);
+    CHECK(m.duty.x[0]==0.5625f && m.duty.x[5]==0.1f && m.scale[0]==1);
+    PeModulation saved;
+    memcpy(&saved,&m,sizeof m);
     v.x[5]=NAN;
-    CHECK(!pe_modulate(&v,bridge,&m) && !memcmp(&m.duty,&saved.duty,sizeof m.duty));
-    /* 非对称区间，上下两端同时外溢。未受限桥仍保持自己的中点。 */
-    bridge[0]=(PeBridge){3,1,3,0,{0.2f,0.7f}};
+    CHECK(!pe_modulate(&v,b,volts,24,&m) && !memcmp(&m,&saved,sizeof m));
+    v=(PePhases){{0}};
+    const float edge=FLT_MAX*0.5f;
+    for (int j=0;j<3;++j) v.x[j]=edge;
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.scale[0]==1 && m.duty.x[0]==0.5f);
+    v.x[2]=nextafterf(edge,INFINITY);
+    CHECK(!pe_modulate(&v,b,volts,24,&m));
+    v.x[2]=FLT_MAX;
+    CHECK(!pe_modulate(&v,b,volts,24,&m));
+    v.x[2]=NAN;
+    CHECK(!pe_modulate(&v,b,volts,24,&m));
+    b[0].duty=(PeRange){0.2f,0.7f};
+    v=(PePhases){{0}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting && !m.corrected);
+    CHECK(m.duty.x[0]==0.45f && m.duty.x[5]==0.5f);
     v=(PePhases){{21,0,-21,0,0,0}};
-    CHECK(pe_modulate(&v,bridge,&m) && m.corrected && m.limiting==1);
-    CHECK(m.first==0.0357142873f && m.scale==m.first);
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1);
     CHECK(m.duty.x[0]==0.7f && m.duty.x[1]==0.45f && m.duty.x[2]==0.2f);
-    for (int i=3; i<6; ++i) CHECK(m.duty.x[i]==0.5f);
-    /* 异母线、异区间、异中心。ABC 限幅时 UVW 仍用本桥中心和公共比例。 */
-    bridge[0] = (PeBridge){8,1,3,0,{0.125f,0.875f}};
-    bridge[1] = (PeBridge){16,1,3,0,{0.375f,0.875f}};
-    v = (PePhases){{6,0,-6,1,5,9}};
-    CHECK(pe_modulate(&v,bridge,&m) && m.scale==0.5f && m.limiting==1 && !m.corrected);
-    const float expected[] = {0.875f,0.5f,0.125f,0.5f,0.625f,0.75f};
-    for (int n = 0; n < 6; ++n) CHECK(m.duty.x[n]==expected[n]);
+    /* 异母线、异区间、异中心，UVW 用自己的增益。 */
+    b[0].duty=(PeRange){0.125f,0.875f};
+    b[1].duty=(PeRange){0.375f,0.875f};
+    volts[0]=32; volts[1]=64;
+    v=(PePhases){{24,0,-24,1,5,9}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.scale[0]==0.5f && m.limiting==1 && !m.corrected);
+    const float expected[]={0.875f,0.5f,0.125f,0.5625f,0.625f,0.6875f};
+    for (int n=0; n<6; ++n) CHECK(m.duty.x[n]==expected[n]);
+    const float edge12[]={nextafterf(12,0),12,nextafterf(12,INFINITY)};
+    for (int i=0;i<3;++i) {
+        v.x[0]=edge12[i]; v.x[2]=-edge12[i];
+        CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==(i==2));
+    }
     return 0;
 }
 
-/* 先乘后除的边界判定。倒数只在本测试中作非等价反例。 */
+/* 固定单精度舍入向量，分别检查 24 V 下限、跨度饱和和有限端点修正。 */
 static int modulation_division(void)
 {
-    const float dc[]={9,26,300,3,23};
-    const float amp[]={4,11,155,3,21};
-    const float initial[]={0.899999976f,0.945454538f,0.774193525f,0.350000024f,0.438095242f};
-    PeBridge b[2]={ten,ten};
-    for (int i=0; i<5; ++i) {
-        b[0].dc=b[1].dc=dc[i];
-        b[0].duty=b[1].duty=i==3 ? (PeRange){0.15f,0.85f} : ten.duty;
+    const float bus[]={9,26,300,3,23,30,30};
+    const float amp[]={4,11,155,3,21,15,6};
+    const float last[]={0.333333313f,0.100000024f,0.100000024f,0.375f,
+                        0.100000024f,0.1f,0.299999982f};
+    const unsigned limited[]={0,1,1,0,1,1,0};
+    PeBridge b[2]={standard,standard};
+    for (int i=0;i<7;++i) {
+        const float volts[]={bus[i],48};
+        b[0].duty=i==3 ? (PeRange){0.15f,0.85f} : standard.duty;
         const PePhases v={{amp[i],0,-amp[i],0,0,0}};
-        PeModulation m={.scale=-1, .duty={{11,22,33,44,55,66}}};
-        CHECK(pe_modulate(&v,b,&m));
-        CHECK(m.first==initial[i] && m.scale==m.first && m.limiting==1 && m.corrected==(i>=2));
-        CHECK(m.duty.x[0]==b[0].duty.high && m.duty.x[1]==0.5f);
-        for (int k=3; k<6; ++k) CHECK(m.duty.x[k]==0.5f);
-        if (i>=2) {
-            CHECK(m.duty.x[2]==b[0].duty.low);
-        } else {
-            const float inv=1.0f/dc[i];
-            CHECK(m.first==m.scale && m.duty.x[2]==0.100000024f);
-            CHECK(0.5f-(m.first*amp[i])*inv==0.099999994f);
-            const float retry=0.5f-(nextafterf(m.first,0)*amp[i])*inv;
-            CHECK((retry>=0.1f)==(i==0));
-        }
+        PeModulation m;
+        CHECK(pe_modulate(&v,b,volts,24,&m));
+        CHECK(m.limiting==limited[i] && m.corrected==(i==5));
+        CHECK(m.duty.x[2]==last[i] && m.duty.x[1]==0.5f);
+        CHECK(NEAR(m.scale[0],limited[i] ? 0.8*fmax(24,bus[i])/(2*amp[i]) : 1));
+        CHECK(m.scale[1]==1 && m.span[1]==0);
+        for (int k=3;k<6;++k) CHECK(m.duty.x[k]==0.5f);
     }
-    b[0]=b[1]=ten;
-    const PePhases v={{0}};
-    PeModulation m;
-    CHECK(pe_modulate(&v,b,&m) && m.scale==1 && !m.corrected && m.limiting==0);
-    b[1].dc=b[1].dc_min;
-    CHECK(!pe_modulate(&v,b,&m));
-    b[1].dc=NAN;
-    CHECK(!pe_modulate(&v,b,&m));
     return 0;
 }
 
@@ -321,7 +349,8 @@ static int current(void)
 static int allocation(void)
 {
     PeMachine m = machine;
-    PeBridge b[2] = {ten,ten};
+    PeBridge b[2] = {standard,standard};
+    float volts[2] = {48,48};
     PeSearch s = {0};
     s.torque = (PeRange){-3,3};
     s.min_d = -3; s.min_factor = 0.01f; s.count = s.weakening_start = 1;
@@ -331,10 +360,10 @@ static int allocation(void)
     s.points[1]=-2;
     s.points[2]=-0.25f;
     m.inductance.x[PE_MD]=0.03f;
-    CHECK(pe_search_valid(&s) && !pe_current_command(&m,&s,b,0,0,0,NULL,&p));
-    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-1,1},b,0,0,0,NULL,&p));
+    CHECK(pe_search_valid(&s) && !pe_current_command(&m,&s,b,volts,0,0,0,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-1,1},b,volts,0,0,0,NULL,&p));
     m=machine;
-    CHECK(pe_current_command(&m,&s,b,0,0,0,NULL,&p));
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,0,NULL,&p));
     s.count=1;
     s.points[1]=s.points[2]=0;
     /* 先回绕输入角会错误地放过超过 128 周的谐波新角。 */
@@ -342,77 +371,78 @@ static int allocation(void)
     harmonic.harmonic_count=1;
     harmonic.harmonic_speed=100;
     harmonic.harmonics[0]=(PeHarmonic){2,0.25f,0};
-    CHECK(pe_current_command(&m,&harmonic,b,0,PE_TAU_F,0,NULL,&p));
+    CHECK(pe_current_command(&m,&harmonic,b,volts,0,PE_TAU_F,0,NULL,&p));
     CHECK(NEAR(p.current.x[PE_DD],0.25) && NEAR(p.current.x[PE_DQ],0));
-    CHECK(!pe_current_command(&m,&harmonic,b,0,65*PE_TAU_F,0,NULL,&p));
-    CHECK(!pe_current_command(&m,&s,b,0,INFINITY,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&harmonic,b,volts,0,65*PE_TAU_F,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,volts,0,INFINITY,0,NULL,&p));
     PeSearch full=s;
     full.count=full.weakening_start=PE_MAX_POINTS;
     full.harmonic_count=PE_MAX_HARMONICS;
     full.harmonic_speed=100;
     for (int i=0;i<PE_MAX_HARMONICS;++i) full.harmonics[i].order=6;
-    CHECK(pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p) && NEAR(p.estimate,1.2));
+    CHECK(pe_current_command(&m,&full,b,volts,0,0,1.2f,NULL,&p) && NEAR(p.estimate,1.2));
     ++full.count;
-    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command(&m,&full,b,volts,0,0,1.2f,NULL,&p));
     --full.count;
     ++full.harmonic_count;
-    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command(&m,&full,b,volts,0,0,1.2f,NULL,&p));
     --full.harmonic_count;
     full.points[0]=1;
-    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command(&m,&full,b,volts,0,0,1.2f,NULL,&p));
     full.points[0]=0;
     full.harmonics[3].amplitude=NAN;
-    CHECK(!pe_current_command(&m,&full,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command(&m,&full,b,volts,0,0,1.2f,NULL,&p));
     const PeRange narrow = {-1,1};
     const PeDq outside = {0,2};
-    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,0,0,1.2f,NULL,&p));
-    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,0,0,0,&outside,&p));
-    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-4,3},b,0,0,0,NULL,&p));
-    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){1,2},b,0,0,1,NULL,&p));
-    CHECK(pe_current_command_in_range(&m,&s,narrow,b,0,0,-0.6f,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,volts,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,narrow,b,volts,0,0,0,&outside,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){-4,3},b,volts,0,0,0,NULL,&p));
+    CHECK(!pe_current_command_in_range(&m,&s,(PeRange){1,2},b,volts,0,0,1,NULL,&p));
+    CHECK(pe_current_command_in_range(&m,&s,narrow,b,volts,0,0,-0.6f,NULL,&p));
     CHECK(s.torque.low==-3 && s.torque.high==3 && NEAR(p.estimate,-0.6));
     for (int n = -1; n <= 1; ++n) {
-        CHECK(pe_current_command(&m,&s,b,0,0,1.2f*n,NULL,&p));
+        CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f*n,NULL,&p));
         CHECK(NEAR(p.current.x[1],2*n) && NEAR(p.estimate,1.2*n));
     }
     b[1].peak = 1.5f;
-    CHECK(!pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p));
     s.derate = true;
-    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated && NEAR(p.estimate,0.9));
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p) && p.derated && NEAR(p.estimate,0.9));
     PeDq direct = {0,2};
-    CHECK(!pe_current_command(&m,&s,b,0,0,0,&direct,&p));
+    CHECK(!pe_current_command(&m,&s,b,volts,0,0,0,&direct,&p));
     /* 两桥电压半径均恰为 1 V。第二组的首根回代超界一格。 */
-    b[0]=b[1]=(PeBridge){1.732050895690918f,1,2,0,{0,1}};
+    volts[0]=volts[1]=1.732050895690918f;
+    b[0]=b[1]=(PeBridge){2,0,{0,1}};
     m.resistance=1;
-    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated &&
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p) && p.derated &&
           p.current.x[PE_MQ]==1);
     m.resistance=1.05f;
-    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && p.derated &&
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p) && p.derated &&
           p.current.x[PE_MQ]==0.9523810148239136f);
     m=machine;
-    b[0]=b[1]=ten; s.derate=false;
+    b[0]=b[1]=standard; volts[0]=volts[1]=48; s.derate=false;
     s.count = s.weakening_start = 2; s.points[1] = -0.5f;
     m.inductance.x[0] = 0.005f; m.inductance.x[1] = 0.015f;
-    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p));
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p));
     CHECK(p.current.x[0]==-0.5f && NEAR(p.current.x[1],20.0/11));
     s.weakening_start = 1; s.points[1] = -1;
     m.inductance.x[0] = m.inductance.x[1] = 0.01f;
-    b[0].dc = b[1].dc = 5*1.7320508f/0.8f;
-    CHECK(pe_current_command(&m,&s,b,100,0,1.2f,NULL,&p) && p.weakening && p.current.x[0]==-1);
-    b[0].dc = b[1].dc = 6*1.7320508f/0.8f;
-    CHECK(pe_current_command(&m,&s,b,100,0,1.2f,NULL,&p) && !p.weakening);
+    volts[0] = volts[1] = 5*1.7320508f/0.8f;
+    CHECK(pe_current_command(&m,&s,b,volts,100,0,1.2f,NULL,&p) && p.weakening && p.current.x[0]==-1);
+    volts[0] = volts[1] = 6*1.7320508f/0.8f;
+    CHECK(pe_current_command(&m,&s,b,volts,100,0,1.2f,NULL,&p) && !p.weakening);
     s.harmonic_count = 1; s.harmonic_speed = 200;
     s.harmonics[0] = (PeHarmonic){2,0.2f,0};
     /* 正的差模附加转矩仅越过本拍上限，保留基波并撤销注入。 */
     m.inductance.x[PE_DD] = 0.01f;
     const PeRange at_limit = {-3,1.2f};
-    CHECK(pe_current_command_in_range(&m,&s,at_limit,b,0,PE_PI_F/8,1.2f,NULL,&p));
+    CHECK(pe_current_command_in_range(&m,&s,at_limit,b,volts,0,PE_PI_F/8,1.2f,NULL,&p));
     CHECK(p.injection_removed && p.current.x[PE_DD]==0 && p.current.x[PE_DQ]==0);
-    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/8,1.2f,NULL,&p) && p.estimate>1.2f);
-    CHECK(pe_current_command(&m,&s,b,0,0,1.2f,NULL,&p) && NEAR(p.current.x[2],0.2));
-    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/4,1.2f,NULL,&p) && NEAR(p.current.x[3],0.2));
+    CHECK(pe_current_command(&m,&s,b,volts,0,PE_PI_F/8,1.2f,NULL,&p) && p.estimate>1.2f);
+    CHECK(pe_current_command(&m,&s,b,volts,0,0,1.2f,NULL,&p) && NEAR(p.current.x[2],0.2));
+    CHECK(pe_current_command(&m,&s,b,volts,0,PE_PI_F/4,1.2f,NULL,&p) && NEAR(p.current.x[3],0.2));
     b[1].peak = 2.1f;
-    CHECK(pe_current_command(&m,&s,b,0,PE_PI_F/4,1.2f,NULL,&p) && p.injection_removed);
+    CHECK(pe_current_command(&m,&s,b,volts,0,PE_PI_F/4,1.2f,NULL,&p) && p.injection_removed);
     return 0;
 }
 

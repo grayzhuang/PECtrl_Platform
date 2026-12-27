@@ -50,8 +50,8 @@ static void sample_raw(const PeTarget *t, const PeIsrOptions *opt, const double 
         raw->adc[pin[i]] = ((uint16_t)u[9] & (1U << i)) ? adc(v) : 4095;
     }
     if (k == opt->bad_zero_at) raw->adc[1] = adc(1.72);
-    raw->adc[6] = adc(opt->dc[0]/99.920457);
-    raw->adc[9] = adc(opt->dc[1]/99.920457);
+    raw->adc[6] = ((uint16_t)u[13] & 1U) ? adc(u[11]/99.920457) : 4095;
+    raw->adc[9] = ((uint16_t)u[13] & 2U) ? adc(u[12]/99.920457) : 4095;
     /* 正常峰值处三上管均关断。封锁时按理想反并联二极管的反向续流估计母线电流。
      * 两路仅参与启动校零与观测，不作为控制反馈。 */
     for (int j = 0; j < 2; ++j) {
@@ -86,7 +86,8 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     d[PE_DIAG_TORQUE_HOLD] = speed->torque;
     d[PE_DIAG_TORQUE_READ] = out->command.torque_read;
     d[PE_DIAG_TORQUE_EST] = out->command.point.estimate;
-    d[PE_DIAG_SCALE] = out->modulation.scale;
+    d[PE_DIAG_SCALE_ABC] = out->modulation.scale[0];
+    d[PE_DIAG_SCALE_UVW] = out->modulation.scale[1];
     d[PE_DIAG_SPAN_ABC] = out->modulation.span[0];
     d[PE_DIAG_SPAN_UVW] = out->modulation.span[1];
     axes(d + PE_DIAG_I_REF_MD, out->command.point.current);
@@ -112,9 +113,10 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     e[PE_EVT_CMD_VALID] = out->command.valid;
     e[PE_EVT_CMD_EVENT] = out->command.event;
     e[PE_EVT_LOOP_CALLED] = out->loop_called;
-    e[PE_EVT_INTEGRATED] = out->loop_called && out->request.valid && !out->unresolved;
+    e[PE_EVT_INTEGRATED] = out->loop_called && out->request.valid && !out->modulation.limiting;
     e[PE_EVT_LIMIT_MASK] = out->control.limited;
-    e[PE_EVT_UNRESOLVED] = out->unresolved;
+    e[PE_EVT_MOD_LIMITING] = out->modulation.limiting;
+    e[PE_EVT_BUS_LATCHED] = t->rte.drive.bus_latched;
     e[PE_EVT_REQUEST] = out->request.valid;
     e[PE_EVT_LOAD_ID] = in->time.load_id;
     e[PE_EVT_ASW_CALLS] = r->calls;
@@ -132,7 +134,7 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     }
     for (int i = 0; i < 2; ++i) {
         d[PE_DIAG_ADC_I_DC1+i] = t->dc_current[i];
-        d[PE_DIAG_ADC_V_DC1+i] = in->dc[i];
+        d[PE_DIAG_ADC_V_DC1+i] = in->Dc_Bus_Volt_Meas[i];
     }
     d[PE_DIAG_RDC_ANGLE] = in->mechanical;
     for (int i = 0; i < 8; ++i) d[PE_DIAG_OFFSET_A+i] = t->zero.offset[i];
@@ -190,7 +192,8 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
     if (opt->raw_io) {
         if (!opt->board_timing || samples[10]!=0 ||
             (samples[8]!=0 && samples[8]!=1) || !(samples[9]>=0 && samples[9]<=63) ||
-            floor(samples[9])!=samples[9]) return false;
+            floor(samples[9])!=samples[9] || !(samples[13]>=0 && samples[13]<=3) ||
+            floor(samples[13])!=samples[13]) return false;
         sample_raw(t,opt,samples,k,&raw);
         if (!k)
             for (int i = 0; i < 6; ++i) t->rte.pwm.compare[i] = t->tbprd/2U;

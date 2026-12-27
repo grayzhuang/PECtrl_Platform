@@ -82,11 +82,24 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
     }
     s->trip_bridge |= in->trip_mask;
     if (buses != 3) faults |= PE_F_BUS;
-    for (int j = 0; j < 2; ++j) {
-        if (!(buses & (1U << j))) continue;
-        if (path != PE_PATH_ACTIVE && !isfinite(in->dc[j])) faults |= PE_F_BUS;
-        else if (in->dc[j] <= c->bridge[j].dc_min) faults |= PE_F_UNDER;
-        else if (in->dc[j] >= c->dc_high) faults |= PE_F_OVER;
+    /* 共用标定，各自只消费本路证据。坏测点中断本路计时，不屏蔽另一母线。 */
+    const PeCommonFltConfig *flt = &c->common_flt;
+    for (unsigned j = 0; j < 2; ++j) {
+        PeBusFault *bus = &s->bus[j];
+        const bool valid = (buses & (1U << j)) && (path == PE_PATH_ACTIVE ||
+                           (in->present && isfinite(in->Dc_Bus_Volt_Meas[j])));
+        if (!valid) faults |= PE_F_BUS;
+        PeEvidence sample = {.kind = valid ? PE_NEW : PE_BREAK,
+                             .tick = in->time.sample_us[j], .detect = true, .recover = true};
+        sample.trip = valid && in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt;
+        sample.healthy = valid && !sample.trip;
+        Flt_Prot_Step(&bus->under, &sample, flt->on_us, flt->off_us);
+        sample.trip = valid && in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt;
+        sample.healthy = valid && !sample.trip;
+        Flt_Prot_Step(&bus->over, &sample, flt->on_us, flt->off_us);
+        if (bus->under.confirmed) faults |= PE_F_UNDER;
+        if (bus->over.confirmed) faults |= PE_F_OVER;
+        *healthy &= bus->under.release_ok && bus->over.release_ok;
     }
     if (currents & ~63U) faults |= PE_F_SENSOR;
     const bool calibrating = raw ? !q->offsets_ready : !in->offsets_ok &&
@@ -243,6 +256,7 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
             !cmd->enable && in->reset_authorized && in->inhibited &&
             !(s->latched & (PE_F_CONFIG | PE_F_SERVICE))) {
             s->latched = 0;
+            s->bus_latched = 0;
             s->edges = (PeEdges){0};
             change_mode(s, PE_INIT, now);
         } else {
@@ -330,6 +344,22 @@ bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeD
 
 void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
 {
+    /* 仅根据分路确认结果锁存。不同母线同类故障也要分别记录首拍。 */
+    if (out->faults & (PE_F_UNDER | PE_F_OVER)) {
+        for (unsigned j = 0; j < 2; ++j) {
+            PeBusFault *bus = &s->bus[j];
+            const uint16_t under = j ? PE_BUS_UVW_UNDER : PE_BUS_ABC_UNDER;
+            const uint16_t over = j ? PE_BUS_UVW_OVER : PE_BUS_ABC_OVER;
+            if (bus->under.confirmed && !(s->bus_latched & under)) {
+                bus->first_under_event = in->event;
+                s->bus_latched |= under;
+            }
+            if (bus->over.confirmed && !(s->bus_latched & over)) {
+                bus->first_over_event = in->event;
+                s->bus_latched |= over;
+            }
+        }
+    }
     if (out->faults && !s->first_cause) {
         s->first_cause = out->faults;
         s->first_event = in->event;

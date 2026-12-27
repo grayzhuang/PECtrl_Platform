@@ -23,6 +23,7 @@ set_tests_properties(unknown_motor PROPERTIES WILL_FAIL TRUE)
 
 pe_test_program(test_drive Integration/Drive/Test_Drive_Ctrl.c)
 target_link_libraries(test_drive PRIVATE pe_drive_pc)
+pe_case(bus_protection Integration "Drive;ASW;RTE;Config;FaultInjection" test_drive bus_protection)
 pe_case(trace       Integration "Drive;ASW;RTE;FaultInjection"     test_drive trace)
 pe_case(timing      Integration "Drive;RTE;FaultInjection"         test_drive timing)
 pe_case(motion_division Integration "Drive;ASW;FaultInjection"      test_drive motion_division)

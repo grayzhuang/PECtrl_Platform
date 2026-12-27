@@ -17,6 +17,34 @@ function folder = TestPeDrive()
     folder = tempname(parent);
     mkdir(folder);
     fprintf('PeDualHarness results %s\n',folder);
+    % 仅交换两路 Plant 电源，检查两个功率级和两种采样路径的桥序。
+    for mode = {'Average','Switching'}
+        for raw = [false true]
+            for j = 1:2
+                p = InitPeDrive(1,'Ideal');
+                p.rawIO = raw;
+                p.boardTiming = raw;
+                p.count = 8;
+                if raw, p.enableAt = inf; end
+                p.Dc_Bus_Volt_Set = [30;48];
+                if j==2, p.Dc_Bus_Volt_Set = flipud(p.Dc_Bus_Volt_Set); end
+                in = driveCase(name,p,1);
+                in = in.setBlockParameter([name '/Plant'],'BridgeMode',mode{1});
+                in = in.setModelParameter('StopTime','(plant.count-1)*plant.T');
+                out = sim(in);
+                key = sprintf('bus_%s_raw%d_order%d',mode{1},raw,j);
+                [err,D,E] = checkReplay(bin,1,fullfile(folder,key),out,p);
+                assert(all(E.BUS_VALID==3 & E.BUS_LATCHED==0 & E.FAULTS==0));
+                if raw
+                    codes = 5+round(1365*p.Dc_Bus_Volt_Set.'/99.920457);
+                    assert(all(double([E.ADC6 E.ADC9])==codes,'all'));
+                    expected = (codes-5)*((2801-5)*(3/4095)^2/2.048)*99.920457;
+                    assert(all(abs(double([D.ADC_V_DC1 D.ADC_V_DC2])-expected)<1e-5,'all'));
+                end
+                fprintf('%s Vdc=[%g %g] V replay=%.3g\n',key,p.Dc_Bus_Volt_Set,err);
+            end
+        end
+    end
     checkPermitSequence(folder);
     runSpeed(name,bin,folder);
     runRaw(name,bin,folder);
@@ -91,7 +119,7 @@ function runCases(name,bin,folder)
         u = result.samples;
         y = result.control;
         shaft = result.shaft;
-        assert(isequal(size(u),[400 11]) && isequal(size(y),[400 19]) && isequal(size(shaft),[400 2]));
+        assert(isequal(size(u),[400 14]) && isequal(size(y),[400 19]) && isequal(size(shaft),[400 2]));
         assert(all(isfinite([u shaft]),'all') && all([u(1,1:7) shaft(1,:)]==0));
         assert(max(abs(sum(u(:,1:3),2)))<1e-8 && max(abs(sum(u(:,4:6),2)))<1e-8,...
             'PE:Neutral','悬浮星点的三相电流和超差。');
@@ -149,7 +177,7 @@ function runSwitching(name,bin,folder)
         shaft = result.shaft;
         pwm = result.pwm;
         phase = result.phase;
-        assert(isequal(size(u),[count 11]) && isequal(size(y),[count 19]));
+        assert(isequal(size(u),[count 14]) && isequal(size(y),[count 19]));
         last = min(count,p.dropAt);
         assert(all(isfinite([u y shaft]),'all') && all(y(5:last,7)==1));
         assert(isequal(pwm.time,phase.time) && size(phase.signals.values,2)==6);
@@ -259,7 +287,7 @@ function runRaw(name,bin,folder)
         end
         if n==1
             assert(~any(E.FAULTS) && all(y(2204:end,7)==1));
-            assert(~any(E.UNRESOLVED) && all(E.PHASE_VALID==63 & E.IDC_VALID==3 & E.BUS_VALID==3));
+            assert(~any(E.MOD_LIMITING) && all(E.PHASE_VALID==63 & E.IDC_VALID==3 & E.BUS_VALID==3));
             assert(any(diff(E.RDC_WORD)~=0) && all(E.POSITION_VALID==1) && ~any(E.RDC_FLAGS));
             pwm = out.pwm;
             phase = out.phase;
@@ -347,7 +375,7 @@ function checkRawSensors(u,y,D,E,p)
     mid = [1.654 1.647 1.656 1.645 1.657 1.644];
     codes = 5+round(1365*(mid+u(:,1:6)/24.99));
     if p.badZeroAt>=0, codes(p.badZeroAt+1,1)=5+round(1365*1.72); end
-    assert(isequal(a(good,phase),codes(good,:)) && all(a(good,[7 10])==5+round(1365*p.dc.'/99.920457),'all'));
+    assert(isequal(a(good,phase),codes(good,:)) && all(a(good,[7 10])==5+round(1365*p.Dc_Bus_Volt_Set.'/99.920457),'all'));
     gain = (a(:,12)-a(:,11))*(3/4095)^2/2.048;
     volts = (a-a(:,11)).*gain;
     assert(all(abs(double(D.ADC_SCALE(good))-gain(good))<3e-10));
@@ -419,7 +447,12 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
         assert(isequal(E.EVENT,E.SAMPLE));
     end
     assert(isequal(double(E.ASW_CALLS),k+1) && isequal(double(E.SPEED_DUE),double(mod(k,10)==9)));
-    assert(width(D)==76 && width(E)==79 && size(y,2)==19 && all(E.LOAD_ID==E.EVENT+1));
+    assert(size(u,2)==14 && all(u(:,14)==3) && ...
+        all(abs(u(:,12:13)-p.Dc_Bus_Volt_Set.')<1e-9,'all'));
+    if ~p.rawIO
+        assert(isequal([D.ADC_V_DC1 D.ADC_V_DC2],single(u(:,12:13))));
+    end
+    assert(width(D)==77 && width(E)==80 && size(y,2)==19 && all(E.LOAD_ID==E.EVENT+1));
     assert(all(y(:,7)==0 | y(:,7)==1) && all(~y(:,7) | (E.REQUEST==1 & ~E.FAULTS)));
     assert(isequal(double([E.FAULTS E.VERSION E.MODE]),y(:,16:18)));
     assert(all(E.CMD_EVENT(E.CMD_VALID==1)==E.EVENT(E.CMD_VALID==1)));
@@ -432,6 +465,8 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     old = D{:,{'INT_OLD_MD','INT_OLD_MQ','INT_OLD_DD','INT_OLD_DQ'}};
     candidate = D{:,{'INT_CAND_MD','INT_CAND_MQ','INT_CAND_DD','INT_CAND_DQ'}};
     committed = E.INTEGRATED==1;
+    held = E.MOD_LIMITING~=0 & E.REQUEST==1;
+    assert(~any(committed & held) && isequal(state(held,:),old(held,:)));
     assert(all(isfinite(D{:,:}),'all') && isequal(double(state),y(:,12:15)));
     assert(all(old(1,:)==0) && isequal(old(2:end,:),state(1:end-1,:)));
     assert((any(committed) || (p.rawIO && ~any(E.LOOP_CALLED) && ~any(y(:,7)))) && ...
@@ -444,12 +479,12 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     assert(isequal(double(E.LOAD_US),now+period/2+offset) && isequal(double(E.CENTER_US),now+period+offset));
     fid = fopen([file '.txt'],'wt');
     assert(fid>=0);
-    fprintf(fid,[repmat('%.17g ',1,10) '%.17g\n'],u.');
+    fprintf(fid,[repmat('%.17g ',1,size(u,2)-1) '%.17g\n'],u.');
     fclose(fid);
     replay = fullfile(bin,'pe_replay.exe');
     if p.rawIO
-        cmd = sprintf('"%s" %d --raw %d %d %d %.17g %.17g %d %d %d %d %d %d %.17g %.17g < "%s.txt" > "%s.isr.csv"',...
-            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,p.dc(1),p.dc(2),...
+        cmd = sprintf('"%s" %d --raw %d %d %d %d %d %d %d %d %d %.17g %.17g < "%s.txt" > "%s.isr.csv"',...
+            replay,id,p.speedMode,p.boardTiming,p.exitTripAt,...
             p.adcMissAt,p.rdcTimeoutAt,p.rdcFaultAt,p.badZeroAt,p.adcCal,file,file);
     else
         cmd = sprintf('"%s" %d --isr %d %d %d < "%s.txt" > "%s.isr.csv"',...
@@ -543,7 +578,7 @@ function checkCircuit(p)
     basis = {cos(axes),sin(axes)};
     inductance = [p.ld(1,1)-p.ld(1,2),p.lq(1,1)-p.lq(1,2)];
     for k = 1:2
-        duty = 0.5 + [-1;1].*basis{k}./p.dc;
+        duty = 0.5 + [-1;1].*basis{k}./p.Dc_Bus_Volt_Set;
         in = in.setVariable('command',reshape(duty.',6,1),'Workspace',name);
         r = sim(in);
         current = (2/3)*sum([r.abc(end,:);r.uvw(end,:)].*basis{k},2);

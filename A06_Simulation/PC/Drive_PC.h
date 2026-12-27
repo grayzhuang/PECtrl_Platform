@@ -4,8 +4,9 @@
 
 #include "Drive_RTE.h"
 
-/* 公开示例的虚拟采样事件。每次重建整帧，不使用上次的有效位。 */
-PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now_us);
+/* PC 激励逐拍提供 ABC、UVW 两路母线电压（V），bus_mask 的低两位依次标记有效性。 */
+PeDriveInput pe_pc_frame(const PeDriveRte *r, uint32_t event, uint32_t now_us,
+                         const float Dc_Bus_Volt_Meas[2], uint16_t bus_mask);
 PeWindowState pe_pc_window(const PeDriveInput *in);
 
 #endif

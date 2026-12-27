@@ -9,7 +9,7 @@
 
 int main(int argc, char **argv)
 {
-    const bool raw = (argc == 12 || argc == 16) && !strcmp(argv[2],"--raw");
+    const bool raw = (argc == 10 || argc == 14) && !strcmp(argv[2],"--raw");
     const bool isr = raw || (argc == 6 && !strcmp(argv[2],"--isr"));
     if (argc != 2 && !isr) return 2;
     PeDriveConfig config = ProductConfig_Default();
@@ -34,24 +34,24 @@ int main(int argc, char **argv)
         opt = (PeIsrOptions){.speed_mode=values[0]!=0, .board_timing=values[1]!=0,
             .exit_trip_at=values[2], .raw_io=raw};
         if (raw) {
-            double *channel[] = {&opt.dc[0], &opt.dc[1], &opt.adc_miss_at,
+            double *channel[] = {&opt.adc_miss_at,
                 &opt.rdc_timeout_at, &opt.rdc_fault_at, &opt.bad_zero_at};
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 char *end;
                 errno = 0;
                 const char *arg = argv[i+6];
                 const double x = strtod(arg,&end);
                 if (arg==end || *end || errno || !isfinite(x) ||
-                    (i>=2 && (x < -1 || x != floor(x)))) return 2;
+                    x < -1 || x != floor(x)) return 2;
                 *channel[i] = x;
             }
         }
         if (pe_target_init(&target,&config) != PE_OK) return 3;
-        if (raw && argc == 16) {
+        if (raw && argc == 14) {
             double adc[4];
             for (int i = 0; i < 4; ++i) {
                 char *end;
-                const char *arg = argv[i+12];
+                const char *arg = argv[i+10];
                 errno = 0;
                 adc[i] = strtod(arg, &end);
                 if (end == arg || *end || errno) return 2;

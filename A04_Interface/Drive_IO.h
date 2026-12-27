@@ -60,7 +60,8 @@ typedef struct {
     PeDriveCommand command;
     PePhases phase;
     uint16_t identity[6], valid_mask, trip_mask, bus_mask; /* 相号 0..5，低位在前 */
-    float dc[2], mechanical; /* V，位置 rad，已校正机械零位 */
+    float Dc_Bus_Volt_Meas[2]; /* ABC、UVW 母线采样值，V，有效性见 bus_mask */
+    float mechanical; /* 位置 rad，已校正机械零位 */
     bool present, position_valid, self_test_ok, offsets_ok, inhibited;
     bool reset_authorized, service_released;
     uint32_t bootstrap_id; /* 两桥生效和退出凭据对应的请求号 */

@@ -9,6 +9,7 @@ function [plant,stimulus,motorId] = InitPeDrive(motorId,profile)
     bin = fullfile(root,'Build','Simulink','Host','Win64','bin','Release');
     assert(isfile(fullfile(bin,'pe_export_motor.exe')),'PE:Host','请先初始化仿真主机依赖。');
     plant = readMotor(bin,motorId);
+    plant.Dc_Bus_Volt_Set = [48;48]; % 两座桥的 Plant 直流电源，V
     plant.rawIO = strcmp(profile,'F28335');
     plant.boardTiming = plant.rawIO;
     plant.adcMissAt = -1;
@@ -36,7 +37,7 @@ function p = readMotor(bin,id)
         'PE:Snapshot','电机快照与本次构建不一致。');
     m = jsondecode(raw);
     assert(strcmp(m.meta.motorId,label) && strcmp(m.meta.snapshotType,'default') && ...
-        strcmp(m.meta.motorType,'DTPPMSM') && m.meta.schemaVersion==2 && ...
+        strcmp(m.meta.motorType,'DTPPMSM') && m.meta.schemaVersion==3 && ...
         m.meta.parameterVersion>0 && m.configuration.phaseCount==6 && ...
         m.configuration.windingCount==2 && strcmp(m.units.Rs,'Ohm') && ...
         strcmp(m.units.Psif,'Wb') && strcmp(m.units.J,'kg*m^2'));
@@ -45,7 +46,6 @@ function p = readMotor(bin,id)
     p.pairs = m.configuration.polePairs;
     p.shiftDeg = m.configuration.windingShiftDeg;
     p.loadNm = 0;
-    p.dc = m.configuration.busV(:);
     p.rs = m.electrical.Rs;
     p.flux = m.electrical.Psif;
     p.inertia = m.mechanical.J;

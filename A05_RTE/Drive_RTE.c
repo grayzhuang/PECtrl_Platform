@@ -182,7 +182,7 @@ static bool frame_valid(const PeDrive *s, const PeDriveInput *in)
          q->failed || q->bus_failed || q->bus_saturated))) return false;
     if (!in->position_valid || in->valid_mask != 63 || in->bus_mask != 3 ||
         !(in->mechanical >= 0 && in->mechanical < PE_TAU_F) ||
-        !isfinite(in->dc[0]) || !isfinite(in->dc[1])) return false;
+        !isfinite(in->Dc_Bus_Volt_Meas[0]) || !isfinite(in->Dc_Bus_Volt_Meas[1])) return false;
     for (int i = 0; i < 6; ++i)
         if (in->identity[i] != i || !isfinite(in->phase.x[i])) return false;
     return true;
@@ -223,6 +223,7 @@ static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, 
     PeCalState *cal = &r->cal;
     const PeDriveConfig *c = &r->active.config;
     const PeDriveCommand *cmd = &in->command;
+    const PeCommonFltConfig *flt = &cal->pending.config.common_flt;
     const bool online = cal->request.action == PE_SPEED_RATE;
     /* READY 只由停机采用和在线斜率发布。服务及入口跳闸已在 faults 中。 */
     if (faults || r->drive.latched || !cmd->valid || !cmd->owner ||
@@ -235,8 +236,10 @@ static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, 
     if (r->acquired && !frame_valid(&r->drive, in)) goto denied;
     for (int i = 0; i < 6; ++i)
         if (fabsf(in->phase.x[i]) >= c->release) goto denied;
+    /* 只核对候选版的采用条件，不推进活动版的母线保护计时。 */
     for (int j = 0; j < 2; ++j)
-        if (in->dc[j] <= c->bridge[j].dc_min || in->dc[j] >= c->dc_high) goto denied;
+        if (in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt ||
+            in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt) goto denied;
     /* 只在速度任务本来就要执行时采用新斜率。沿用拍初斜坡和积分，不补调。 */
     if (online && r->counter != c->speed_phase) return;
     r->active = cal->pending;

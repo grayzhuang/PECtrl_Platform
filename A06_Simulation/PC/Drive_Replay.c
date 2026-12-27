@@ -4,7 +4,9 @@
 
 bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *input)
 {
-    PeDriveInput in = pe_pc_frame(r,k,k*r->active.config.period_us);
+    if (!(u[13] >= 0 && u[13] <= 3) || u[13] != floor(u[13])) return false;
+    const float volts[2] = {(float)u[11], (float)u[12]};
+    PeDriveInput in = pe_pc_frame(r, k, k*r->active.config.period_us, volts, (uint16_t)u[13]);
     for (int i = 0; i < 6; ++i) in.phase.x[i] = (float)u[i];
     in.mechanical = (float)u[6];
     in.command.target = (float)u[7];

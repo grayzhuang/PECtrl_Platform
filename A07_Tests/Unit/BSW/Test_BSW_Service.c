@@ -20,7 +20,7 @@ static int adc(void)
 static int pwm(void)
 {
     const PeBridge bridges[2] = {
-        {10, 1, 3, 0, {0.1f, 0.9f}}, {10, 1, 3, 0, {0.2f, 0.8f}}
+        {3, 0, {0.1f, 0.9f}}, {3, 0, {0.2f, 0.8f}}
     };
     PeActuation request = {.valid = true, .permit = true, .gate = PE_GATE_PWM,
                            .duty = {{0.125f, 0.375f, 0.875f, 0.25f, 0.5f, 0.75f}}};
@@ -63,7 +63,7 @@ static int pwm_bounds(void)
         {10000,{0.10013f,0.10014f},1,0}, {10000,{0.1001f,0.10011f},1001,1001},
         {65475,{0.1f,0.9f},6548,58927}
     };
-    const PeBridge full = {10,1,3,0,{0,1}};
+    const PeBridge full = {3,0,{0,1}};
     PeBridge b[2] = {full,full};
     const PePwmBounds old = {{11,22},{33,44}};
     PePwmBounds t = old;
@@ -95,7 +95,7 @@ static int pwm_bounds(void)
 /* 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。 */
 static int pwm_quantization(void)
 {
-    PeBridge b[2]={{10,1,3,0,{0.1f,0.9f}}, {10,1,3,0,{0.2f,0.8f}}};
+    PeBridge b[2]={{3,0,{0.1f,0.9f}}, {3,0,{0.2f,0.8f}}};
     const PeActuation good={.gate=PE_GATE_PWM, .valid=true, .permit=true,
         .duty={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}}};
     const uint16_t old[6]={11,22,33,44,55,66};

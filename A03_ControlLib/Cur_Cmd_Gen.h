@@ -26,14 +26,15 @@ typedef struct {
 bool pe_search_valid(const PeSearch *search);
 float pe_torque_estimate(const PeMachine *machine, PeAxes current);
 /* direct 非空时仅接受授权的共模 d、q (A)，否则按总转矩求解。
- * 各组输入和输出不重叠。速度 rad/s，电角 rad。失败时不得使用旧结果。 */
+ * 各组输入和输出不重叠。两路实测电压 V，速度 rad/s，电角 rad。失败时不得使用旧结果。 */
 bool pe_current_command(const PeMachine *machine, const PeSearch *search,
-                        const PeBridge bridge[2], float omega, float angle,
-                        float torque, const PeDq *direct, PePoint *out);
+                        const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
+                        float omega, float angle, float torque, const PeDq *direct, PePoint *out);
 /* 本拍转矩交集 limits（N·m）须含零且不超出 search->torque。
  * 搜索表在调用期间只读，不保存引用。其余约定同 pe_current_command。 */
 bool pe_current_command_in_range(const PeMachine *machine, const PeSearch *search,
-                                 PeRange limits, const PeBridge bridge[2], float omega,
-                                 float angle, float torque, const PeDq *direct, PePoint *out);
+                                 PeRange limits, const PeBridge bridge[2],
+                                 const float Dc_Bus_Volt_Meas[2], float omega, float angle,
+                                 float torque, const PeDq *direct, PePoint *out);
 
 #endif
