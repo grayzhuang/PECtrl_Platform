@@ -322,8 +322,10 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
             return PE_WAIT;
         }
     } else {
-        if (!in->present || in->sample != r->sample + 1U) faults |= PE_F_FRAME;
+        if (!in->present) faults |= PE_F_FRAME;
         if (path == PE_PATH_FRAME) {
+            /* 只有外帧携带独立采样号。本地原码取数成功后才自增，不能据此识别漏采。 */
+            if (in->sample != r->sample + 1U) faults |= PE_F_FRAME;
             for (int j = 0; j < 2; ++j)
                 if (in->now_us - in->time.sample_us[j] >= c->period_us) faults |= PE_F_FRAME;
             if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;

@@ -51,7 +51,7 @@ RAM 配置选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBr
 CCS 的 RAM 配置优先使用 TI FastRTS FPU32 COFF 库。`FPUmathTables.obj` 与 `exptable_f32.obj` 随映像装入 L0～L5，按两个 16 位字对齐。C2000Ware 5.02.00.00 的两张表共占 1866 个 16 位字。[参数构建](../A00_Products/DTP/Product_Cfg.c)在采样周期达到速度滤波时间常数的 18 倍时直接采用单精度系数 1，避免大自变量超出指数表。可核对同版 SDK 的 `libraries/math/FPUfastRTS/c28/source/fpu32/exp_f32.asm` 和 `exptable_f32.asm`。
 
 1. 该配置假设外部时钟为 30 MHz，PLL 倍频 10、分频 2，系统时钟为 150 MHz。启动期间关闭全局中断、冻结 ePWM 时基，初始化 PIE、向量表和双三相实例。配置校验失败时保持中断关闭。成功后启动计时，开放 ePWM1 中断。主循环的 `pe_background_step` 累计心跳，有排队请求时调用 `pe_cal_idle`。当前板端没有外部标定请求源。
-2. [外设驱动](../A01_BSW/Drivers/F28335/F28335_Drv.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/Product_Cfg.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于检查入口间隔和 SPI 超时，不触发控制。
+2. [外设驱动](../A01_BSW/Drivers/F28335/F28335_Drv.c) 固定使用 100 μs 的[产品周期](../A00_Products/DTP/Product_Cfg.c)，不分频、上下计数，要求 `TBPRD = 7500`。ePWM1 在峰值发出 SOCA，过零触发 PIE 第 3 组第 1 路。CPU Timer 2 以 1 MHz 自由递减，用于记录入口时刻和检查 SPI 超时，不触发控制。
 3. `Isr_PwmIsr` 清事件，读取位置、ADC 和跳闸，经 [pe_target_io_step](../A00_Products/DTP/F28335/F28335_Target.c) 进入一次 [Rte_Execute](../A05_RTE/Drive_RTE.c)。RTE 统一分频、调用 ASW，按本拍许可和六路可用掩码交接。ISR 按许可写比较值或强制禁止。出口读取 OST，必要时立即撤权，调用 `pe_target_finish` 后应答 PIE 第 3 组。
 4. 时间戳以首次过零入口为起点，之后按周期推进。以本次过零为 0 μs，ADC 组触发、位置锁存、下一次比较值装载和作用中心的名义时刻分别为 −50、0、100、150 μs。两桥共用 SOCA 时间戳，六对转换有先后，未补偿逐通道孔径及隔离延迟。
 
@@ -66,7 +66,9 @@ CCS 的 RAM 配置优先使用 TI FastRTS FPU32 COFF 库。`FPUmathTables.obj` �
 | ABC、UVW 驱动故障 VFO | GPIO12 对应 TZ1，GPIO15 对应 TZ4 | ePWM1～3 和 ePWM4～6 分别选择一次性跳闸源，TZSEL 分别为 `0x0100` 和 `0x0800`。配置为所属桥的 A/B 输出强制低。软件保留六个 OST 位，任一相触发均撤销整机许可，无自动清锁 |
 | ABC、UVW 外部过热 | GPIO13、GPIO16 保持普通输入 | 当前装配两路过热电路均未焊接，不选择 TZ2/5，无独立过温反馈。不能由 VFO 未触发推断温度正常 |
 
-ADC 以 6.25 MHz 运行，采集窗 0.8 μs。轮询 SOCA、SEQ1 完成和非忙状态后读取左对齐结果，再清标志并复位序列。等待首帧时缺样不推进 ASW，达到 5 ms 锁存故障。已取得首帧后缺样当拍报错。
+ADC 以 6.25 MHz 运行，采集窗 0.8 μs。驱动在 SPI 首字传输期间检查 SOCA、SEQ1 完成和非忙状态。若尚未取到结果，收尾时再查一次。每拍最多读取一组 12 路结果，随后复位序列并清标志，不等待 ADC 转换。
+
+**F14 采集缺样**　首帧前缺样不推进 ASW，达到 5 ms 时优先锁存 `PE_F_FRAME`。采集建立后，任一路径缺样都在当拍锁存并禁止两桥。板端和虚拟原码通过 `adc_ready` 交付取数结果。本地采样号仅在取得原码后递增，[RTE](../A05_RTE/Drive_RTE.c) 仅对外部快照检查序号连续性和两桥帧龄。ASW 保留 ADC 版本及样本消费历史，防止重复消费。整个 PWM 中断未执行时，这些判断也不会执行。
 
 #### 改线后的同步采样与自动校零
 

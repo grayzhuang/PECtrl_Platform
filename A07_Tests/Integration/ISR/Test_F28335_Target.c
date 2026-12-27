@@ -107,6 +107,15 @@ static int wait_and_trip(void)
     CHECK(pe_target_pwm_step(&t, 5000, NULL) == PE_REJECTED);
     CHECK(t.entries == 51 && !t.completed && t.output.faults == PE_F_FRAME);
     CHECK(t.rte.drive.first_event == 50 && !t.rte.calls && t.rte.pwm.inhibited);
+    /* 同样的完整禁用帧，到达期限当拍先判超时。 */
+    for (uint32_t now = 4999; now <= 5001; ++now) {
+        CHECK(pe_target_init(&t, &c) == PE_OK);
+        PeDriveInput first = pe_pc_frame(&t.rte, 0, now);
+        const bool early = now < 5000;
+        CHECK(pe_target_pwm_step(&t, now, &first) == (early ? PE_OK : PE_REJECTED));
+        CHECK(t.rte.calls == (early ? 1U : 0U) && t.rte.pwm.inhibited);
+        CHECK(t.output.faults == (early ? 0U : PE_F_FRAME));
+    }
     CHECK(pe_target_init(&t, &c) == PE_OK);
     PeDriveInput in = {.instance = 1, .version = 1, .service_released = true, .trip_mask = 2};
     CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
@@ -143,6 +152,34 @@ static int dispatch(void)
     CHECK(t.output.mode==PE_RUN && !t.rte.drive.first_cause);
     const uint16_t expected[6]={3750,5049,2451,4875,4875,2625};
     CHECK(!memcmp(t.rte.pwm.compare,expected,sizeof expected));
+    /* 外部样本号独立于事件号。新事件重放或跳号时，整拍和分段入口均须锁存。 */
+    for (uint32_t sample = 4; sample <= 6; sample += 2) {
+        PeTarget run = t;
+        PeDriveInput in = pe_pc_frame(&run.rte, 5, 500);
+        in.command.enable = true;
+        in.sample = sample;
+        CHECK(pe_target_pwm_step(&run, 500, &in) == PE_OK);
+        CHECK(run.output.faults == PE_F_FRAME && run.output.mode == PE_FAILURE);
+        CHECK(run.rte.pwm.inhibited && !run.output.request.valid && !run.rte.drive.current.integral.x[1]);
+        PeDriveRte split = t.rte;
+        PeDriveInput prepared;
+        PeDriveOutput out;
+        const PeWindowState w = pe_pc_window(&in);
+        CHECK(pe_rte_begin(&split, &in, &w, &out, &prepared) == PE_OK);
+        CHECK(split.drive.latched == PE_F_FRAME && split.pwm.inhibited);
+    }
+    /* 通过外部首帧建立回绕前的历史。电流帧龄达到一个周期时才过期。 */
+    for (uint32_t age = 99; age <= 100; ++age) {
+        CHECK(pe_target_init(&t, &c) == PE_OK);
+        PeDriveInput in = pe_pc_frame(&t.rte, 0, 0);
+        in.sample = UINT32_MAX;
+        CHECK(pe_target_pwm_step(&t, 0, &in) == PE_OK && !t.output.faults);
+        in = pe_pc_frame(&t.rte, 1, 100);
+        in.sample = 0;
+        in.time.sample_us[1] -= age;
+        CHECK(pe_target_pwm_step(&t, 100, &in) == PE_OK);
+        CHECK(t.output.faults == (age == 100 ? PE_F_FRAME : 0U));
+    }
     /* 先交入带非零服务和命令字段的外部无效帧，再切到缺测原码。 */
     CHECK(pe_target_init(&t,&c)==PE_OK);
     PeDriveInput seed=pe_pc_frame(&t.rte,0,0);

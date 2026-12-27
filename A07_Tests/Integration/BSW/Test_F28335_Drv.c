@@ -732,6 +732,13 @@ static int adc_concurrent(void)
     PeF28335Raw r;
     CHECK(!standby_adc(&start,&r));
     PeTarget t=start;
+    /* 原码值不变也可完成下一次转换。只在实际取得并消费新样本时更新历史。 */
+    PeF28335Raw same=r;
+    same.irq_us+=100;
+    CHECK(pe_target_io_step(&t,&same)==PE_OK && !t.output.faults);
+    CHECK(t.samples==start.samples+1U && t.rte.drive.adc_sample==t.samples);
+    CHECK(t.rte.sample==t.samples && t.adc_misses==start.adc_misses);
+    t=start;
     PeF28335Raw bad=r;
     bad.irq_us+=100;
     bad.adc[2]=4095; /* U 不可信 */
@@ -787,11 +794,16 @@ static int adc_concurrent(void)
     bad.irq_us+=100;
     bad.adc_ready=false;
     CHECK(pe_target_io_step(&t,&bad)==PE_OK && (t.output.faults&PE_F_FRAME));
+    CHECK(t.rte.pwm.inhibited && !t.output.request.valid && t.output.mode==PE_FAILURE);
+    CHECK(t.adc_misses==start.adc_misses+1U && t.samples==start.samples);
+    CHECK(t.rte.drive.adc_sample==start.rte.drive.adc_sample);
     CHECK(t.input.adc.reason==PE_ADC_MISSING && !t.input.adc.received && !t.adc.frame.scale);
     CHECK(!t.input.sample && !t.adc.first_data.raw[1] && !t.input.adc.saturated);
     bad.irq_us+=100;
     bad.adc_ready=true;
     CHECK(pe_target_io_step(&t,&bad)==PE_OK && t.output.mode==PE_FAILURE);
+    CHECK((t.output.faults&PE_F_FRAME) && t.rte.pwm.inhibited);
+    CHECK(t.rte.drive.adc_sample==start.samples+1U && t.adc_misses==start.adc_misses+1U);
     CHECK(!t.input.adc.reason && !t.output.request.valid && t.adc.first.reason==PE_ADC_MISSING);
     t=start;
     bad=r;
