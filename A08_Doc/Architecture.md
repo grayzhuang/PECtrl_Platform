@@ -56,7 +56,11 @@
 
 工程中的 `RAM` 是链接到 `Build/ccs/PeDtpF28335/RAM` 的文件夹。CCS 在此生成 Makefile，构建器用 `gmake -C` 在同一目录执行编译和清理，并读取编译器生成的 `.d_raw` 以跟踪头文件依赖。维护输出路径时同步核对文件夹链接和构建器参数。IDE 在工程目录生成的 `.clangd`、索引和 `ccsObjs.opt` 留在本机。
 
+[Ram.mk](../A09_Tools/F28335/Ram.mk) 仅为正常构建的 `all` 目标加入检查。编译及链接仍调用 CCS 生成的规则。[构建脚本](../A09_Tools/F28335/Build.ps1)在编译前后比较[输入摘要](../A09_Tools/F28335/Inputs.ps1)。工程、头文件、SDK 或工具变更时重编全部对象。单独变更 C 文件时，即使时间戳未变也要求重编对应对象。成功链接且检查通过后，用一份清单记录本次输入与产物。无变化时保留原记录。正式目录和历史结果的复核方式见 [README](../README.md#核对-ram-映像来源)。
+
 RAM 配置选用 C99、C28x、FPU32、COFF ABI 和 O2。TI `DSP2833x_CodeStartBranch.asm` 从地址 0 的 `code_start` 转入运行库 `_c_int00`。由运行库调用 [BSW 主函数](../A01_BSW/Drivers/F28335/F28335_Main.c)。[RAM 链接文件](../A00_Products/DTP/F28335/DTP_RAM.cmd) 将代码和常量放在 L0～L5，实例放在 L6，L7 给栈预留 3072 个 16 位字。外设由 C2000Ware 的 `DSP2833x_Headers_nonBIOS.cmd` 定位。构建方法见 [README](../README.md)。
+
+[映像检查](../A09_Tools/F28335/ReadImage.ps1)按 PAGE 0 的 `0x008000～0x00DFFF` 校验 `.text`、`.TI.ramfunc` 的整个装载和运行区间、输入节和代码符号，交叉核对 MAP 与链接 XML。[调用检查](../A09_Tools/F28335/CheckCalls.ps1)使用 `dis2000` 读取同一份 OUT，从 `Isr_PwmIsr` 按输入节追踪直接调用和分支。目标落在代码区外或发现无法解析的转移时构建失败。`FFC` 的返回地址由 XAR7 保存，见 [TI SPRU430F 第 195 页](https://www.ti.com/lit/ug/spru430f/spru430f.pdf#page=195)。可达输入节包含节内不同分支，数量不能当作单拍实际调用次数或执行时间。
 
 CCS 的 RAM 配置优先使用 TI FastRTS FPU32 COFF 库。`FPUmathTables.obj` 与 `exptable_f32.obj` 随映像装入 L0～L5，按两个 16 位字对齐。C2000Ware 5.02.00.00 的两张表共占 1866 个 16 位字。[参数构建](../A00_Products/DTP/Product_Cfg.c)在采样周期达到速度滤波时间常数的 18 倍时直接采用单精度系数 1，避免大自变量超出指数表。可核对同版 SDK 的 `libraries/math/FPUfastRTS/c28/source/fpu32/exp_f32.asm` 和 `exptable_f32.asm`。
 

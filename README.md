@@ -131,10 +131,10 @@ legend('给定','反馈')
 
 直接维护 [PeDtpF28335 原生工程](A00_Products/DTP/F28335/CCS/)，活动配置为 `RAM`，目标配置为 [F28335 + XDS100v3](A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
 
-1. 准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。在 **CCStudio IDE Settings → General → Compilers** 确认编译器已被识别。
+1. 准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。确保 CCS 的进程环境能找到 PowerShell 7.2 或以上版本的 `pwsh`。在 **CCStudio IDE Settings → General → Compilers** 确认编译器已被识别。
 2. 在 **File → Import Projects** 选择 `A00_Products/DTP/F28335/CCS`，按 [TI 导入说明](https://software-dl.ti.com/ccs/esd/documents/users_guide_ccs_21.1.0/ccs_getting-started.html#importing-a-ccstudio-ide-project) 保留工程原位置。若工作区仍打开 `Build/ccs` 下的旧同名工程，先将旧工程从工作区移除，保留磁盘文件。
 3. 在 **Project Properties → General → Variables** 核对下表。选择 `PeDtpF28335 / RAM`，首次构建或切换 SDK 后执行 **Re-build Project(s)**。平时直接在 CCS 修改工程、保存并构建。
-4. 在仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1`。[检查脚本](A09_Tools/TestF28335Image.ps1) 读取 `Build/ccs/PeDtpF28335/RAM` 中同次构建的映像、MAP 和链接器 XML，核对启动、对象清单、数学函数所属的库成员、两张查找表的 RAM 分配、寄存器地址和栈分配。检查其他构建目录可用 `-RamDir`。
+4. 普通构建自动检查代码段、PWM ISR 调用路径、数学库及查找表、启动、外设和栈。控制台的 `RAM recorded` 表示新链接结果已登记，`RAM reused` 表示复用原映像和链接时间。可从仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1` 只读复核。
 
 RAM 工程在 `libc.a` 之前链接 TI FastRTS 整库 `rts2800_fpu32_fast_supplement_coff.lib`。CCS 使用 C2000Ware 的 `libraries/math/FPUfastRTS/c28/lib` 搜索路径。链接器按引用抽取成员，单精度除法、开方、指数、正弦和余弦来自 FastRTS，启动代码及其余未覆盖函数由标准 RTS 提供。PC、Simulink 和离线探针的数学库保持各自配置。
 
@@ -145,6 +145,22 @@ RAM 工程在 `libc.a` 之前链接 TI FastRTS 整库 `rts2800_fpu32_fast_supple
 | `CG_TOOL_ROOT` | CCS 为所选编译器提供 | 定位编译器头文件及运行库 |
 
 在 **CCStudio IDE Settings → General → Variables** 选择 **Show both user-defined and system variables** 可查看系统变量。若 SDK 与 CCS 分开安装，可在此定义指向 SDK 的目录变量，在工程属性中用它设置 `C2000WARE_ROOT`。同时核对链接源文件与编译器包含路径，参见 [TI 工程路径变量说明](https://software-dl.ti.com/ccs/esd/documents/ccs_portable-projects.html)。本机绝对路径不要提交到 Git。
+
+### 核对 RAM 映像来源
+
+正式构建固定使用 `Build/ccs/PeDtpF28335/RAM`。首次采用[构建入口](A09_Tools/F28335/Ram.mk)时会重编全部对象。核对 [PeDtpF28335 的构建脚本](A09_Tools/F28335/Build.ps1)生成的 `PeDtpF28335.build.json`，可查看 Git 提交、变更输入、各文件 SHA-256、编译与链接选项、工具版本、链接时间及 ISR 地址。Git 不可用时保留文件摘要，提交号标为 `unavailable`。
+
+归档时将清单与同一轮的 `.out`、`.map`、`_linkInfo.xml` 放在一起。[检查脚本](A09_Tools/TestF28335Image.ps1)只在正式目录核对当前输入。正式目录缺清单、输入变更或产物摘要不符时，在 CCS 重新构建。其他目录按历史结果处理，缺清单时只能检查布局。旧版本仍按当前检查规则判定。
+
+```powershell
+# 复核历史目录。传入对应的编译器目录可重新执行反汇编检查。
+pwsh -File ./A09_Tools/TestF28335Image.ps1 -RamDir $archive -CompilerRoot $compiler
+
+# 正式构建完成后运行工具回归。省略 -Make 可跳过隔离编译。
+pwsh -File ./A07_Tests/Target/F28335/Test_RamImage.ps1 -CompilerRoot $compiler -Make $gmake
+```
+
+`$archive` 为历史目录，`$compiler` 为含 `bin/dis2000.exe` 的 CGT 目录，`$gmake` 为 CCS 的 `utils/bin/gmake.exe` 完整路径。工具回归只在临时副本中改动测试输入。
 
 ## 通过命令行访问 CCS
 
