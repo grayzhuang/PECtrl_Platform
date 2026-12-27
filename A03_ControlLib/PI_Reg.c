@@ -4,49 +4,49 @@
 #include <math.h>
 #include <stddef.h>
 
-uint16_t pe_pi_step(float error, float kp, float ki_ts, float lower, float upper,
-                    float integral, float *command, float *next_integral)
+uint16_t PI_Reg_Step(float Err, float Kp, float Ki_Ts, float Lower, float Upper, float Integral,
+                     float *Cmd, float *Next_Integral)
 {
-    if (command == NULL || next_integral == NULL || command == next_integral) {
+    if (Cmd == NULL || Next_Integral == NULL || Cmd == Next_Integral) {
         return 0U;
     }
-    *command = 0.0f;
-    *next_integral = 0.0f;
-    if (!isfinite(kp) || !isfinite(ki_ts) ||
-        !isfinite(lower) || !isfinite(upper) || !isfinite(integral) ||
-        lower >= upper || kp < 0.0f || ki_ts < 0.0f) {
+    *Cmd = 0.0f;
+    *Next_Integral = 0.0f;
+    if (!isfinite(Kp) || !isfinite(Ki_Ts) ||
+        !isfinite(Lower) || !isfinite(Upper) || !isfinite(Integral) ||
+        Lower >= Upper || Kp < 0.0f || Ki_Ts < 0.0f) {
         return 0U;
     }
 
-    float raw;
-    return PI_Axis_Calc(error, kp, ki_ts, lower, upper, integral, command, next_integral, &raw);
+    float Raw;
+    return PI_Axis_Step(Err, Kp, Ki_Ts, Lower, Upper, Integral, Cmd, Next_Integral, &Raw);
 }
 
-uint16_t PI_Axis_Calc(float error, float kp, float ki_ts, float lower, float upper,
-                      float integral, float *command, float *next_integral, float *raw_value)
+uint16_t PI_Axis_Step(float Err, float Kp, float Ki_Ts, float Lower, float Upper, float Integral,
+                      float *Cmd, float *Next_Integral, float *Raw_Value)
 {
-    if (!isfinite(error)) return 0U;
-    const float raw = kp * error + integral;
-    const float increment = ki_ts * error;
-    if (!isfinite(raw) || !isfinite(increment)) {
+    if (!isfinite(Err)) return 0U;
+    const float Raw = Kp * Err + Integral;
+    const float Inc = Ki_Ts * Err;
+    if (!isfinite(Raw) || !isfinite(Inc)) {
         return 0U;
     }
 
     /* 只允许积分朝可用输出范围移动，跨越边界时仅积到边界。 */
-    float delta = 0.0f;
-    if (increment > 0.0f && raw < upper) {
-        const float room = upper - raw;
-        delta = increment > room ? room : increment;
-    } else if (increment < 0.0f && raw > lower) {
-        const float room = lower - raw;
-        delta = increment < room ? room : increment;
+    float Delta = 0.0f;
+    if (Inc > 0.0f && Raw < Upper) {
+        const float Room = Upper - Raw;
+        Delta = Inc > Room ? Room : Inc;
+    } else if (Inc < 0.0f && Raw > Lower) {
+        const float Room = Lower - Raw;
+        Delta = Inc < Room ? Room : Inc;
     }
-    const float updated = integral + delta;
-    if (!isfinite(updated)) {
+    const float Updated = Integral + Delta;
+    if (!isfinite(Updated)) {
         return 0U;
     }
-    *raw_value = raw;
-    *command = raw < lower ? lower : raw > upper ? upper : raw;
-    *next_integral = updated;
+    *Raw_Value = Raw;
+    *Cmd = Raw < Lower ? Lower : Raw > Upper ? Upper : Raw;
+    *Next_Integral = Updated;
     return 1U;
 }

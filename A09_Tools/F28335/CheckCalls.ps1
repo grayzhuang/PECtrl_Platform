@@ -29,7 +29,7 @@ foreach ($line in $Disassembly) {
     }
 }
 if ($found.Count -ne $Sections.Count -or !$edges.ContainsKey($Isr) -or
-    !($Disassembly -match ('^{0:x8}\s+_Isr_PwmIsr:$' -f $Isr))) { throw 'OUT 未找到完整代码段或 PWM ISR 入口。' }
+    !($Disassembly -match ('^{0:x8}\s+_ePWM_ISR:$' -f $Isr))) { throw 'OUT 未找到完整代码段或 PWM ISR 入口。' }
 
 $queue = [Collections.Generic.Queue[int]]::new()
 $queue.Enqueue($Isr)

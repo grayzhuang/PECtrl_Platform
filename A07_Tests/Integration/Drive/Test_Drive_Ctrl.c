@@ -7,2138 +7,2138 @@
 #include "StateZero.h"
 #include <float.h>
 
-static const float test_bus[2] = {48,48};
+static const float Test_Bus[2] = {48,48};
 
-static PeDriveInput frame(const PeDriveRte *r, uint32_t k)
+static Struct_Drive_In Test_Frame(const Struct_Drive_RTE *RTE, uint32_t k)
 {
-    PeDriveInput in = pe_pc_frame(r,k,k*100U,test_bus,3);
-    in.command.enable = k >= 3;
-    return in;
+    Struct_Drive_In In = PC_Frame_Build(RTE,k,k*100U,Test_Bus,3);
+    In.Cmd.is_Enb = k >= 3;
+    return In;
 }
 
-static PeStatus step(PeDriveRte *r, PeDriveInput in, PeDriveOutput *o)
+static Enum_Status Test_Step(Struct_Drive_RTE *RTE, Struct_Drive_In In, Struct_Drive_Out *Out)
 {
-    const PeWindowState w = pe_pc_window(&in);
-    return pe_rte_fast_step(r,&in,&w,o);
+    const Struct_Window_State Window = PC_Window_Build(&In);
+    return Drive_RTE_Step(RTE,&In,&Window,Out);
 }
 
-static int startup(PeDriveRte *r, PeDriveOutput *o, uint32_t instance)
+static int Test_Startup(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Inst)
 {
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_drive_init(r,&c,instance,0,1)==PE_OK);
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(RTE,&Cfg,Inst,0,1)==PE_OK);
     for (uint32_t k=0; k<4; ++k) {
-        CHECK(step(r,frame(r,k),o)==PE_OK && !o->faults && !o->loop_called);
-        CHECK(!o->request.valid && o->request.gate==PE_GATE_OFF);
+        CHECK(Test_Step(RTE,Test_Frame(RTE,k),Out)==PE_OK && !Out->Flt && !Out->is_Loop_Called);
+        CHECK(!Out->Req.is_Valid && Out->Req.e_Gate==PE_GATE_OFF);
     }
-    CHECK(o->mode==PE_RUN && r->drive.control.current.previous);
+    CHECK(Out->e_Mode==PE_RUN && RTE->Drive.Ctrl.Cur.is_Pre);
     return 0;
 }
 
 /* 同一套阈值，两个独立采样时钟、方向、首发事件和锁存来源。 */
-static int bus_protection(void)
+static int Test_Bus_Protection(void)
 {
-    PeDriveConfig c=ProductConfig_Default();
-    PeDriveParam p;
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(c.common_flt.Dc_Bus_Under_Volt==25 && c.common_flt.Dc_Bus_Over_Volt==60);
-    CHECK(!c.common_flt.on_us && !c.common_flt.off_us && c.mod.Dc_Bus_Volt_Min==24);
-    const float bad[][3]={{0,60,24},{25,25,24},{61,60,24},{NAN,60,24},
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_Param Param;
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(Cfg.Common_Flt.Dc_Bus_Under_Volt==25 && Cfg.Common_Flt.Dc_Bus_Over_Volt==60);
+    CHECK(!Cfg.Common_Flt.On_Time && !Cfg.Common_Flt.Off_Time && Cfg.Mod.Dc_Bus_Volt_Min==24);
+    const float Bad[][3]={{0,60,24},{25,25,24},{61,60,24},{NAN,60,24},
                           {25,INFINITY,24},{25,60,0},{25,60,NAN},{25,60,INFINITY}};
-    for (unsigned i=0;i<sizeof bad/sizeof bad[0];++i) {
-        PeDriveConfig b=c;
-        b.common_flt.Dc_Bus_Under_Volt=bad[i][0];
-        b.common_flt.Dc_Bus_Over_Volt=bad[i][1];
-        b.mod.Dc_Bus_Volt_Min=bad[i][2];
-        CHECK(!AswParam_Build(&b,1,&p));
+    for (unsigned i=0;i<sizeof Bad/sizeof Bad[0];++i) {
+        Struct_Drive_Cfg Cfg_B=Cfg;
+        Cfg_B.Common_Flt.Dc_Bus_Under_Volt=Bad[i][0];
+        Cfg_B.Common_Flt.Dc_Bus_Over_Volt=Bad[i][1];
+        Cfg_B.Mod.Dc_Bus_Volt_Min=Bad[i][2];
+        CHECK(!ASW_Param_Build(&Cfg_B,1,&Param));
     }
     /* 初始化的零与实测的零由采样质量区分。 */
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    const float zero[2]={0,0};
-    CHECK(step(&r,pe_pc_frame(&r,0,0,zero,0),&o)==PE_WAIT && !r.acquired && !r.drive.latched);
-    CHECK(step(&r,pe_pc_frame(&r,1,100,zero,3),&o)==PE_OK && r.acquired);
-    CHECK(o.faults==PE_F_UNDER && r.drive.bus_latched==0x28 && r.pwm.inhibited);
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    const float Zero[2]={0,0};
+    CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,0,0,Zero,0),&Out)==PE_WAIT && !RTE.is_Acquired && !RTE.Drive.Flt_Latched);
+    CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,1,100,Zero,3),&Out)==PE_OK && RTE.is_Acquired);
+    CHECK(Out.Flt==PE_F_UNDER && RTE.Drive.Bus_Latched==0x28 && RTE.PWM.is_Inhibited);
 
-    const float boundary[]={0,10,24,24.5f,nextafterf(25,0),25,nextafterf(25,INFINITY),
+    const float Boundary[]={0,10,24,24.5f,nextafterf(25,0),25,nextafterf(25,INFINITY),
                             nextafterf(60,0),60,nextafterf(60,INFINITY)};
     for (unsigned j=0;j<2;++j) {
-        for (unsigned i=0;i<sizeof boundary/sizeof boundary[0];++i) {
-            CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-            float v[2]={30,30};
-            v[j]=boundary[i];
-            const uint32_t reason=i<6 ? PE_F_UNDER : i>=8 ? PE_F_OVER : 0;
-            const unsigned source=i<6 ? (8U<<(2*j)) : i>=8 ? (16U<<(2*j)) : 0;
-            CHECK(step(&r,pe_pc_frame(&r,0,0,v,3),&o)==PE_OK && o.faults==reason);
-            CHECK(r.drive.bus_latched==source && r.pwm.inhibited);
+        for (unsigned i=0;i<sizeof Boundary/sizeof Boundary[0];++i) {
+            CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+            float V[2]={30,30};
+            V[j]=Boundary[i];
+            const uint32_t Reason=i<6 ? PE_F_UNDER : i>=8 ? PE_F_OVER : 0;
+            const unsigned Src=i<6 ? (8U<<(2*j)) : i>=8 ? (16U<<(2*j)) : 0;
+            CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,0,0,V,3),&Out)==PE_OK && Out.Flt==Reason);
+            CHECK(RTE.Drive.Bus_Latched==Src && RTE.PWM.is_Inhibited);
         }
     }
-    const float pair[][2]={{23,23},{61,61},{23,61},{61,23}};
-    const unsigned bits[]={0x28,0x50,0x48,0x30};
+    const float Pair[][2]={{23,23},{61,61},{23,61},{61,23}};
+    const unsigned Bits[]={0x28,0x50,0x48,0x30};
     for (int i=0;i<4;++i) for (int j=0;j<2;++j) {
-        CHECK(!startup(&r,&o,1));
-        CHECK(step(&r,pe_pc_frame(&r,4,400,pair[i],3),&o)==PE_OK);
-        CHECK(r.drive.bus_latched==bits[i] && r.pwm.inhibited && !o.request.valid);
-        for (int b=0;b<2;++b) {
-            const PeBusFault *fb=&r.drive.bus[b];
-            CHECK((pair[i][b]<25 ? fb->first_under_event : fb->first_over_event)==4);
+        CHECK(!Test_Startup(&RTE,&Out,1));
+        CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,4,400,Pair[i],3),&Out)==PE_OK);
+        CHECK(RTE.Drive.Bus_Latched==Bits[i] && RTE.PWM.is_Inhibited && !Out.Req.is_Valid);
+        for (int B=0;B<2;++B) {
+            const Struct_Bus_Flt *Fbk=&RTE.Drive.Bus[B];
+            CHECK((Pair[i][B]<25 ? Fbk->First_Under_Evt : Fbk->First_Over_Evt)==4);
         }
-        float partial[]={pair[i][0],pair[i][1]};
-        partial[j]=48;
-        CHECK(step(&r,pe_pc_frame(&r,5,500,partial,3),&o)==PE_OK);
-        CHECK(r.drive.bus[j].under.release_ok && r.drive.bus[j].over.release_ok);
-        CHECK(!(r.drive.bus[1-j].under.release_ok && r.drive.bus[1-j].over.release_ok));
-        CHECK(r.drive.bus_latched==bits[i] && r.pwm.inhibited);
+        float Partial[]={Pair[i][0],Pair[i][1]};
+        Partial[j]=48;
+        CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,5,500,Partial,3),&Out)==PE_OK);
+        CHECK(RTE.Drive.Bus[j].Under.is_Release_OK && RTE.Drive.Bus[j].Over.is_Release_OK);
+        CHECK(!(RTE.Drive.Bus[1-j].Under.is_Release_OK && RTE.Drive.Bus[1-j].Over.is_Release_OK));
+        CHECK(RTE.Drive.Bus_Latched==Bits[i] && RTE.PWM.is_Inhibited);
         for (uint32_t k=6;k<=9;++k) {
-            PeDriveInput v=pe_pc_frame(&r,k,k*100,test_bus,3);
-            v.command.reset=k==7 || k==9;
-            v.reset_authorized=k==9;
-            CHECK(step(&r,v,&o)==PE_OK && r.pwm.inhibited);
-            CHECK(r.drive.bus_latched==(k<9 ? bits[i] : 0));
+            Struct_Drive_In In_V=PC_Frame_Build(&RTE,k,k*100,Test_Bus,3);
+            In_V.Cmd.is_Rst=k==7 || k==9;
+            In_V.is_Rst_Authorized=k==9;
+            CHECK(Test_Step(&RTE,In_V,&Out)==PE_OK && RTE.PWM.is_Inhibited);
+            CHECK(RTE.Drive.Bus_Latched==(k<9 ? Bits[i] : 0));
         }
-        CHECK(!r.drive.latched && o.mode==PE_INIT);
+        CHECK(!RTE.Drive.Flt_Latched && Out.e_Mode==PE_INIT);
     }
     /* 只在此项启用 200 µs 确认时间。错开一拍后再交换两桥。 */
-    c.common_flt.on_us=c.common_flt.off_us=200;
-    for (int high=0;high<2;++high) for (int j=0;j<2;++j) {
-        CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-        const float trip=high ? 61.0f : 23.0f;
+    Cfg.Common_Flt.On_Time=Cfg.Common_Flt.Off_Time=200;
+    for (int High=0;High<2;++High) for (int j=0;j<2;++j) {
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+        const float Trip=High ? 61.0f : 23.0f;
         for (uint32_t k=0;k<=3;++k) {
-            float v[2]={30,30};
-            if (k<2) v[1-j]=trip;
-            if (k>=1) v[j]=trip;
-            PeDriveInput in=pe_pc_frame(&r,k,k*100,v,3);
-            CHECK(step(&r,in,&o)==PE_OK);
-            CHECK(r.drive.bus_latched==(k<3 ? 0 : (8U<<(2*j+high))));
-            CHECK(o.faults==(k<3 ? 0 : high ? PE_F_OVER : PE_F_UNDER));
+            float V[2]={30,30};
+            if (k<2) V[1-j]=Trip;
+            if (k>=1) V[j]=Trip;
+            Struct_Drive_In In=PC_Frame_Build(&RTE,k,k*100,V,3);
+            CHECK(Test_Step(&RTE,In,&Out)==PE_OK);
+            CHECK(RTE.Drive.Bus_Latched==(k<3 ? 0 : (8U<<(2*j+High))));
+            CHECK(Out.Flt==(k<3 ? 0 : High ? PE_F_OVER : PE_F_UNDER));
             if (k==1) {
-                PeBusFault copy[2];
-                memcpy(copy,r.drive.bus,sizeof copy);
-                CHECK(step(&r,in,&o)==PE_DUPLICATE && !memcmp(copy,r.drive.bus,sizeof copy));
+                Struct_Bus_Flt Copy[2];
+                memcpy(Copy,RTE.Drive.Bus,sizeof Copy);
+                CHECK(Test_Step(&RTE,In,&Out)==PE_DUPLICATE && !memcmp(Copy,RTE.Drive.Bus,sizeof Copy));
             }
         }
-        const PeBusFault *f=&r.drive.bus[j];
-        const PeConfirm *state=high ? &f->over : &f->under;
-        CHECK((high ? f->first_over_event : f->first_under_event)==3);
+        const Struct_Bus_Flt *Bus_Flt=&RTE.Drive.Bus[j];
+        const Struct_Flt_Confirm *State=High ? &Bus_Flt->Over : &Bus_Flt->Under;
+        CHECK((High ? Bus_Flt->First_Over_Evt : Bus_Flt->First_Under_Evt)==3);
         for (uint32_t k=4;k<=8;++k) {
-            PeDriveInput in=pe_pc_frame(&r,k,k*100,test_bus,3);
-            if (k==5) in.bus_mask=(uint16_t)(1U<<(1-j));
-            CHECK(step(&r,in,&o)==PE_OK && r.pwm.inhibited);
-            CHECK(state->release_ok==(k==8) && state->confirmed==(k<8));
+            Struct_Drive_In In=PC_Frame_Build(&RTE,k,k*100,Test_Bus,3);
+            if (k==5) In.Bus_Mask=(uint16_t)(1U<<(1-j));
+            CHECK(Test_Step(&RTE,In,&Out)==PE_OK && RTE.PWM.is_Inhibited);
+            CHECK(State->is_Release_OK==(k==8) && State->is_Confirm==(k<8));
         }
     }
-    PeDriveRte second;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK && pe_drive_init(&second,&c,2,0,1)==PE_OK);
+    Struct_Drive_RTE Second;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK && Drive_RTE_Init(&Second,&Cfg,2,0,1)==PE_OK);
     for (uint32_t k=0;k<=3;++k) {
-        PeDriveInput in=pe_pc_frame(&r,k,k*100,pair[2],3);
-        if (k==1) in.bus_mask=2;
-        CHECK(step(&r,in,&o)==PE_OK);
-        if (k>=1) CHECK(o.faults & PE_F_BUS);
-        CHECK(r.drive.bus_latched==(k>=2 ? 0x40 : 0));
-        CHECK(step(&second,pe_pc_frame(&second,k,k*100,test_bus,3),&o)==PE_OK);
-        CHECK(!o.faults && !second.drive.bus_latched);
+        Struct_Drive_In In=PC_Frame_Build(&RTE,k,k*100,Pair[2],3);
+        if (k==1) In.Bus_Mask=2;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK);
+        if (k>=1) CHECK(Out.Flt & PE_F_BUS);
+        CHECK(RTE.Drive.Bus_Latched==(k>=2 ? 0x40 : 0));
+        CHECK(Test_Step(&Second,PC_Frame_Build(&Second,k,k*100,Test_Bus,3),&Out)==PE_OK);
+        CHECK(!Out.Flt && !Second.Drive.Bus_Latched);
     }
-    CHECK(r.drive.bus[1].first_over_event==2);
+    CHECK(RTE.Drive.Bus[1].First_Over_Evt==2);
     return 0;
 }
 
-static int trace(void)
+static int Test_Trace(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    CHECK(step(&r,frame(&r,4),&o)==PE_OK && o.loop_called && !o.speed_called && !r.pwm.inhibited);
-    CHECK(NEAR(o.command.point.current.x[1],2) && NEAR(o.control.voltage.x[1],2));
-    CHECK(NEAR(r.drive.control.current.integral.x[1],0.2));
-    const double duty[] = {0.5,0.5+sqrt(3.0)/48,0.5-sqrt(3.0)/48,
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,4),&Out)==PE_OK && Out.is_Loop_Called && !Out.is_Spd_Called && !RTE.PWM.is_Inhibited);
+    CHECK(NEAR(Out.Cmd.Point.Cur.X[1],2) && NEAR(Out.Ctrl.Volt.X[1],2));
+    CHECK(NEAR(RTE.Drive.Ctrl.Cur.Integral.X[1],0.2));
+    const double Duty[] = {0.5,0.5+sqrt(3.0)/48,0.5-sqrt(3.0)/48,
                            0.5+1.5/48,0.5+1.5/48,0.5-1.5/48};
-    for (int i=0; i<6; ++i) CHECK(NEAR(o.request.duty.x[i],duty[i]));
-    PeDriveRte copy = r;
-    CHECK(step(&r,frame(&r,4),&o)==PE_DUPLICATE && r.calls==5 && !r.pwm.inhibited);
-    CHECK(!memcmp(r.pwm.compare,copy.pwm.compare,sizeof r.pwm.compare));
-    CHECK(NEAR(r.drive.control.current.integral.x[1],0.2));
-    CHECK(step(&r,frame(&r,5),&o)==PE_OK && NEAR(o.control.voltage.x[1],2.2));
-    CHECK(NEAR(r.drive.control.current.integral.x[1],0.4));
-    PeDriveInput in = frame(&copy,5);
-    in.valid_mask = 31;
-    CHECK(step(&copy,in,&o)==PE_OK && o.faults==PE_F_SENSOR && !o.loop_called);
-    CHECK(!o.request.valid && copy.drive.control.current.integral.x[1]==0 && copy.pwm.inhibited);
-    CHECK(NEAR(r.drive.control.current.integral.x[1],0.4));
-    in = frame(&r,6);
-    in.command.target = 0;
-    r.drive.control.current.integral = (PeAxes){{0}};
-    CHECK(step(&r,in,&o)==PE_OK && o.request.valid && o.request.duty.x[5]==0.5f);
-    in = frame(&r,7); in.command.source = PE_DIRECT; in.command.direct_authorized = true;
-    CHECK(step(&r,in,&o)==PE_OK && !o.request.valid && !r.drive.control.current.previous);
+    for (int i=0; i<6; ++i) CHECK(NEAR(Out.Req.Duty.X[i],Duty[i]));
+    Struct_Drive_RTE Copy = RTE;
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,4),&Out)==PE_DUPLICATE && RTE.Calls==5 && !RTE.PWM.is_Inhibited);
+    CHECK(!memcmp(RTE.PWM.Cmp,Copy.PWM.Cmp,sizeof RTE.PWM.Cmp));
+    CHECK(NEAR(RTE.Drive.Ctrl.Cur.Integral.X[1],0.2));
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,5),&Out)==PE_OK && NEAR(Out.Ctrl.Volt.X[1],2.2));
+    CHECK(NEAR(RTE.Drive.Ctrl.Cur.Integral.X[1],0.4));
+    Struct_Drive_In In = Test_Frame(&Copy,5);
+    In.Valid_Mask = 31;
+    CHECK(Test_Step(&Copy,In,&Out)==PE_OK && Out.Flt==PE_F_SENSOR && !Out.is_Loop_Called);
+    CHECK(!Out.Req.is_Valid && Copy.Drive.Ctrl.Cur.Integral.X[1]==0 && Copy.PWM.is_Inhibited);
+    CHECK(NEAR(RTE.Drive.Ctrl.Cur.Integral.X[1],0.4));
+    In = Test_Frame(&RTE,6);
+    In.Cmd.Target = 0;
+    RTE.Drive.Ctrl.Cur.Integral = (Struct_Axes){{0}};
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Req.is_Valid && Out.Req.Duty.X[5]==0.5f);
+    In = Test_Frame(&RTE,7); In.Cmd.e_Src = PE_DIRECT; In.Cmd.is_Direct_Authorized = true;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Req.is_Valid && !RTE.Drive.Ctrl.Cur.is_Pre);
     return 0;
 }
 
-static int timing(void)
+static int Test_Timing(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    PeDriveInput in = frame(&r,0);
-    PeDriveRte first = r;
-    PeWindowState mismatch = pe_pc_window(&in);
-    ++mismatch.load_id;
-    CHECK(pe_rte_fast_step(&first,&in,&mismatch,&o)==PE_REJECTED && !o.faults);
-    CHECK(!first.acquired && !first.calls && first.pwm.inhibited);
-    CHECK(step(&first,in,&o)==PE_OK && first.acquired && first.calls==1 && !o.faults);
-    CHECK(step(&first,in,&o)==PE_DUPLICATE && first.calls==1);
-    in.present = false;
-    CHECK(step(&r,in,&o)==PE_WAIT && !r.calls);
-    in = pe_pc_frame(&r,1,c.timeout_us,test_bus,3);
-    CHECK(step(&r,in,&o)==PE_REJECTED && o.faults==PE_F_FRAME && !r.calls);
-    in = pe_pc_frame(&r,2,c.timeout_us+100,test_bus,3);
-    CHECK(step(&r,in,&o)==PE_REJECTED && !r.calls);
-    in = pe_pc_frame(&r,3,c.timeout_us+200,test_bus,3);
-    in.command.reset = in.reset_authorized = true;
-    CHECK(step(&r,in,&o)==PE_WAIT && !r.calls && !r.drive.latched);
-    CHECK(step(&r,pe_pc_frame(&r,4,c.timeout_us+300,test_bus,3),&o)==PE_OK && o.mode==PE_INIT);
-    CHECK(!startup(&r,&o,1));
-    PeDriveRte copy = r;
-    in = frame(&r,4); in.sample = 3;
-    CHECK(step(&r,in,&o)==PE_OK && (o.faults&PE_F_FRAME) && !o.request.valid);
-    in = frame(&copy,4); in.time.load_id++;
-    PeWindowState w = pe_pc_window(&in); w.load_id--;
-    CHECK(pe_rte_fast_step(&copy,&in,&w,&o)==PE_REJECTED && !o.faults);
-    CHECK(copy.pwm.inhibited && copy.calls==4 && !copy.drive.latched);
-    in = frame(&copy,4);
-    w = pe_pc_window(&in);
-    ++w.clock;
-    CHECK(pe_rte_fast_step(&copy,&in,&w,&o)==PE_REJECTED && !o.faults && copy.calls==4);
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    Struct_Drive_In In = Test_Frame(&RTE,0);
+    Struct_Drive_RTE First = RTE;
+    Struct_Window_State Mismatch = PC_Window_Build(&In);
+    ++Mismatch.Load_ID;
+    CHECK(Drive_RTE_Step(&First,&In,&Mismatch,&Out)==PE_REJECTED && !Out.Flt);
+    CHECK(!First.is_Acquired && !First.Calls && First.PWM.is_Inhibited);
+    CHECK(Test_Step(&First,In,&Out)==PE_OK && First.is_Acquired && First.Calls==1 && !Out.Flt);
+    CHECK(Test_Step(&First,In,&Out)==PE_DUPLICATE && First.Calls==1);
+    In.is_Present = false;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_WAIT && !RTE.Calls);
+    In = PC_Frame_Build(&RTE,1,Cfg.Timeout,Test_Bus,3);
+    CHECK(Test_Step(&RTE,In,&Out)==PE_REJECTED && Out.Flt==PE_F_FRAME && !RTE.Calls);
+    In = PC_Frame_Build(&RTE,2,Cfg.Timeout+100,Test_Bus,3);
+    CHECK(Test_Step(&RTE,In,&Out)==PE_REJECTED && !RTE.Calls);
+    In = PC_Frame_Build(&RTE,3,Cfg.Timeout+200,Test_Bus,3);
+    In.Cmd.is_Rst = In.is_Rst_Authorized = true;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_WAIT && !RTE.Calls && !RTE.Drive.Flt_Latched);
+    CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,4,Cfg.Timeout+300,Test_Bus,3),&Out)==PE_OK && Out.e_Mode==PE_INIT);
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    Struct_Drive_RTE Copy = RTE;
+    In = Test_Frame(&RTE,4); In.Sample = 3;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && (Out.Flt&PE_F_FRAME) && !Out.Req.is_Valid);
+    In = Test_Frame(&Copy,4); In.Time.Load_ID++;
+    Struct_Window_State Window = PC_Window_Build(&In); Window.Load_ID--;
+    CHECK(Drive_RTE_Step(&Copy,&In,&Window,&Out)==PE_REJECTED && !Out.Flt);
+    CHECK(Copy.PWM.is_Inhibited && Copy.Calls==4 && !Copy.Drive.Flt_Latched);
+    In = Test_Frame(&Copy,4);
+    Window = PC_Window_Build(&In);
+    ++Window.Clk;
+    CHECK(Drive_RTE_Step(&Copy,&In,&Window,&Out)==PE_REJECTED && !Out.Flt && Copy.Calls==4);
     /* 作用中心超出外推域时，不能用无效角度继续调制。 */
-    in.time.center_us[1] = in.now_us + copy.active.config.prediction_us + 1;
-    CHECK(step(&copy,in,&o)==PE_OK && !o.faults && !o.request.valid && copy.pwm.inhibited);
-    PeMotion m = {0,0,100,true};
-    PeTiming t = {50,{50,60},200,{250,260},1,1};
-    PeAngles a;
-    CHECK(PhaseAngle_Calc(&r.active,&t,m,&a));
-    CHECK(NEAR(a.sample[0],0) && NEAR(a.sample[1],PE_TAU_F+0.001-PE_PI_F/6));
-    CHECK(NEAR(a.center[0],0.020) && NEAR(a.center[1],PE_TAU_F+0.021-PE_PI_F/6));
-    PeTiming wrapped = t;
-    wrapped.position_us-=100U;
-    wrapped.load_us-=100U;
+    In.Time.Center_Time[1] = In.Now + Copy.Active.Cfg.Pred_Time + 1;
+    CHECK(Test_Step(&Copy,In,&Out)==PE_OK && !Out.Flt && !Out.Req.is_Valid && Copy.PWM.is_Inhibited);
+    Struct_Motion Motion = {0,0,100,true};
+    Struct_Timing Timing = {50,{50,60},200,{250,260},1,1};
+    Struct_Phs_Ang Ang_A;
+    CHECK(Phs_Ang_Step(&RTE.Active,&Timing,Motion,&Ang_A));
+    CHECK(NEAR(Ang_A.Sample[0],0) && NEAR(Ang_A.Sample[1],PE_TAU_F+0.001-PE_PI_F/6));
+    CHECK(NEAR(Ang_A.Center[0],0.020) && NEAR(Ang_A.Center[1],PE_TAU_F+0.021-PE_PI_F/6));
+    Struct_Timing Wrapped = Timing;
+    Wrapped.Pos_Time-=100U;
+    Wrapped.Load_Time-=100U;
     for (int j=0;j<2;++j) {
-        wrapped.sample_us[j]-=100U;
-        wrapped.center_us[j]-=100U;
+        Wrapped.Sample_Time[j]-=100U;
+        Wrapped.Center_Time[j]-=100U;
     }
-    PeAngles across;
-    CHECK(PhaseAngle_Calc(&r.active,&wrapped,m,&across));
-    CHECK(!memcmp(&across,&a,sizeof a));
-    PeDriveParam standalone;
-    c.prediction_us = 205;
-    CHECK(AswParam_Build(&c,1,&standalone));
-    CHECK(!PhaseAngle_Calc(&standalone,&t,m,&a));
+    Struct_Phs_Ang Across;
+    CHECK(Phs_Ang_Step(&RTE.Active,&Wrapped,Motion,&Across));
+    CHECK(!memcmp(&Across,&Ang_A,sizeof Ang_A));
+    Struct_Drive_Param Standalone;
+    Cfg.Pred_Time = 205;
+    CHECK(ASW_Param_Build(&Cfg,1,&Standalone));
+    CHECK(!Phs_Ang_Step(&Standalone,&Timing,Motion,&Ang_A));
     /* 采样、作用中心分别同刻或错开，和独立角数组变换交叉核对。 */
     for (int j=0; j<4; ++j) {
-        PeDriveRte trial;
-        CHECK(!startup(&trial,&o,1));
-        PeDriveInput v=frame(&trial,4);
-        v.mechanical=0.0025f;
-        v.phase=(PePhases){{1,-2,1,-1,0.5f,0.5f}};
-        v.time.sample_us[0]-=20;
-        v.time.sample_us[1]-=(j&1) ? 10 : 20;
-        if (j&2) v.time.center_us[1]+=10;
-        CHECK(step(&trial,v,&o)==PE_OK && o.request.valid && !o.faults);
-        CHECK(PhaseAngle_Calc(&trial.active,&v.time,o.motion,&a));
-        PeAxes expected;
-        PePhases phase;
-        PeModulation mod;
-        CHECK(pe_phase_to_axes(&v.phase,a.sample,&expected));
-        CHECK(pe_axes_to_phase(&o.control.voltage,a.center,&phase));
+        Struct_Drive_RTE Trial;
+        CHECK(!Test_Startup(&Trial,&Out,1));
+        Struct_Drive_In In_V=Test_Frame(&Trial,4);
+        In_V.Mech_Ang=0.0025f;
+        In_V.Phs=(Struct_Phs){{1,-2,1,-1,0.5f,0.5f}};
+        In_V.Time.Sample_Time[0]-=20;
+        In_V.Time.Sample_Time[1]-=(j&1) ? 10 : 20;
+        if (j&2) In_V.Time.Center_Time[1]+=10;
+        CHECK(Test_Step(&Trial,In_V,&Out)==PE_OK && Out.Req.is_Valid && !Out.Flt);
+        CHECK(Phs_Ang_Step(&Trial.Active,&In_V.Time,Out.Motion,&Ang_A));
+        Struct_Axes Expected;
+        Struct_Phs Phs;
+        Struct_Mod Mod;
+        CHECK(Phs_To_Axes(&In_V.Phs,Ang_A.Sample,&Expected));
+        CHECK(Axes_To_Phs(&Out.Ctrl.Volt,Ang_A.Center,&Phs));
 #if PE_INTEGRATION_TEST
-        CHECK(IT_current.instance==v.instance && IT_current.event==v.event);
-        CHECK(IT_current.sampled && IT_current.transformed);
-        CHECK(IT_current.same_sample==!(j&1) && IT_current.same_center==!(j&2));
-        CHECK(IT_current.sample==a.sample[0] && IT_current.center==a.center[0]);
-        for (int i=0;i<6;++i) CHECK(NEAR(IT_current.voltage.x[i],phase.x[i]));
+        CHECK(IT_Cur.Inst==In_V.Inst && IT_Cur.Evt==In_V.Evt);
+        CHECK(IT_Cur.is_Sampled && IT_Cur.is_Transformed);
+        CHECK(IT_Cur.is_Same_Sample==!(j&1) && IT_Cur.is_Same_Center==!(j&2));
+        CHECK(IT_Cur.Sample==Ang_A.Sample[0] && IT_Cur.Center==Ang_A.Center[0]);
+        for (int i=0;i<6;++i) CHECK(NEAR(IT_Cur.Volt.X[i],Phs.X[i]));
 #endif
-        CHECK(pe_modulate(&phase,c.bridge,v.Dc_Bus_Volt_Meas,c.mod.Dc_Bus_Volt_Min,&mod));
-        for (int i=0;i<4;++i) CHECK(NEAR(o.feedback.x[i],expected.x[i]));
-        for (int i=0;i<6;++i) CHECK(NEAR(o.request.duty.x[i],mod.duty.x[i]));
-        if (j&1) CHECK(!memcmp(&o.feedback,&expected,sizeof expected));
-        if (j&2) CHECK(!memcmp(&o.request.duty,&mod.duty,sizeof mod.duty));
+        CHECK(PWM_Mod_Step(&Phs,Cfg.Bridge,In_V.Dc_Bus_Volt_Meas,Cfg.Mod.Dc_Bus_Volt_Min,&Mod));
+        for (int i=0;i<4;++i) CHECK(NEAR(Out.Fbk.X[i],Expected.X[i]));
+        for (int i=0;i<6;++i) CHECK(NEAR(Out.Req.Duty.X[i],Mod.Duty.X[i]));
+        if (j&1) CHECK(!memcmp(&Out.Fbk,&Expected,sizeof Expected));
+        if (j&2) CHECK(!memcmp(&Out.Req.Duty,&Mod.Duty,sizeof Mod.Duty));
     }
-    c = ProductConfig_Default();
-    c.period_us = 1000; c.speed_div = 1; c.speed_phase = 0;
-    CHECK(AswParam_Build(&c,1,&standalone));
-    PeMotionState s = {0};
-    CHECK(MotionFbk_Upd(&s,&standalone,359*PE_PI_F/180,0,&m) && !m.ready);
-    CHECK(MotionFbk_Upd(&s,&standalone,PE_PI_F/180,1000,&m) && fabs(m.rpm-333.333)<0.01);
-    CHECK(!MotionFbk_Upd(&s,&standalone,PE_PI_F/180,1000,&m));
-    CHECK(!MotionFbk_Upd(&s,&standalone,PE_PI_F+PE_PI_F/180,2000,&m));
+    Cfg = Product_Cfg_Default();
+    Cfg.Period = 1000; Cfg.Spd_Div = 1; Cfg.Spd_Phase = 0;
+    CHECK(ASW_Param_Build(&Cfg,1,&Standalone));
+    Struct_Motion_State State = {0};
+    CHECK(Motion_Fbk_Step(&State,&Standalone,359*PE_PI_F/180,0,&Motion) && !Motion.is_Ready);
+    CHECK(Motion_Fbk_Step(&State,&Standalone,PE_PI_F/180,1000,&Motion) && fabs(Motion.Spd-333.333)<0.01);
+    CHECK(!Motion_Fbk_Step(&State,&Standalone,PE_PI_F/180,1000,&Motion));
+    CHECK(!Motion_Fbk_Step(&State,&Standalone,PE_PI_F+PE_PI_F/180,2000,&Motion));
 
     /* 只走独立预测入口。极宽窗口和非量化机械角可令第二套绕组单独越界。 */
-    c=ProductConfig_Default();
-    c.prediction_us=UINT32_MAX;
-    CHECK(AswParam_Build(&c,1,&standalone));
-    PeMotionState fine={0};
-    CHECK(MotionFbk_Upd(&fine,&standalone,4.68e-6f,0,&m));
-    CHECK(MotionFbk_Upd(&fine,&standalone,0,100,&m) && m.ready);
-    PeTiming early={100,{50,50},200,{250,250},1,1};
-    const float sample=m.angle+m.omega*standalone.sample_s;
-    CHECK(isfinite(pe_angle_wrap(sample)) && !isfinite(pe_angle_wrap(sample-standalone.shift)));
-    CHECK(!PhaseAngle_Calc(&standalone,&early,m,&a));
-    c.prediction_us=250;
-    CHECK(AswParam_Build(&c,1,&standalone) && PhaseAngle_Calc(&standalone,&early,m,&a));
+    Cfg=Product_Cfg_Default();
+    Cfg.Pred_Time=UINT32_MAX;
+    CHECK(ASW_Param_Build(&Cfg,1,&Standalone));
+    Struct_Motion_State Fine={0};
+    CHECK(Motion_Fbk_Step(&Fine,&Standalone,4.68e-6f,0,&Motion));
+    CHECK(Motion_Fbk_Step(&Fine,&Standalone,0,100,&Motion) && Motion.is_Ready);
+    Struct_Timing Early={100,{50,50},200,{250,250},1,1};
+    const float Sample=Motion.Ang+Motion.Omega*Standalone.Sample_Time;
+    CHECK(isfinite(Ang_Wrap(Sample)) && !isfinite(Ang_Wrap(Sample-Standalone.Shift)));
+    CHECK(!Phs_Ang_Step(&Standalone,&Early,Motion,&Ang_A));
+    Cfg.Pred_Time=250;
+    CHECK(ASW_Param_Build(&Cfg,1,&Standalone) && Phs_Ang_Step(&Standalone,&Early,Motion,&Ang_A));
     return 0;
 }
 
-static int admission_edges(void)
+static int Test_Admission_Edges(void)
 {
-    const PeDriveConfig c=ProductConfig_Default();
-    PeDriveRte blank={0}, r;
-    PeDriveOutput o={0};
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    PeDriveInput good=frame(&r,0), prepared;
-    const PeWindowState w=pe_pc_window(&good);
+    const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_RTE Blank={0}, RTE;
+    Struct_Drive_Out Out_O={0};
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    Struct_Drive_In Good=Test_Frame(&RTE,0), Prepared;
+    const Struct_Window_State Window_W=PC_Window_Build(&Good);
     for (int i=0;i<5;++i) {
-        PeDriveRte *target=i==0?NULL:i==1?&blank:&r;
-        const PeDriveInput *f=i==2?NULL:&good;
-        const PeWindowState *window=i==3?NULL:&w;
-        PeDriveOutput *out=i==4?NULL:&o;
-        CHECK(pe_rte_begin(target,f,window,out,&prepared)==PE_INVALID);
-        CHECK(pe_rte_fast_step(target,f,window,out)==PE_INVALID);
-        CHECK(!r.calls && r.pwm.inhibited && !o.faults);
+        Struct_Drive_RTE *Target=i==0?NULL:i==1?&Blank:&RTE;
+        const Struct_Drive_In *In_F=i==2?NULL:&Good;
+        const Struct_Window_State *Window=i==3?NULL:&Window_W;
+        Struct_Drive_Out *Out=i==4?NULL:&Out_O;
+        CHECK(Drive_RTE_Begin(Target,In_F,Window,Out,&Prepared)==PE_INVALID);
+        CHECK(Drive_RTE_Step(Target,In_F,Window,Out)==PE_INVALID);
+        CHECK(!RTE.Calls && RTE.PWM.is_Inhibited && !Out_O.Flt);
     }
-    pe_rte_inhibit(NULL,&o,PE_F_TRIP,0);
-    pe_rte_inhibit(&r,NULL,PE_F_TRIP,0);
-    CHECK(!r.drive.latched && !o.faults);
+    Drive_RTE_Inhibit(NULL,&Out_O,PE_F_TRIP,0);
+    Drive_RTE_Inhibit(&RTE,NULL,PE_F_TRIP,0);
+    CHECK(!RTE.Drive.Flt_Latched && !Out_O.Flt);
     for (int k=0;k<11;++k) {
-        PeDriveInput in=good;
+        Struct_Drive_In In=Good;
         switch (k) {
-        case 0: in.adc.version=1; break;
-        case 1: in.position_valid=false; break;
-        case 2: in.mechanical=-0.1f; break;
-        case 3: in.mechanical=PE_TAU_F; break;
-        case 4: case 5: in.Dc_Bus_Volt_Meas[k-4]=NAN; break;
-        case 6: in.identity[5]=0; break;
-        case 7: in.phase.x[3]=NAN; break;
-        case 8: in.time.position_us-=c.period_us; break;
-        default: in.time.sample_us[k-9]-=c.period_us; break;
+        case 0: In.ADC.Ver=1; break;
+        case 1: In.is_Pos_Valid=false; break;
+        case 2: In.Mech_Ang=-0.1f; break;
+        case 3: In.Mech_Ang=PE_TAU_F; break;
+        case 4: case 5: In.Dc_Bus_Volt_Meas[k-4]=NAN; break;
+        case 6: In.Identity[5]=0; break;
+        case 7: In.Phs.X[3]=NAN; break;
+        case 8: In.Time.Pos_Time-=Cfg.Period; break;
+        default: In.Time.Sample_Time[k-9]-=Cfg.Period; break;
         }
-        CHECK(step(&r,in,&o)==PE_WAIT && !r.acquired && !r.calls && !o.faults);
+        CHECK(Test_Step(&RTE,In,&Out_O)==PE_WAIT && !RTE.is_Acquired && !RTE.Calls && !Out_O.Flt);
     }
     /* 首帧前的低电平资格与新序复位，逐项只破坏一个外部前提。 */
     for (int k=0;k<12;++k) {
-        PeDriveRte x=r;
-        PeDriveInput in=good;
-        if (!k) in.service_released=false;
-        else in.trip_mask=1;
-        CHECK(step(&x,in,&o)==PE_REJECTED && x.drive.latched);
-        in=frame(&x,1);
-        if (k==1) in.present=false;
-        if (k==2) in.command.valid=false;
-        if (k==3) in.command.owner=0;
-        if (k==4) in.command.enable=true;
-        if (k==5) in.command.time_us-=c.command_us;
-        if (k!=7) CHECK(step(&x,in,&o)==PE_REJECTED);
-        CHECK(x.drive.edges.low_reset==(k>=6 && k!=7));
-        in=frame(&x,2);
-        in.command.reset=true; in.reset_authorized=k!=6;
-        if (k==8) in.command.owner++;
-        if (k==9) in.command.sequence=1;
-        if (k==10) in.command.sequence=0x80000001U;
-        CHECK(step(&x,in,&o)==(k==11?PE_WAIT:PE_REJECTED));
-        CHECK(!x.calls && !x.drive.edges.low_reset && (x.drive.latched!=0)==(k!=11));
+        Struct_Drive_RTE RTE_X=RTE;
+        Struct_Drive_In In=Good;
+        if (!k) In.is_Service_Released=false;
+        else In.Trip_Mask=1;
+        CHECK(Test_Step(&RTE_X,In,&Out_O)==PE_REJECTED && RTE_X.Drive.Flt_Latched);
+        In=Test_Frame(&RTE_X,1);
+        if (k==1) In.is_Present=false;
+        if (k==2) In.Cmd.is_Valid=false;
+        if (k==3) In.Cmd.Owner=0;
+        if (k==4) In.Cmd.is_Enb=true;
+        if (k==5) In.Cmd.Time-=Cfg.Cmd_Time;
+        if (k!=7) CHECK(Test_Step(&RTE_X,In,&Out_O)==PE_REJECTED);
+        CHECK(RTE_X.Drive.Edges.is_Low_Rst==(k>=6 && k!=7));
+        In=Test_Frame(&RTE_X,2);
+        In.Cmd.is_Rst=true; In.is_Rst_Authorized=k!=6;
+        if (k==8) In.Cmd.Owner++;
+        if (k==9) In.Cmd.Sequence=1;
+        if (k==10) In.Cmd.Sequence=0x80000001U;
+        CHECK(Test_Step(&RTE_X,In,&Out_O)==(k==11?PE_WAIT:PE_REJECTED));
+        CHECK(!RTE_X.Calls && !RTE_X.Drive.Edges.is_Low_Rst && (RTE_X.Drive.Flt_Latched!=0)==(k!=11));
     }
-    CHECK(step(&r,good,&o)==PE_OK);
+    CHECK(Test_Step(&RTE,Good,&Out_O)==PE_OK);
     for (int i=0;i<3;++i) {
-        PeDriveRte x=r;
-        PeDriveInput in=frame(&x,1);
-        in.time.load_us=in.now_us+(i?c.prediction_us+1:0);
-        if (i==2) in.trip_mask=1;
-        CHECK(step(&x,in,&o)==PE_REJECTED && x.calls==1 && x.pwm.inhibited);
-        CHECK(o.faults==(i==2?PE_F_TRIP:0));
+        Struct_Drive_RTE RTE_X=RTE;
+        Struct_Drive_In In=Test_Frame(&RTE_X,1);
+        In.Time.Load_Time=In.Now+(i?Cfg.Pred_Time+1:0);
+        if (i==2) In.Trip_Mask=1;
+        CHECK(Test_Step(&RTE_X,In,&Out_O)==PE_REJECTED && RTE_X.Calls==1 && RTE_X.PWM.is_Inhibited);
+        CHECK(Out_O.Flt==(i==2?PE_F_TRIP:0));
     }
-    good.trip_mask=1;
-    CHECK(step(&r,good,&o)==PE_DUPLICATE && o.faults==PE_F_TRIP && r.calls==1);
+    Good.Trip_Mask=1;
+    CHECK(Test_Step(&RTE,Good,&Out_O)==PE_DUPLICATE && Out_O.Flt==PE_F_TRIP && RTE.Calls==1);
     return 0;
 }
 
-static int feedback_edges(void)
+static int Test_Fbk_Edges(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    PeDrive missing={.param={.valid=true}};
-    CHECK(!CtrlSw_ParamValid(&missing,&r.active));
-    PeDriveInput good=frame(&r,4);
-    CHECK(CtrlSw_Exec(&r.drive,NULL,&good,false,&o)==PE_INVALID);
-    const uint32_t cause[]={PE_F_FRAME|PE_F_BUS|PE_F_SENSOR,PE_F_SERVICE,PE_F_FRAME|PE_F_BUS|PE_F_SENSOR|PE_F_MOTION,
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    Struct_Drive_State Missing={.Param={.is_Valid=true}};
+    CHECK(!Drive_Ctrl_Param_Valid(&Missing,&RTE.Active));
+    Struct_Drive_In Good=Test_Frame(&RTE,4);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,NULL,&Good,false,&Out)==PE_INVALID);
+    const uint32_t Cause[]={PE_F_FRAME|PE_F_BUS|PE_F_SENSOR,PE_F_SERVICE,PE_F_FRAME|PE_F_BUS|PE_F_SENSOR|PE_F_MOTION,
         PE_F_BUS,PE_F_SENSOR,PE_F_SENSOR,PE_F_SPEED};
     for (int j=0;j<7;++j) {
-        PeDrive s=r.drive;
-        PeDriveInput in=good;
-        if (j==0) { in.adc.version=1; in.adc.offsets_ready=true; }
-        if (j==1) in.service_released=false;
-        if (j==2) in.present=false;
-        if (j==3) in.Dc_Bus_Volt_Meas[1]=NAN;
-        if (j==4) in.valid_mask=127;
-        if (j==5) in.phase.x[3]=INFINITY;
-        if (j==6) in.mechanical=0.099f;
-        CtrlSw_Check(&s,&r.active,&in,&o);
-        CHECK(o.faults==cause[j]);
-        if (j==5) CHECK(s.bad_phase==8);
+        Struct_Drive_State State=RTE.Drive;
+        Struct_Drive_In In=Good;
+        if (j==0) { In.ADC.Ver=1; In.ADC.is_Offs_Ready=true; }
+        if (j==1) In.is_Service_Released=false;
+        if (j==2) In.is_Present=false;
+        if (j==3) In.Dc_Bus_Volt_Meas[1]=NAN;
+        if (j==4) In.Valid_Mask=127;
+        if (j==5) In.Phs.X[3]=INFINITY;
+        if (j==6) In.Mech_Ang=0.099f;
+        Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
+        CHECK(Out.Flt==Cause[j]);
+        if (j==5) CHECK(State.Bad_Phs_Mask==8);
     }
-    PeDriveConfig cfg=ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0;k<5;++k) {
-        PeDriveInput in=frame(&r,k);
-        in.offsets_ok=k==3;
-        in.command.enable=false;
-        CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,&o)==PE_OK && !o.faults);
-        CHECK(o.mode==(k==0 ? PE_INIT : k<3 ? PE_CALIB : PE_STANDBY));
+        Struct_Drive_In In=Test_Frame(&RTE,k);
+        In.is_Offs_OK=k==3;
+        In.Cmd.is_Enb=false;
+        CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK && !Out.Flt);
+        CHECK(Out.e_Mode==(k==0 ? PE_INIT : k<3 ? PE_CALIB : PE_STANDBY));
     }
     /* 绑定原始采集版本后，运行、预充及待机都不能再接受未校零的反馈。 */
-    const PeDriveMode mode[]={PE_RUN,PE_BOOTSTRAP,PE_STANDBY};
+    const Enum_Drive_Mode e_Mode[]={PE_RUN,PE_BOOTSTRAP,PE_STANDBY};
     for (int j=0;j<3;++j) {
-        cfg.bootstrap=j==1;
-        CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
-        r.drive.adc_version=1;
+        Cfg.is_Bootstrap=j==1;
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+        RTE.Drive.ADC_Ver=1;
         for (uint32_t k=0;k<=4;++k) {
-            PeDriveInput in=frame(&r,k);
-            in.command.enable=j!=2 && k>=3;
-            in.adc=(PeAdcQuality){.instance=1,.version=1,.event=k,.sample=k,.time_us=in.now_us,
-                .received=255,.recovery=255,.offsets_ready=k<4};
-            CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,&o)==PE_OK);
-            if (k==3) CHECK(o.mode==mode[j] && !o.faults);
+            Struct_Drive_In In=Test_Frame(&RTE,k);
+            In.Cmd.is_Enb=j!=2 && k>=3;
+            In.ADC=(Struct_ADC_Quality){.Inst=1,.Ver=1,.Evt=k,.Sample=k,.Time=In.Now,
+                .Received_Mask=255,.Recovery_Mask=255,.is_Offs_Ready=k<4};
+            CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK);
+            if (k==3) CHECK(Out.e_Mode==e_Mode[j] && !Out.Flt);
         }
-        CHECK(o.faults==PE_F_CONFIG && !o.request.valid);
+        CHECK(Out.Flt==PE_F_CONFIG && !Out.Req.is_Valid);
     }
     return 0;
 }
-static int admission(void)
+static int Test_Admission(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    for (uint16_t mask=0; mask<64; ++mask) {
-        PeDriveRte a = r;
-        PeDriveInput in = frame(&a,4);
-        in.valid_mask = mask;
-        CHECK(step(&a,in,&o)==PE_OK && o.request.valid==(mask==63));
-        CHECK(a.drive.bad_phase==(63U^mask));
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    for (uint16_t Mask=0; Mask<64; ++Mask) {
+        Struct_Drive_RTE RTE_A = RTE;
+        Struct_Drive_In In = Test_Frame(&RTE_A,4);
+        In.Valid_Mask = Mask;
+        CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && Out.Req.is_Valid==(Mask==63));
+        CHECK(RTE_A.Drive.Bad_Phs_Mask==(63U^Mask));
     }
     for (int i=0; i<6; ++i) {
-        PeDriveRte a = r;
-        PeDriveInput in = frame(&a,4);
-        in.phase.x[i] = -18;
-        CHECK(step(&a,in,&o)==PE_OK && !o.request.valid && o.faults==PE_F_PHASE);
-        CHECK(a.drive.over_phase==(1U<<i));
-        a = r; in = frame(&a,4); in.identity[i]=(uint16_t)((i+1)%6);
-        CHECK(step(&a,in,&o)==PE_OK && !o.request.valid && o.faults==PE_F_SENSOR);
+        Struct_Drive_RTE RTE_A = RTE;
+        Struct_Drive_In In = Test_Frame(&RTE_A,4);
+        In.Phs.X[i] = -18;
+        CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && !Out.Req.is_Valid && Out.Flt==PE_F_PHASE);
+        CHECK(RTE_A.Drive.Over_Phs_Mask==(1U<<i));
+        RTE_A = RTE; In = Test_Frame(&RTE_A,4); In.Identity[i]=(uint16_t)((i+1)%6);
+        CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && !Out.Req.is_Valid && Out.Flt==PE_F_SENSOR);
     }
-    PeDriveInput in = frame(&r,4);
-    in.trip_mask = 2;
-    CHECK(step(&r,in,&o)==PE_OK && o.faults==PE_F_TRIP);
+    Struct_Drive_In In = Test_Frame(&RTE,4);
+    In.Trip_Mask = 2;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt==PE_F_TRIP);
     for (uint32_t k=5; k<8; ++k) {
-        in = frame(&r,k);
-        in.command.enable = false;
+        In = Test_Frame(&RTE,k);
+        In.Cmd.is_Enb = false;
         if (k==7) {
             for (int i=0;i<3;++i) {
-                PeDriveRte copy=r;
-                PeDriveInput reset=in;
-                reset.command.reset=reset.reset_authorized=true;
-                if (!i) reset.command.enable=true;
-                if (i==1) reset.inhibited=false;
-                if (i==2) reset.command.owner=0;
-                CHECK(step(&copy,reset,&o)==PE_OK && o.mode==PE_FAILURE && (o.faults&PE_F_TRIP));
+                Struct_Drive_RTE Copy=RTE;
+                Struct_Drive_In Rst=In;
+                Rst.Cmd.is_Rst=Rst.is_Rst_Authorized=true;
+                if (!i) Rst.Cmd.is_Enb=true;
+                if (i==1) Rst.is_Inhibited=false;
+                if (i==2) Rst.Cmd.Owner=0;
+                CHECK(Test_Step(&Copy,Rst,&Out)==PE_OK && Out.e_Mode==PE_FAILURE && (Out.Flt&PE_F_TRIP));
             }
         }
-        in.command.reset = k==7;
-        in.reset_authorized = true;
-        CHECK(step(&r,in,&o)==PE_OK && !o.request.valid);
+        In.Cmd.is_Rst = k==7;
+        In.is_Rst_Authorized = true;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Req.is_Valid);
     }
-    CHECK(o.mode==PE_INIT && !r.drive.latched && r.drive.first_cause==PE_F_TRIP);
-    CHECK(step(&r,frame(&r,8),&o)==PE_OK && !o.request.valid);
-    CHECK(!admission_edges());
-    CHECK(!feedback_edges());
+    CHECK(Out.e_Mode==PE_INIT && !RTE.Drive.Flt_Latched && RTE.Drive.First_Cause==PE_F_TRIP);
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,8),&Out)==PE_OK && !Out.Req.is_Valid);
+    CHECK(!Test_Admission_Edges());
+    CHECK(!Test_Fbk_Edges());
     return 0;
 }
 
 
-static int command_edges_test(void)
+static int Test_Cmd_Edge(void)
 {
-    PeDriveConfig cfg=ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0;k<3;++k) {
-        PeDriveInput in=frame(&r,k);
+        Struct_Drive_In In=Test_Frame(&RTE,k);
         if (k) {
-            PeDriveRte blocked=r;
-            in.inhibited=false;
-            CHECK(step(&blocked,in,&o)==PE_OK && o.mode==r.drive.mode && !o.faults);
+            Struct_Drive_RTE Blocked=RTE;
+            In.is_Inhibited=false;
+            CHECK(Test_Step(&Blocked,In,&Out)==PE_OK && Out.e_Mode==RTE.Drive.e_Mode && !Out.Flt);
         }
-        CHECK(step(&r,frame(&r,k),&o)==PE_OK && !o.faults);
+        CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK && !Out.Flt);
     }
-    PeDriveInput launch=frame(&r,3);
-    launch.command.source=PE_DIRECT;
-    launch.command.direct_authorized=true;
-    launch.command.direct=(PeDq){-1,0};
+    Struct_Drive_In Launch=Test_Frame(&RTE,3);
+    Launch.Cmd.e_Src=PE_DIRECT;
+    Launch.Cmd.is_Direct_Authorized=true;
+    Launch.Cmd.Direct=(Struct_Dq){-1,0};
     for (int j=0;j<10;++j) {
-        PeDriveRte a=r;
-        PeDriveInput in=launch;
-        if (j==1) in.command.direct=(PeDq){0,1};
-        if (j==2) in.command.direct.d=0;
-        if (j==3) in.command.direct_authorized=false;
-        if (j==4) in.command.direct.d=NAN;
-        if (j==5) in.command.direct.q=NAN;
-        if (j==6) in.command.source=(PeSource)99;
-        if (j==7) in.command.reset=true;
-        if (j==8) in.inhibited=false;
-        if (j==9) in.command.owner=0;
-        CHECK(step(&a,in,&o)==PE_OK && !o.faults);
-        CHECK(o.mode==(j<2 ? PE_RUN : PE_STANDBY) && o.command.valid==(j<2));
+        Struct_Drive_RTE RTE_A=RTE;
+        Struct_Drive_In In=Launch;
+        if (j==1) In.Cmd.Direct=(Struct_Dq){0,1};
+        if (j==2) In.Cmd.Direct.Dx=0;
+        if (j==3) In.Cmd.is_Direct_Authorized=false;
+        if (j==4) In.Cmd.Direct.Dx=NAN;
+        if (j==5) In.Cmd.Direct.Qx=NAN;
+        if (j==6) In.Cmd.e_Src=(Enum_Cmd_Src)99;
+        if (j==7) In.Cmd.is_Rst=true;
+        if (j==8) In.is_Inhibited=false;
+        if (j==9) In.Cmd.Owner=0;
+        CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && !Out.Flt);
+        CHECK(Out.e_Mode==(j<2 ? PE_RUN : PE_STANDBY) && Out.Cmd.is_Valid==(j<2));
     }
-    CHECK(step(&r,launch,&o)==PE_OK && o.mode==PE_RUN);
+    CHECK(Test_Step(&RTE,Launch,&Out)==PE_OK && Out.e_Mode==PE_RUN);
     /* 时间戳和序号相同，逐字段检查重发内容。半周序号差单独检查。 */
     for (int j=0;j<10;++j) {
-        PeDriveRte a=r;
-        PeDriveInput in=frame(&a,4);
-        in.command=launch.command;
-        if (j==1) in.command.enable=false;
-        if (j==2) in.command.reset=true;
-        if (j==3) in.command.source=PE_TORQUE;
-        if (j==4) in.command.torque.low=-2;
-        if (j==5) in.command.torque.high=2;
-        if (j==6) in.command.direct_authorized=false;
-        if (j==7) in.command.direct.d=0;
-        if (j==8) in.command.direct.q=1;
-        if (j==9) in.command.sequence+=UINT32_C(0x80000000);
-        CHECK(step(&a,in,&o)==PE_OK && o.request.valid==(j==0));
-        CHECK(o.faults==(!j ? 0 : j==6 ? (PE_F_LINK|PE_F_COMMAND) : PE_F_LINK));
+        Struct_Drive_RTE RTE_A=RTE;
+        Struct_Drive_In In=Test_Frame(&RTE_A,4);
+        In.Cmd=Launch.Cmd;
+        if (j==1) In.Cmd.is_Enb=false;
+        if (j==2) In.Cmd.is_Rst=true;
+        if (j==3) In.Cmd.e_Src=PE_TORQUE;
+        if (j==4) In.Cmd.Trq.Low=-2;
+        if (j==5) In.Cmd.Trq.High=2;
+        if (j==6) In.Cmd.is_Direct_Authorized=false;
+        if (j==7) In.Cmd.Direct.Dx=0;
+        if (j==8) In.Cmd.Direct.Qx=1;
+        if (j==9) In.Cmd.Sequence+=UINT32_C(0x80000000);
+        CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && Out.Req.is_Valid==(j==0));
+        CHECK(Out.Flt==(!j ? 0 : j==6 ? (PE_F_LINK|PE_F_COMMAND) : PE_F_LINK));
     }
     return 0;
 }
-static int commands(void)
+static int Test_Cmd(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    PeDriveInput in = frame(&r,4);
-    in.command.sequence = 3;
-    CHECK(step(&r,in,&o)==PE_OK && o.faults==PE_F_LINK && !o.request.valid);
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    const uint16_t levels[] = {0,0,0,1,3,0,3,3};
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    Struct_Drive_In In = Test_Frame(&RTE,4);
+    In.Cmd.Sequence = 3;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt==PE_F_LINK && !Out.Req.is_Valid);
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    const uint16_t Levels[] = {0,0,0,1,3,0,3,3};
     for (uint32_t k = 0; k<8; ++k) {
-        in = frame(&r,k);
-        CHECK(pe_command_pair(levels[k],0,true,&in.command)==(k!=3));
-        CHECK(step(&r,in,&o)==PE_OK && o.request.valid==(k==7));
-        if (k==4) CHECK(o.mode==PE_STANDBY);
+        In = Test_Frame(&RTE,k);
+        CHECK(Cmd_Pair_Step(Levels[k],0,true,&In.Cmd)==(k!=3));
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Req.is_Valid==(k==7));
+        if (k==4) CHECK(Out.e_Mode==PE_STANDBY);
     }
-    CHECK(!pe_command_pair(3,3,true,&in.command) && !in.command.valid);
-    in = frame(&r,8);
-    CHECK(!pe_command_pair(3,0,false,&in.command));
-    CHECK(step(&r,in,&o)==PE_OK && o.faults==PE_F_LINK);
-    in = frame(&r,9);
-    in.command.enable = false;
-    CHECK(step(&r,in,&o)==PE_OK && o.faults);
-    in = frame(&r,10);
-    in.command.enable = false;
-    in.command.reset = in.reset_authorized = true;
-    in.sample--;
-    CHECK(step(&r,in,&o)==PE_OK && (o.faults & PE_F_FRAME) && (o.faults & PE_F_LINK));
-    CHECK(!pe_command_pair(0,0,true,NULL));
+    CHECK(!Cmd_Pair_Step(3,3,true,&In.Cmd) && !In.Cmd.is_Valid);
+    In = Test_Frame(&RTE,8);
+    CHECK(!Cmd_Pair_Step(3,0,false,&In.Cmd));
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt==PE_F_LINK);
+    In = Test_Frame(&RTE,9);
+    In.Cmd.is_Enb = false;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt);
+    In = Test_Frame(&RTE,10);
+    In.Cmd.is_Enb = false;
+    In.Cmd.is_Rst = In.is_Rst_Authorized = true;
+    In.Sample--;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && (Out.Flt & PE_F_FRAME) && (Out.Flt & PE_F_LINK));
+    CHECK(!Cmd_Pair_Step(0,0,true,NULL));
     for (int i=0;i<8;++i) {
-        PeDriveCommand cmd=frame(&r,11).command;
-        if (i==0) cmd.valid=false;
-        if (i==2) cmd.source=PE_SPEED;
-        if (i==3) cmd.source=PE_DIRECT;
-        if (i==4) cmd.target=NAN;
-        if (i==5) cmd.torque.high=-1;
-        if (i==6) cmd.torque=(PeRange){0,0};
-        CHECK(pe_command_pair(i==6?3:0,i==1?1:i==7?3:0,true,&cmd)==(i==2 || i==7));
-        CHECK(!cmd.enable && cmd.reset==(i==7));
+        Struct_Drive_Cmd Cmd=Test_Frame(&RTE,11).Cmd;
+        if (i==0) Cmd.is_Valid=false;
+        if (i==2) Cmd.e_Src=PE_SPEED;
+        if (i==3) Cmd.e_Src=PE_DIRECT;
+        if (i==4) Cmd.Target=NAN;
+        if (i==5) Cmd.Trq.High=-1;
+        if (i==6) Cmd.Trq=(Struct_Range){0,0};
+        CHECK(Cmd_Pair_Step(i==6?3:0,i==1?1:i==7?3:0,true,&Cmd)==(i==2 || i==7));
+        CHECK(!Cmd.is_Enb && Cmd.is_Rst==(i==7));
     }
-    CHECK(!command_edges_test());
+    CHECK(!Test_Cmd_Edge());
     return 0;
 }
 
 /* C、U 同时达到持续过流阈值，两桥时间不同，确认边沿相差一拍。 */
-static int phase_evidence(void)
+static int Test_Phs_Evidence(void)
 {
-    PeDriveRte r;
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    PeDriveOutput out = {0};
-    PeDriveInput in = frame(&r,0);
-    in.offsets_ok = false;
-    in.valid_mask = 55;
-    in.phase.x[2] = c.instant;
-    CHECK(!CtrlSw_Check(&r.drive,&r.active,&in,&out) && out.faults==PE_F_SENSOR);
-    CHECK(r.drive.bad_phase==8 && !r.drive.over_phase);
-    for (int i=0; i<6; ++i) CHECK(r.drive.phase[i].timer==PE_TIMER_IDLE);
+    Struct_Drive_RTE RTE;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    Struct_Drive_Out Out = {0};
+    Struct_Drive_In In = Test_Frame(&RTE,0);
+    In.is_Offs_OK = false;
+    In.Valid_Mask = 55;
+    In.Phs.X[2] = Cfg.Instant;
+    CHECK(!Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out) && Out.Flt==PE_F_SENSOR);
+    CHECK(RTE.Drive.Bad_Phs_Mask==8 && !RTE.Drive.Over_Phs_Mask);
+    for (int i=0; i<6; ++i) CHECK(RTE.Drive.Phs[i].e_Timer==PE_TIMER_IDLE);
 
-    r.drive.mode = PE_STANDBY;
+    RTE.Drive.e_Mode = PE_STANDBY;
     for (uint32_t k=1; k<=4; ++k) {
-        in = frame(&r,k);
-        in.command.enable = false;
-        in.time.sample_us[0] = 100*k - 20;
-        in.time.sample_us[1] = 100*k - (k==3 ? 11 : 10);
-        in.phase.x[2] = c.sustained;
-        in.phase.x[3] = -c.sustained;
-        CHECK(!CtrlSw_Check(&r.drive,&r.active,&in,&out));
+        In = Test_Frame(&RTE,k);
+        In.Cmd.is_Enb = false;
+        In.Time.Sample_Time[0] = 100*k - 20;
+        In.Time.Sample_Time[1] = 100*k - (k==3 ? 11 : 10);
+        In.Phs.X[2] = Cfg.Sustained;
+        In.Phs.X[3] = -Cfg.Sustained;
+        CHECK(!Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out));
         if (k==1) {
             for (int i=0; i<6; ++i) {
-                CHECK(r.drive.phase[i].start == (i<3 ? 80U : 90U));
-                CHECK(r.drive.phase[i].timer == (i==2 || i==3 ? PE_TIMER_ON : PE_TIMER_OFF));
+                CHECK(RTE.Drive.Phs[i].Start == (i<3 ? 80U : 90U));
+                CHECK(RTE.Drive.Phs[i].e_Timer == (i==2 || i==3 ? PE_TIMER_ON : PE_TIMER_OFF));
             }
         }
-        CHECK(out.faults == (k<3 ? 0 : PE_F_PHASE));
-        CHECK(r.drive.over_phase == (k<3 ? 0 : k==3 ? 4 : 12));
+        CHECK(Out.Flt == (k<3 ? 0 : PE_F_PHASE));
+        CHECK(RTE.Drive.Over_Phs_Mask == (k<3 ? 0 : k==3 ? 4 : 12));
     }
     for (int i=0;i<6;++i) {
-        const uint16_t bit=(uint16_t)(1U<<i);
-        const float values[] = {nextafterf(c.release,0),c.release,nextafterf(c.sustained,0),
-                                c.sustained,nextafterf(c.instant,0),c.instant};
-        for (int n=0;n<6;++n) {
-            PeDrive s;
-            CHECK(CtrlSw_Init(&s,1,&r.active)==PE_OK);
-            s.mode=PE_STANDBY;
+        const uint16_t Bit=(uint16_t)(1U<<i);
+        const float Values[] = {nextafterf(Cfg.Release,0),Cfg.Release,nextafterf(Cfg.Sustained,0),
+                                Cfg.Sustained,nextafterf(Cfg.Instant,0),Cfg.Instant};
+        for (int N=0;N<6;++N) {
+            Struct_Drive_State State;
+            CHECK(Drive_Ctrl_Init(&State,1,&RTE.Active)==PE_OK);
+            State.e_Mode=PE_STANDBY;
             for (uint32_t k=0;k<3;++k) {
-                in=frame(&r,k);
-                in.phase.x[i]=values[n];
-                CtrlSw_Check(&s,&r.active,&in,&out);
-                const bool trip=n==5 || (n>=3 && k==2);
-                CHECK(s.over_phase==(trip ? bit : 0) && s.phase[i].confirmed==trip);
-                CHECK(s.phase[i].release_ok==(n==0 && k==2));
+                In=Test_Frame(&RTE,k);
+                In.Phs.X[i]=Values[N];
+                Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
+                const bool is_Trip=N==5 || (N>=3 && k==2);
+                CHECK(State.Over_Phs_Mask==(is_Trip ? Bit : 0) && State.Phs[i].is_Confirm==is_Trip);
+                CHECK(State.Phs[i].is_Release_OK==(N==0 && k==2));
             }
         }
-        PeDrive missing;
-        CHECK(CtrlSw_Init(&missing,1,&r.active)==PE_OK);
-        in=frame(&r,0);
-        in.valid_mask^=bit;
-        CHECK(!CtrlSw_Check(&missing,&r.active,&in,&out) && out.faults==PE_F_SENSOR);
-        CHECK(missing.bad_phase==bit && !missing.phase[i].release_ok);
+        Struct_Drive_State Missing;
+        CHECK(Drive_Ctrl_Init(&Missing,1,&RTE.Active)==PE_OK);
+        In=Test_Frame(&RTE,0);
+        In.Valid_Mask^=Bit;
+        CHECK(!Drive_Ctrl_Fbk_Step(&Missing,&RTE.Active,&In,&Out) && Out.Flt==PE_F_SENSOR);
+        CHECK(Missing.Bad_Phs_Mask==Bit && !Missing.Phs[i].is_Release_OK);
     }
     /* 环绕计时后稳定健康，再经历回差、失效、瞬时动作和恢复。 */
-    PeConfirm ref[10]={0};
-    PeDrive s;
-    CHECK(CtrlSw_Init(&s,1,&r.active)==PE_OK);
-    s.mode=PE_STANDBY;
+    Struct_Flt_Confirm Ref[10]={0};
+    Struct_Drive_State State;
+    CHECK(Drive_Ctrl_Init(&State,1,&RTE.Active)==PE_OK);
+    State.e_Mode=PE_STANDBY;
     for (uint32_t k=0; k<30; ++k) {
-        in=frame(&r,k);
-        in.time.sample_us[0]=in.time.sample_us[1]=k*100U-150U;
-        if (k==6) in.valid_mask=62;
-        if (k==7) in.bus_mask=1;
-        if (k==8) in.phase.x[1]=c.release;
-        if (k==9) in.phase.x[2]=c.instant;
-        if (k>=10 && k<13) in.phase.x[3]=-c.sustained;
-        if (k==13) in.Dc_Bus_Volt_Meas[0]=25;
-        if (k==14) in.Dc_Bus_Volt_Meas[1]=60;
-        CtrlSw_Check(&s,&r.active,&in,&out);
+        In=Test_Frame(&RTE,k);
+        In.Time.Sample_Time[0]=In.Time.Sample_Time[1]=k*100U-150U;
+        if (k==6) In.Valid_Mask=62;
+        if (k==7) In.Bus_Mask=1;
+        if (k==8) In.Phs.X[1]=Cfg.Release;
+        if (k==9) In.Phs.X[2]=Cfg.Instant;
+        if (k>=10 && k<13) In.Phs.X[3]=-Cfg.Sustained;
+        if (k==13) In.Dc_Bus_Volt_Meas[0]=25;
+        if (k==14) In.Dc_Bus_Volt_Meas[1]=60;
+        Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
         for (int i=0;i<10;++i) {
-            const bool phase=i<6;
-            const int j=phase ? i/3 : (i-6)/2;
-            const bool valid=phase ? (in.valid_mask & (1U<<i)) : (in.bus_mask & (1U<<j));
-            const float x=phase ? fabsf(in.phase.x[i]) : in.Dc_Bus_Volt_Meas[j];
-            const bool trip=phase ? x>=c.sustained : (i%2 ? x>=60 : x<=25);
-            PeEvidence e={.kind=valid ? PE_NEW : PE_BREAK,.tick=in.time.sample_us[j],
-                .trip=valid && trip,.healthy=valid && (phase ? x<c.release : !trip),
-                .detect=true,.recover=true,.force_trip=valid && phase && x>=c.instant};
-            CHECK(pe_fault_confirm(&ref[i],e,phase ? c.on_us : 0,phase ? c.off_us : 0)==valid);
-            const PeConfirm *actual=phase ? &s.phase[i] : (i%2 ? &s.bus[j].over : &s.bus[j].under);
-            CHECK(actual->timer==ref[i].timer && actual->start==ref[i].start);
-            CHECK(actual->confirmed==ref[i].confirmed && actual->release_ok==ref[i].release_ok);
+            const bool is_Phs=i<6;
+            const int j=is_Phs ? i/3 : (i-6)/2;
+            const bool is_Valid=is_Phs ? (In.Valid_Mask & (1U<<i)) : (In.Bus_Mask & (1U<<j));
+            const float X=is_Phs ? fabsf(In.Phs.X[i]) : In.Dc_Bus_Volt_Meas[j];
+            const bool is_Trip=is_Phs ? X>=Cfg.Sustained : (i%2 ? X>=60 : X<=25);
+            Struct_Flt_Evidence In_E={.e_Kind=is_Valid ? PE_NEW : PE_BREAK,.Tick=In.Time.Sample_Time[j],
+                .is_Trip=is_Valid && is_Trip,.is_Healthy=is_Valid && (is_Phs ? X<Cfg.Release : !is_Trip),
+                .is_Detect=true,.is_Recover=true,.is_Force_Trip=is_Valid && is_Phs && X>=Cfg.Instant};
+            CHECK(Flt_Confirm_Step(&Ref[i],In_E,is_Phs ? Cfg.On_Time : 0,is_Phs ? Cfg.Off_Time : 0)==is_Valid);
+            const Struct_Flt_Confirm *Actual=is_Phs ? &State.Phs[i] : (i%2 ? &State.Bus[j].Over : &State.Bus[j].Under);
+            CHECK(Actual->e_Timer==Ref[i].e_Timer && Actual->Start==Ref[i].Start);
+            CHECK(Actual->is_Confirm==Ref[i].is_Confirm && Actual->is_Release_OK==Ref[i].is_Release_OK);
         }
     }
     return 0;
 }
 
 /* 拍初、候选与清零值互异。四个桥掩码逐一判定提交或保持。 */
-static int commit_paths(void)
+static int Test_Commit_Paths(void)
 {
-    const PeDriveInput in={.time={.load_id=41,.clock=7}};
-    const PeAxes old={{1,2,3,4}}, next={{-1,-2,-3,-4}};
+    const Struct_Drive_In In={.Time={.Load_ID=41,.Clk=7}};
+    const Struct_Axes Old={{1,2,3,4}}, Next={{-1,-2,-3,-4}};
     for (int k=0;k<7;++k) {
-        PeCurrentState state={.previous=true,.integral=old};
-        PeDriveOutput out={0};
-        out.loop_called=k<4;
-        out.modulation.limiting=k<4 ? (uint16_t)k : 0;
-        out.modulation.duty=(PePhases){{0.2f,0.3f,0.4f,0.5f,0.6f,0.7f}};
-        out.control.next=next;
-        if (k==5) out.faults=PE_F_COMMAND;
-        CurCtrl_Commit(&state,&in,k==6 ? PE_GATE_OFF : PE_GATE_PWM,&out);
-        CHECK(state.previous==(k<5) && out.request.valid==(k<4) && out.request.permit==(k<4));
-        CHECK(out.limited==(k>0 && k<4));
+        Struct_Cur_Ctrl_State State={.is_Pre=true,.Integral=Old};
+        Struct_Drive_Out Out={0};
+        Out.is_Loop_Called=k<4;
+        Out.Mod.Lim_Mask=k<4 ? (uint16_t)k : 0;
+        Out.Mod.Duty=(Struct_Phs){{0.2f,0.3f,0.4f,0.5f,0.6f,0.7f}};
+        Out.Ctrl.Next=Next;
+        if (k==5) Out.Flt=PE_F_COMMAND;
+        Cur_Ctrl_Commit(&State,&In,k==6 ? PE_GATE_OFF : PE_GATE_PWM,&Out);
+        CHECK(State.is_Pre==(k<5) && Out.Req.is_Valid==(k<4) && Out.Req.is_Permit==(k<4));
+        CHECK(Out.is_Limited==(k>0 && k<4));
         for (int j=0;j<4;++j)
-            CHECK(state.integral.x[j]==(k==0 ? next.x[j] : k<4 ? old.x[j] : 0));
+            CHECK(State.Integral.X[j]==(k==0 ? Next.X[j] : k<4 ? Old.X[j] : 0));
         if (k<4) {
-            CHECK(out.request.gate==PE_GATE_PWM && out.request.load_id==41 && out.request.clock==7);
-            for (int j=0;j<6;++j) CHECK(out.request.duty.x[j]==out.modulation.duty.x[j]);
+            CHECK(Out.Req.e_Gate==PE_GATE_PWM && Out.Req.Load_ID==41 && Out.Req.Clk==7);
+            for (int j=0;j<6;++j) CHECK(Out.Req.Duty.X[j]==Out.Mod.Duty.X[j]);
         }
     }
     return 0;
 }
 
-static int electrical(void)
+static int Test_Elec(void)
 {
-    CHECK(!commit_paths());
-    CHECK(!phase_evidence());
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    float value;
-    CHECK(pe_adc_convert(2000,(PeAdc){4095,2048,-0.125f},&value) && value==6);
-    CHECK(!pe_adc_convert(4096,(PeAdc){4095,2048,1},&value));
-    PeDriveRte missing = r;
-    PeDriveInput in = frame(&missing,4);
-    PeWindowState w = pe_pc_window(&in);
-    w.available_mask = 31;
-    CHECK(pe_rte_fast_step(&missing,&in,&w,&o)==PE_OK && o.request.valid && missing.pwm.inhibited);
-    CHECK(!o.faults && !missing.drive.latched && !missing.drive.first_cause);
-    CHECK(!memcmp(r.pwm.compare,missing.pwm.compare,sizeof r.pwm.compare));
-    CHECK(step(&missing,frame(&missing,5),&o)==PE_OK && o.request.valid && !missing.pwm.inhibited);
-    PeDriveRte a;
+    CHECK(!Test_Commit_Paths());
+    CHECK(!Test_Phs_Evidence());
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    float Value;
+    CHECK(ADC_Convert(2000,(Struct_ADC){4095,2048,-0.125f},&Value) && Value==6);
+    CHECK(!ADC_Convert(4096,(Struct_ADC){4095,2048,1},&Value));
+    Struct_Drive_RTE Missing = RTE;
+    Struct_Drive_In In = Test_Frame(&Missing,4);
+    Struct_Window_State Window = PC_Window_Build(&In);
+    Window.Available_Mask = 31;
+    CHECK(Drive_RTE_Step(&Missing,&In,&Window,&Out)==PE_OK && Out.Req.is_Valid && Missing.PWM.is_Inhibited);
+    CHECK(!Out.Flt && !Missing.Drive.Flt_Latched && !Missing.Drive.First_Cause);
+    CHECK(!memcmp(RTE.PWM.Cmp,Missing.PWM.Cmp,sizeof RTE.PWM.Cmp));
+    CHECK(Test_Step(&Missing,Test_Frame(&Missing,5),&Out)==PE_OK && Out.Req.is_Valid && !Missing.PWM.is_Inhibited);
+    Struct_Drive_RTE RTE_A;
     /* 在真实发布点对照独立电机和整拍的给定与六相请求。 */
-    PeDriveInput good = frame(&r,4);
-    PeDriveOutput generated = {0};
-    generated.motion.ready=true;
-    PeDrive unit=r.drive;
-    MtrCtrl_Exec(&unit,&r.active,&good,false,0,&generated);
-    CHECK(generated.loop_called && generated.request.valid && generated.command.valid && !generated.faults);
-    PeDriveRte normal=r;
-    CHECK(step(&normal,good,&o)==PE_OK && !o.faults && o.loop_called && o.request.permit);
-    CHECK(o.command.valid && o.command.instance==good.instance && o.command.event==good.event);
-    CHECK(o.command.version==good.version && good.version==r.active.version);
-    CHECK(generated.command.instance==good.instance && generated.command.version==good.version);
-    CHECK(generated.command.event==good.event && generated.request.permit && o.request.valid);
+    Struct_Drive_In Good = Test_Frame(&RTE,4);
+    Struct_Drive_Out Generated = {0};
+    Generated.Motion.is_Ready=true;
+    Struct_Drive_State Unit=RTE.Drive;
+    Mtr_Ctrl_Step(&Unit,&RTE.Active,&Good,false,0,&Generated);
+    CHECK(Generated.is_Loop_Called && Generated.Req.is_Valid && Generated.Cmd.is_Valid && !Generated.Flt);
+    Struct_Drive_RTE Normal=RTE;
+    CHECK(Test_Step(&Normal,Good,&Out)==PE_OK && !Out.Flt && Out.is_Loop_Called && Out.Req.is_Permit);
+    CHECK(Out.Cmd.is_Valid && Out.Cmd.Inst==Good.Inst && Out.Cmd.Evt==Good.Evt);
+    CHECK(Out.Cmd.Ver==Good.Ver && Good.Ver==RTE.Active.Ver);
+    CHECK(Generated.Cmd.Inst==Good.Inst && Generated.Cmd.Ver==Good.Ver);
+    CHECK(Generated.Cmd.Evt==Good.Evt && Generated.Req.is_Permit && Out.Req.is_Valid);
     for (int j=0;j<PE_AXES;++j) {
-        CHECK(isfinite(o.command.point.current.x[j]));
-        CHECK(o.command.point.current.x[j]==generated.command.point.current.x[j]);
+        CHECK(isfinite(Out.Cmd.Point.Cur.X[j]));
+        CHECK(Out.Cmd.Point.Cur.X[j]==Generated.Cmd.Point.Cur.X[j]);
     }
-    CHECK(!memcmp(&generated.request.duty,&o.request.duty,sizeof o.request.duty));
-    CHECK(step(&normal,good,&o)==PE_DUPLICATE && !o.loop_called && !o.request.valid);
-    CHECK(normal.calls==r.calls+1 && !normal.pwm.inhibited);
-    CHECK(NEAR(normal.drive.control.current.integral.x[1],0.2));
+    CHECK(!memcmp(&Generated.Req.Duty,&Out.Req.Duty,sizeof Out.Req.Duty));
+    CHECK(Test_Step(&Normal,Good,&Out)==PE_DUPLICATE && !Out.is_Loop_Called && !Out.Req.is_Valid);
+    CHECK(Normal.Calls==RTE.Calls+1 && !Normal.PWM.is_Inhibited);
+    CHECK(NEAR(Normal.Drive.Ctrl.Cur.Integral.X[1],0.2));
     /* 只在外部帧注入错误。命令链路失效与载荷错误分别归因。 */
     for (int j=0;j<4;++j) {
-        PeDriveRte bad=r;
-        PeDriveInput v=good;
-        if (j==0) ++v.instance;
-        if (j==1) ++v.version;
-        if (j==2) v.command.valid=false;
-        if (j==3) v.command.target=NAN;
-        CHECK(step(&bad,v,&o)==PE_OK);
-        CHECK(o.faults==(j==2 ? PE_F_LINK : PE_F_COMMAND) && bad.drive.first_cause==o.faults);
-        CHECK(!o.command.valid && !o.loop_called && !o.request.valid && !o.request.permit);
-        CHECK(!bad.drive.control.current.previous && bad.pwm.inhibited);
+        Struct_Drive_RTE Bad=RTE;
+        Struct_Drive_In In_V=Good;
+        if (j==0) ++In_V.Inst;
+        if (j==1) ++In_V.Ver;
+        if (j==2) In_V.Cmd.is_Valid=false;
+        if (j==3) In_V.Cmd.Target=NAN;
+        CHECK(Test_Step(&Bad,In_V,&Out)==PE_OK);
+        CHECK(Out.Flt==(j==2 ? PE_F_LINK : PE_F_COMMAND) && Bad.Drive.First_Cause==Out.Flt);
+        CHECK(!Out.Cmd.is_Valid && !Out.is_Loop_Called && !Out.Req.is_Valid && !Out.Req.is_Permit);
+        CHECK(!Bad.Drive.Ctrl.Cur.is_Pre && Bad.PWM.is_Inhibited);
     }
     for (int j=0;j<4;++j) {
-        PeDrive s=r.drive;
-        PeDriveInput v=good;
-        s.adc_version=1;
-        v.adc=(PeAdcQuality){.instance=v.instance,.version=1,.event=v.event,
-            .sample=v.sample,.time_us=v.time.sample_us[0],.received=255,.offsets_ready=true};
-        if (!j) v.valid_mask=0x13f;
+        Struct_Drive_State State=RTE.Drive;
+        Struct_Drive_In In_V=Good;
+        State.ADC_Ver=1;
+        In_V.ADC=(Struct_ADC_Quality){.Inst=In_V.Inst,.Ver=1,.Evt=In_V.Evt,
+            .Sample=In_V.Sample,.Time=In_V.Time.Sample_Time[0],.Received_Mask=255,.is_Offs_Ready=true};
+        if (!j) In_V.Valid_Mask=0x13f;
         else {
-            v.bus_mask=7;
-            v.adc.bus_failed=4;
-            if (j==2) v.command.enable=false;
-            if (j==3) v.trip_mask=1;
+            In_V.Bus_Mask=7;
+            In_V.ADC.Bus_Failed_Mask=4;
+            if (j==2) In_V.Cmd.is_Enb=false;
+            if (j==3) In_V.Trip_Mask=1;
         }
-        const uint32_t expected[]={PE_F_SENSOR,PE_F_BUS|PE_F_COMMAND,PE_F_BUS,PE_F_BUS|PE_F_TRIP};
-        CHECK(CtrlSw_Exec(&s,&r.active,&v,false,&o)==PE_OK);
-        CHECK(o.faults==expected[j] && s.first_cause==expected[j]);
-        CHECK(!o.loop_called && !o.request.valid);
+        const uint32_t Expected[]={PE_F_SENSOR,PE_F_BUS|PE_F_COMMAND,PE_F_BUS,PE_F_BUS|PE_F_TRIP};
+        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In_V,false,&Out)==PE_OK);
+        CHECK(Out.Flt==Expected[j] && State.First_Cause==Expected[j]);
+        CHECK(!Out.is_Loop_Called && !Out.Req.is_Valid);
     }
     /* 单元的坏掩码与外来未就绪运动量不能借用整拍保证。 */
-    unit=r.drive;
-    good.bus_mask=7;
-    MtrCtrl_Command(&unit,&r.active,&good,PE_GATE_PWM,&generated);
-    CHECK(generated.faults==PE_F_COMMAND && !generated.command.valid && !generated.command.event);
-    MtrCtrl_Exec(&unit,&r.active,&good,false,0,&generated);
-    CHECK(generated.faults==(PE_F_BUS|PE_F_COMMAND) && !generated.request.valid);
-    good=frame(&r,4);
-    unit=r.drive;
-    unit.motion=(PeMotionState){0};
-    CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && o.faults==PE_F_COMMAND);
-    unit=r.drive;
-    unit.motion=(PeMotionState){0};
-    unit.control.published=false;
-    unit.source=good.command.source=PE_SPEED;
-    CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && !o.faults && o.waiting);
-    CHECK(!o.request.valid && !unit.control.current.previous);
-    PeDriveConfig c = ProductConfig_Default();
-    c.kp.x[1] = NAN;
-    CHECK(pe_drive_init(&a,&c,1,0,1)==PE_INVALID && (a.drive.latched&PE_F_CONFIG));
+    Unit=RTE.Drive;
+    Good.Bus_Mask=7;
+    Mtr_Ctrl_Cmd_Step(&Unit,&RTE.Active,&Good,PE_GATE_PWM,&Generated);
+    CHECK(Generated.Flt==PE_F_COMMAND && !Generated.Cmd.is_Valid && !Generated.Cmd.Evt);
+    Mtr_Ctrl_Step(&Unit,&RTE.Active,&Good,false,0,&Generated);
+    CHECK(Generated.Flt==(PE_F_BUS|PE_F_COMMAND) && !Generated.Req.is_Valid);
+    Good=Test_Frame(&RTE,4);
+    Unit=RTE.Drive;
+    Unit.Motion=(Struct_Motion_State){0};
+    CHECK(Drive_Ctrl_Step(&Unit,&RTE.Active,&Good,false,&Out)==PE_OK && Out.Flt==PE_F_COMMAND);
+    Unit=RTE.Drive;
+    Unit.Motion=(Struct_Motion_State){0};
+    Unit.Ctrl.is_Published=false;
+    Unit.e_Src=Good.Cmd.e_Src=PE_SPEED;
+    CHECK(Drive_Ctrl_Step(&Unit,&RTE.Active,&Good,false,&Out)==PE_OK && !Out.Flt && Out.is_Waiting);
+    CHECK(!Out.Req.is_Valid && !Unit.Ctrl.Cur.is_Pre);
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Cfg.Kp.X[1] = NAN;
+    CHECK(Drive_RTE_Init(&RTE_A,&Cfg,1,0,1)==PE_INVALID && (RTE_A.Drive.Flt_Latched&PE_F_CONFIG));
     /* 合法有限增益与 2 A 误差的乘积溢出。 */
-    c.kp.x[1] = FLT_MAX;
-    CHECK(pe_drive_init(&a,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<4;++k) CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults);
-    CHECK(step(&a,frame(&a,4),&o)==PE_OK && o.faults==PE_F_CONTROL && !o.request.valid);
-    CHECK(o.loop_called && o.mode==PE_FAILURE && a.drive.mode==PE_FAILURE);
-    CHECK(!a.drive.control.published && !a.drive.control.current.previous && !o.command.valid && !a.drive.edges.low_reset);
-    for (int i=0;i<4;++i) CHECK(a.drive.control.current.integral.x[i]==0);
+    Cfg.Kp.X[1] = FLT_MAX;
+    CHECK(Drive_RTE_Init(&RTE_A,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<4;++k) CHECK(Test_Step(&RTE_A,Test_Frame(&RTE_A,k),&Out)==PE_OK && !Out.Flt);
+    CHECK(Test_Step(&RTE_A,Test_Frame(&RTE_A,4),&Out)==PE_OK && Out.Flt==PE_F_CONTROL && !Out.Req.is_Valid);
+    CHECK(Out.is_Loop_Called && Out.e_Mode==PE_FAILURE && RTE_A.Drive.e_Mode==PE_FAILURE);
+    CHECK(!RTE_A.Drive.Ctrl.is_Published && !RTE_A.Drive.Ctrl.Cur.is_Pre && !Out.Cmd.is_Valid && !RTE_A.Drive.Edges.is_Low_Rst);
+    for (int i=0;i<4;++i) CHECK(RTE_A.Drive.Ctrl.Cur.Integral.X[i]==0);
     /* 受限桥收窄到 20% 占空跨度。小给定先建立积分，再连续两拍饱和。 */
-    for (unsigned mask=1; mask<=3; ++mask) {
-        c=ProductConfig_Default();
-        c.kp.x[1]=4;
+    for (unsigned Mask=1; Mask<=3; ++Mask) {
+        Cfg=Product_Cfg_Default();
+        Cfg.Kp.X[1]=4;
         for (int j=0;j<2;++j)
-            if (mask&(1U<<j)) c.bridge[j].duty=(PeRange){0.4f,0.6f};
-        CHECK(pe_drive_init(&a,&c,1,0,1)==PE_OK);
+            if (Mask&(1U<<j)) Cfg.Bridge[j].Duty=(Struct_Range){0.4f,0.6f};
+        CHECK(Drive_RTE_Init(&RTE_A,&Cfg,1,0,1)==PE_OK);
         for (uint32_t k=0;k<=4;++k) {
-            PeDriveInput v=frame(&a,k);
-            v.command.target=0.3f;
+            Struct_Drive_In In_V=Test_Frame(&RTE_A,k);
+            In_V.Cmd.Target=0.3f;
             if (k==4) {
-                v.phase.x[0]=0.12f;
-                v.phase.x[1]=-0.02f;
-                v.phase.x[2]=-0.10f;
+                In_V.Phs.X[0]=0.12f;
+                In_V.Phs.X[1]=-0.02f;
+                In_V.Phs.X[2]=-0.10f;
             }
-            CHECK(step(&a,v,&o)==PE_OK && !o.faults && !o.modulation.limiting);
+            CHECK(Test_Step(&RTE_A,In_V,&Out)==PE_OK && !Out.Flt && !Out.Mod.Lim_Mask);
         }
-        PeAxes old=a.drive.control.current.integral;
-        for (int j=0;j<4;++j) CHECK(old.x[j]!=0);
+        Struct_Axes Old=RTE_A.Drive.Ctrl.Cur.Integral;
+        for (int j=0;j<4;++j) CHECK(Old.X[j]!=0);
         for (uint32_t k=5;k<=6;++k) {
-            CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults && o.loop_called);
-            CHECK(o.request.valid && o.limited && o.modulation.limiting==mask);
-            CHECK(!memcmp(&old,&a.drive.control.current.integral,sizeof old));
-            CHECK(NEAR(o.control.next.x[1],old.x[1]+0.2));
-            for (int j=0;j<2;++j) CHECK((o.modulation.scale[j]<1)==!!(mask&(1U<<j)));
+            CHECK(Test_Step(&RTE_A,Test_Frame(&RTE_A,k),&Out)==PE_OK && !Out.Flt && Out.is_Loop_Called);
+            CHECK(Out.Req.is_Valid && Out.is_Limited && Out.Mod.Lim_Mask==Mask);
+            CHECK(!memcmp(&Old,&RTE_A.Drive.Ctrl.Cur.Integral,sizeof Old));
+            CHECK(NEAR(Out.Ctrl.Next.X[1],Old.X[1]+0.2));
+            for (int j=0;j<2;++j) CHECK((Out.Mod.Scale[j]<1)==!!(Mask&(1U<<j)));
         }
-        PeDriveInput v=frame(&a,7);
-        v.command.target=0.3f;
-        CHECK(step(&a,v,&o)==PE_OK && !o.faults && o.request.valid && !o.modulation.limiting);
-        CHECK(NEAR(a.drive.control.current.integral.x[1],old.x[1]+0.05));
-        CHECK(!memcmp(&o.control.next,&a.drive.control.current.integral,sizeof old));
+        Struct_Drive_In In_V=Test_Frame(&RTE_A,7);
+        In_V.Cmd.Target=0.3f;
+        CHECK(Test_Step(&RTE_A,In_V,&Out)==PE_OK && !Out.Flt && Out.Req.is_Valid && !Out.Mod.Lim_Mask);
+        CHECK(NEAR(RTE_A.Drive.Ctrl.Cur.Integral.X[1],Old.X[1]+0.05));
+        CHECK(!memcmp(&Out.Ctrl.Next,&RTE_A.Drive.Ctrl.Cur.Integral,sizeof Old));
     }
     return 0;
 }
 
 /* 真实角度序列使拍初、拍末、旧给定三者可区分。分别验证短停和位置故障重启。 */
-static int moving_start(float sign, bool fault)
+static int Test_Moving_Start(float Sign, bool is_Flt)
 {
-    PeDriveConfig c=ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    float angle=2, first=0;
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    float Ang=2, First=0;
     for (uint32_t k=0;k<=30;++k) {
-        PeDriveInput in=frame(&r,k);
-        angle+=sign*(k<9 ? 0.0062831853f : k<20 ? 0.004f : 0.002f);
-        in.mechanical=angle;
-        in.command.source=PE_SPEED;
-        in.command.target=(k<20 ? sign : -sign)*1000;
-        in.command.enable=k>=3 && (k<20 || k>=(fault ? 25U : 21U));
-        if (fault) {
-            in.position_valid=k!=20;
-            in.command.reset=in.reset_authorized=k==22;
+        Struct_Drive_In In=Test_Frame(&RTE,k);
+        Ang+=Sign*(k<9 ? 0.0062831853f : k<20 ? 0.004f : 0.002f);
+        In.Mech_Ang=Ang;
+        In.Cmd.e_Src=PE_SPEED;
+        In.Cmd.Target=(k<20 ? Sign : -Sign)*1000;
+        In.Cmd.is_Enb=k>=3 && (k<20 || k>=(is_Flt ? 25U : 21U));
+        if (is_Flt) {
+            In.is_Pos_Valid=k!=20;
+            In.Cmd.is_Rst=In.is_Rst_Authorized=k==22;
         }
-        const float old=r.drive.motion.rpm.value;
-        CHECK(step(&r,in,&o)==PE_OK);
-        const PeSpeed *v=&r.drive.control.speed;
-        CHECK(o.speed_called==(k==9 || k==19 || k==29));
-        if (o.speed_called) CHECK(o.speed_feedback==old && o.request.valid && !o.faults);
+        const float Old=RTE.Drive.Motion.Spd.Value;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK);
+        const Struct_Spd_State *State=&RTE.Drive.Ctrl.Spd;
+        CHECK(Out.is_Spd_Called==(k==9 || k==19 || k==29));
+        if (Out.is_Spd_Called) CHECK(Out.Spd_Fbk==Old && Out.Req.is_Valid && !Out.Flt);
         if (k==9) {
-            CHECK(fabsf(old-sign*600)<0.1f && fabsf(o.motion.rpm-old)>50);
-            first=old+sign*10;
-            CHECK(v->ramp==first && NEAR(v->integral,sign*0.01f));
+            CHECK(fabsf(Old-Sign*600)<0.1f && fabsf(Out.Motion.Spd-Old)>50);
+            First=Old+Sign*10;
+            CHECK(State->Ramp==First && NEAR(State->Integral,Sign*0.01f));
         } else if (k<9 || (k>=20 && k<29)) {
-            CHECK(!v->valid && !v->ramp && !v->integral && !r.drive.control.published);
-            CHECK(!o.command.valid && !o.request.valid);
-            if (k==20 && fault) CHECK(o.mode==PE_FAILURE && (o.faults&PE_F_MOTION));
-        } else if (k<19) CHECK(v->ramp==first && v->event==9);
-        else if (k==19) CHECK(v->ramp==first+sign*10 && fabsf(old-first)>100);
+            CHECK(!State->is_Valid && !State->Ramp && !State->Integral && !RTE.Drive.Ctrl.is_Published);
+            CHECK(!Out.Cmd.is_Valid && !Out.Req.is_Valid);
+            if (k==20 && is_Flt) CHECK(Out.e_Mode==PE_FAILURE && (Out.Flt&PE_F_MOTION));
+        } else if (k<19) CHECK(State->Ramp==First && State->Evt==9);
+        else if (k==19) CHECK(State->Ramp==First+Sign*10 && fabsf(Old-First)>100);
         else if (k==29) {
-            CHECK(fabsf(old)>100 && fabsf(old-first)>250 && v->ramp==old-sign*10);
-            CHECK(NEAR(v->integral,-sign*0.01f));
-        } else CHECK(v->valid && v->event==29 && o.request.valid);
+            CHECK(fabsf(Old)>100 && fabsf(Old-First)>250 && State->Ramp==Old-Sign*10);
+            CHECK(NEAR(State->Integral,-Sign*0.01f));
+        } else CHECK(State->is_Valid && State->Evt==29 && Out.Req.is_Valid);
     }
     return 0;
 }
 
-static int speed(void)
+static int Test_Spd(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    PeDriveConfig c = ProductConfig_Default();
-    CHECK(!moving_start(1,false) && !moving_start(-1,false));
-    CHECK(!moving_start(1,true) && !moving_start(-1,true));
-    c.speed_rate = 200000;
-    c.torque_rate = 10000;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    PeDriveInput in = frame(&r,0);
-    PeSpeed s = {0};
-    in.command.target = 120;
-    CHECK(SpdCtrl_Exec(&s,&r.active,&in,c.search.torque,100) && NEAR(s.torque,1));
-    CHECK(NEAR(s.integral,0.02) && s.ramp==120);
-    CHECK(SpdCtrl_Exec(&s,&r.active,&in,(PeRange){0,0},100));
-    CHECK(s.torque==0 && s.limited && NEAR(s.integral,0.02));
-    CHECK(!SpdCtrl_Exec(&s,&r.active,&in,c.search.torque,NAN) && s.ramp==120);
-    s.torque_ramp = 6;
-    float torque;
-    CHECK(TrqCmd_Exec(&s,&r.active,c.search.torque,6,&torque) && torque==3);
-    CHECK(!TrqCmd_Exec(&s,&r.active,(PeRange){1,3},2,&torque));
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(!Test_Moving_Start(1,false) && !Test_Moving_Start(-1,false));
+    CHECK(!Test_Moving_Start(1,true) && !Test_Moving_Start(-1,true));
+    Cfg.Spd_Rate = 200000;
+    Cfg.Trq_Rate = 10000;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    Struct_Drive_In In = Test_Frame(&RTE,0);
+    Struct_Spd_State State = {0};
+    In.Cmd.Target = 120;
+    CHECK(Spd_Ctrl_Step(&State,&RTE.Active,&In,Cfg.Search.Trq,100) && NEAR(State.Trq,1));
+    CHECK(NEAR(State.Integral,0.02) && State.Ramp==120);
+    CHECK(Spd_Ctrl_Step(&State,&RTE.Active,&In,(Struct_Range){0,0},100));
+    CHECK(State.Trq==0 && State.is_Limited && NEAR(State.Integral,0.02));
+    CHECK(!Spd_Ctrl_Step(&State,&RTE.Active,&In,Cfg.Search.Trq,NAN) && State.Ramp==120);
+    State.Trq_Ramp = 6;
+    float Trq;
+    CHECK(Trq_Cmd_Step(&State,&RTE.Active,Cfg.Search.Trq,6,&Trq) && Trq==3);
+    CHECK(!Trq_Cmd_Step(&State,&RTE.Active,(Struct_Range){1,3},2,&Trq));
     for (uint32_t k=0; k<=20; ++k) {
-        in = frame(&r,k); in.command.source = PE_SPEED; in.command.target = 10;
-        CHECK(step(&r,in,&o)==PE_OK && !o.faults);
-        CHECK(o.speed_called==(k==9 || k==19));
-        CHECK(o.request.valid==(k>=9));
-        if (k>=19) CHECK(o.command.origin==19 && o.command.event==k);
+        In = Test_Frame(&RTE,k); In.Cmd.e_Src = PE_SPEED; In.Cmd.Target = 10;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt);
+        CHECK(Out.is_Spd_Called==(k==9 || k==19));
+        CHECK(Out.Req.is_Valid==(k>=9));
+        if (k>=19) CHECK(Out.Cmd.Origin==19 && Out.Cmd.Evt==k);
     }
     return 0;
 }
 
-static int bootstrap(void)
+static int Test_Bootstrap(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    PeDriveConfig c = ProductConfig_Default();
-    c.bootstrap = true;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Cfg.is_Bootstrap = true;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0; k<=18; ++k) {
-        PeDriveInput in = frame(&r,k);
-        in.bootstrap_id = 3;
-        in.charging_mask = k>=5 ? 3 : 1;
-        in.exited_mask = k>=17 ? 3 : 0;
-        CHECK(step(&r,in,&o)==PE_OK && !o.faults);
-        CHECK((o.request.gate==PE_GATE_BOOT)==(k>=3 && k<15));
-        CHECK(o.request.valid==(k==18) && r.pwm.inhibited==(k!=18));
+        Struct_Drive_In In = Test_Frame(&RTE,k);
+        In.Bootstrap_ID = 3;
+        In.Charging_Mask = k>=5 ? 3 : 1;
+        In.Exited_Mask = k>=17 ? 3 : 0;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt);
+        CHECK((Out.Req.e_Gate==PE_GATE_BOOT)==(k>=3 && k<15));
+        CHECK(Out.Req.is_Valid==(k==18) && RTE.PWM.is_Inhibited==(k!=18));
     }
 
     /* 充电总超时、取消后退出超时、错号及缺少禁止确认。 */
     for (int j=0;j<4;++j) {
-        CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-        const uint32_t last=j==0 ? 19 : j==1 ? 7 : 6;
-        for (uint32_t k=0;k<=last;++k) {
-            PeDriveInput in=frame(&r,k);
-            in.bootstrap_id=(!j || (k==5 && j==2)) ? 2 : 3;
-            in.command.enable=k==3 || (!j && k>3);
-            if (j>=2 && k>=5) in.exited_mask=3;
-            if (k==5 && j==3) in.inhibited=false;
-            CHECK(step(&r,in,&o)==PE_OK && !o.request.valid);
-            if (k>=3 && k<last) CHECK(o.mode==PE_BOOTSTRAP && !o.faults);
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+        const uint32_t Last=j==0 ? 19 : j==1 ? 7 : 6;
+        for (uint32_t k=0;k<=Last;++k) {
+            Struct_Drive_In In=Test_Frame(&RTE,k);
+            In.Bootstrap_ID=(!j || (k==5 && j==2)) ? 2 : 3;
+            In.Cmd.is_Enb=k==3 || (!j && k>3);
+            if (j>=2 && k>=5) In.Exited_Mask=3;
+            if (k==5 && j==3) In.is_Inhibited=false;
+            CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Req.is_Valid);
+            if (k>=3 && k<Last) CHECK(Out.e_Mode==PE_BOOTSTRAP && !Out.Flt);
         }
-        CHECK(o.mode==(j<2 ? PE_FAILURE : PE_STANDBY) && o.faults==(j<2 ? PE_F_TIMEOUT : 0));
+        CHECK(Out.e_Mode==(j<2 ? PE_FAILURE : PE_STANDBY) && Out.Flt==(j<2 ? PE_F_TIMEOUT : 0));
     }
     return 0;
 }
 
-static int cal_edges(void)
+static int Test_Calib_Edges(void)
 {
-    PeDriveRte r={0};
-    PeDriveOutput o;
-    PeDriveConfig c=ProductConfig_Default();
-    const MtrId_t id=MTR_DTPPMSM_02;
-    PeCalibration edit={1,2,1,true,PE_EDIT,0.25f,{{1,1,2,2}},0};
-    CHECK(pe_cal_request(NULL,edit)==PE_DENIED && pe_cal_request(&r,edit)==PE_DENIED);
-    CHECK(pe_motor_select(NULL,id,0,true,true)==PE_REJECTED);
-    CHECK(pe_motor_select(&r,id,0,true,true)==PE_REJECTED);
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    CHECK(pe_motor_select(&r,id,0,true,true)==PE_REJECTED);
-    for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    CHECK(pe_motor_select(&r,id,300,true,false)==PE_REJECTED);
-    CHECK(pe_motor_select(&r,MTR_NONE,300,true,true)==PE_INVALID);
+    Struct_Drive_RTE RTE={0};
+    Struct_Drive_Out Out;
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    const Enum_Mtr_ID e_Mtr_ID=MTR_DTPPMSM_02;
+    Struct_Calib Edit={1,2,1,true,PE_EDIT,0.25f,{{1,1,2,2}},0};
+    CHECK(Calib_Req(NULL,Edit)==PE_DENIED && Calib_Req(&RTE,Edit)==PE_DENIED);
+    CHECK(Mtr_Select(NULL,e_Mtr_ID,0,true,true)==PE_REJECTED);
+    CHECK(Mtr_Select(&RTE,e_Mtr_ID,0,true,true)==PE_REJECTED);
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    CHECK(Mtr_Select(&RTE,e_Mtr_ID,0,true,true)==PE_REJECTED);
+    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,false)==PE_REJECTED);
+    CHECK(Mtr_Select(&RTE,MTR_NONE,300,true,true)==PE_INVALID);
     for (int i=0;i<PE_AXES;++i) {
-        PeDriveRte x=r;
-        PeCalibration bad=edit;
-        bad.kp.x[i]=-1;
-        CHECK(pe_calibrate(&x,bad)==PE_DENIED && x.active.version==1);
+        Struct_Drive_RTE RTE_X=RTE;
+        Struct_Calib Bad=Edit;
+        Bad.Kp.X[i]=-1;
+        CHECK(Calib_Step(&RTE_X,Bad)==PE_DENIED && RTE_X.Active.Ver==1);
     }
-    PeCalibration rate={.instance=1,.id=3,.base=1,.authorized=true,.action=PE_SPEED_RATE,.speed_rate=5000};
+    Struct_Calib Rate={.Inst=1,.ID=3,.Base=1,.is_Authorized=true,.e_Action=PE_SPEED_RATE,.Spd_Rate=5000};
     for (int i=0;i<3;++i) {
-        PeDriveRte x=r;
+        Struct_Drive_RTE RTE_X=RTE;
         if (i) {
-            PeDriveInput in=frame(&x,3);
-            if (i==2) in.trip_mask=1;
-            CHECK(step(&x,in,&o)==PE_OK && o.mode==(i==1?PE_RUN:PE_FAILURE));
+            Struct_Drive_In In=Test_Frame(&RTE_X,3);
+            if (i==2) In.Trip_Mask=1;
+            CHECK(Test_Step(&RTE_X,In,&Out)==PE_OK && Out.e_Mode==(i==1?PE_RUN:PE_FAILURE));
         }
-        CHECK(pe_calibrate(&x,rate)==PE_DENIED);
-        if (i==2) CHECK(pe_motor_select(&x,id,400,true,true)==PE_REJECTED);
+        CHECK(Calib_Step(&RTE_X,Rate)==PE_DENIED);
+        if (i==2) CHECK(Mtr_Select(&RTE_X,e_Mtr_ID,400,true,true)==PE_REJECTED);
     }
-    PeCalibration other=edit;
-    other.action=(PeCalAction)99;
-    CHECK(pe_calibrate(&r,other)==PE_DENIED);
-    --other.id;
-    CHECK(pe_cal_request(&r,other)==PE_DENIED && r.cal.id==2);
-    other=edit; other.base++;
-    CHECK(pe_cal_request(&r,other)==PE_DENIED);
-    edit.id=3;
-    CHECK(pe_calibrate(&r,edit)==PE_IDLE);
-    PeCalibration apply=edit;
-    apply.id++; apply.action=PE_APPLY;
-    CHECK(pe_cal_request(&r,apply)==PE_QUEUED);
+    Struct_Calib Other=Edit;
+    Other.e_Action=(Enum_Calib_Action)99;
+    CHECK(Calib_Step(&RTE,Other)==PE_DENIED);
+    --Other.ID;
+    CHECK(Calib_Req(&RTE,Other)==PE_DENIED && RTE.Calib.ID==2);
+    Other=Edit; Other.Base++;
+    CHECK(Calib_Req(&RTE,Other)==PE_DENIED);
+    Edit.ID=3;
+    CHECK(Calib_Step(&RTE,Edit)==PE_IDLE);
+    Struct_Calib Apply=Edit;
+    Apply.ID++; Apply.e_Action=PE_APPLY;
+    CHECK(Calib_Req(&RTE,Apply)==PE_QUEUED);
     for (int i=0;i<8;++i) {
-        PeDriveRte x=r;
-        PeDriveInput in=frame(&x,3);
+        Struct_Drive_RTE RTE_X=RTE;
+        Struct_Drive_In In=Test_Frame(&RTE_X,3);
         if (i<=1) {
-            if (i) in.trip_mask=1;
-            CHECK(step(&x,in,&o)==PE_OK);
-            CHECK(pe_cal_idle(&x)==PE_DENIED && x.active.version==1);
+            if (i) In.Trip_Mask=1;
+            CHECK(Test_Step(&RTE_X,In,&Out)==PE_OK);
+            CHECK(Calib_Idle_Step(&RTE_X)==PE_DENIED && RTE_X.Active.Ver==1);
             continue;
         }
-        CHECK(pe_cal_idle(&x)==PE_READY);
-        in.command.enable=false;
-        if (i==2) pe_rte_inhibit(&x,&o,PE_F_TRIP,2);
-        if (i==3) in.command.valid=false;
-        if (i==4) in.command.owner=0;
-        if (i==5) { in.event=2; in.trip_mask=1; }
-        if (i==6) in.inhibited=false;
-        if (i==7) in.command.enable=true;
-        CHECK(step(&x,in,&o)==(i==5?PE_DUPLICATE:PE_OK));
-        CHECK(x.cal.status==PE_DENIED && x.active.version==1);
-        if (i==5) CHECK(x.calls==3 && o.faults==PE_F_TRIP);
+        CHECK(Calib_Idle_Step(&RTE_X)==PE_READY);
+        In.Cmd.is_Enb=false;
+        if (i==2) Drive_RTE_Inhibit(&RTE_X,&Out,PE_F_TRIP,2);
+        if (i==3) In.Cmd.is_Valid=false;
+        if (i==4) In.Cmd.Owner=0;
+        if (i==5) { In.Evt=2; In.Trip_Mask=1; }
+        if (i==6) In.is_Inhibited=false;
+        if (i==7) In.Cmd.is_Enb=true;
+        CHECK(Test_Step(&RTE_X,In,&Out)==(i==5?PE_DUPLICATE:PE_OK));
+        CHECK(RTE_X.Calib.e_Status==PE_DENIED && RTE_X.Active.Ver==1);
+        if (i==5) CHECK(RTE_X.Calls==3 && Out.Flt==PE_F_TRIP);
         if (i==6) {
-            PeCalibration retry=apply;
-            ++retry.id;
-            CHECK(pe_calibrate(&x,retry)==PE_DENIED && x.cal.id==retry.id);
+            Struct_Calib Retry=Apply;
+            ++Retry.ID;
+            CHECK(Calib_Step(&RTE_X,Retry)==PE_DENIED && RTE_X.Calib.ID==Retry.ID);
         }
     }
     /* 两种机器的首点因子相差一个单精度间隔。 */
-    c.motor=MTR_DTPPMSM_01;
-    c.search.min_factor=0.5999999642372131f;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    CHECK(pe_motor_select(&r,id,300,true,true)==PE_INVALID && r.active.version==1);
-    CHECK(r.active.config.motor==MTR_DTPPMSM_01);
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
+    Cfg.Search.Min_Factor=0.5999999642372131f;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,true)==PE_INVALID && RTE.Active.Ver==1);
+    CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_01);
     return 0;
 }
-static int calibration(void)
+static int Test_Calib(void)
 {
-    PeDriveConfig c = ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    c.motor = (MtrId_t)99;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_INVALID && r.pwm.inhibited);
-    c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    PeCalibration q = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
-    CHECK(pe_calibrate(&r,q)==PE_IDLE && r.active.machine.resistance==0.1f);
-    q.id++; q.action=PE_APPLY;
-    CHECK(pe_calibrate(&r,q)==PE_READY && r.active.version==1);
-    PeDriveRte interrupted = r;
-    PeDriveInput in = frame(&r,3); in.command.enable=false;
-    PeDriveRte staged = r;
-    PeDriveInput prepared;
-    const PeWindowState w = pe_pc_window(&in);
-    CHECK(pe_rte_begin(&staged,&in,&w,&o,&prepared)==PE_OK && prepared.version==2);
-    CHECK(CtrlSw_Exec(&staged.drive,&staged.active,&prepared,staged.speed_due,&o)==PE_OK);
-    CHECK(pe_rte_finish(&staged,&prepared,&w,&o,PE_OK)==PE_OK && o.request.version==2);
-    CHECK(pe_rte_fast_step(&r,&in,&w,&o)==PE_OK && r.cal.status==PE_APPLIED && r.active.version==2);
-    CHECK(in.version==1 && !o.faults && r.calls==staged.calls);
-    CHECK(r.cal.applied_event==3 && r.active.machine.resistance==0.3f && o.request.version==2);
-    CHECK(pe_calibrate(&r,q)==PE_APPLIED && r.active.version==2);
-    CHECK(staged.cal.applied_event==3 && staged.active.machine.resistance==0.3f);
-    CHECK(staged.active.gains.kp.x[0]==2 && staged.counter==r.counter);
-    PeDriveRte scratch = r;
-    PeCalibration edit = {.instance=1,.id=3,.base=2,.authorized=true,.action=PE_DEFAULTS};
-    CHECK(pe_calibrate(&scratch,edit)==PE_IDLE && scratch.cal.pending.machine.resistance==0.1f);
-    CHECK(scratch.cal.pending.gains.kp.x[0]==1 && scratch.active.gains.kp.x[0]==2);
-    edit.id++; edit.action=PE_DISCARD;
-    CHECK(pe_calibrate(&scratch,edit)==PE_IDLE && scratch.cal.pending.machine.resistance==0.3f);
-    edit.id++; edit.action=PE_SAVE;
-    CHECK(pe_calibrate(&scratch,edit)==PE_UNSUPPORTED && scratch.active.version==2);
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    Cfg.e_Mtr = (Enum_Mtr_ID)99;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID && RTE.PWM.is_Inhibited);
+    Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    Struct_Calib Calib = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(Calib_Step(&RTE,Calib)==PE_IDLE && RTE.Active.Mtr.Rs==0.1f);
+    Calib.ID++; Calib.e_Action=PE_APPLY;
+    CHECK(Calib_Step(&RTE,Calib)==PE_READY && RTE.Active.Ver==1);
+    Struct_Drive_RTE Interrupted = RTE;
+    Struct_Drive_In In = Test_Frame(&RTE,3); In.Cmd.is_Enb=false;
+    Struct_Drive_RTE Staged = RTE;
+    Struct_Drive_In Prepared;
+    const Struct_Window_State Window = PC_Window_Build(&In);
+    CHECK(Drive_RTE_Begin(&Staged,&In,&Window,&Out,&Prepared)==PE_OK && Prepared.Ver==2);
+    CHECK(Drive_Ctrl_Step(&Staged.Drive,&Staged.Active,&Prepared,Staged.is_Spd_Due,&Out)==PE_OK);
+    CHECK(Drive_RTE_Finish(&Staged,&Prepared,&Window,&Out,PE_OK)==PE_OK && Out.Req.Ver==2);
+    CHECK(Drive_RTE_Step(&RTE,&In,&Window,&Out)==PE_OK && RTE.Calib.e_Status==PE_APPLIED && RTE.Active.Ver==2);
+    CHECK(In.Ver==1 && !Out.Flt && RTE.Calls==Staged.Calls);
+    CHECK(RTE.Calib.Applied_Evt==3 && RTE.Active.Mtr.Rs==0.3f && Out.Req.Ver==2);
+    CHECK(Calib_Step(&RTE,Calib)==PE_APPLIED && RTE.Active.Ver==2);
+    CHECK(Staged.Calib.Applied_Evt==3 && Staged.Active.Mtr.Rs==0.3f);
+    CHECK(Staged.Active.Gain.Kp.X[0]==2 && Staged.Cnt==RTE.Cnt);
+    Struct_Drive_RTE Scratch = RTE;
+    Struct_Calib Edit = {.Inst=1,.ID=3,.Base=2,.is_Authorized=true,.e_Action=PE_DEFAULTS};
+    CHECK(Calib_Step(&Scratch,Edit)==PE_IDLE && Scratch.Calib.Pending.Mtr.Rs==0.1f);
+    CHECK(Scratch.Calib.Pending.Gain.Kp.X[0]==1 && Scratch.Active.Gain.Kp.X[0]==2);
+    Edit.ID++; Edit.e_Action=PE_DISCARD;
+    CHECK(Calib_Step(&Scratch,Edit)==PE_IDLE && Scratch.Calib.Pending.Mtr.Rs==0.3f);
+    Edit.ID++; Edit.e_Action=PE_SAVE;
+    CHECK(Calib_Step(&Scratch,Edit)==PE_UNSUPPORTED && Scratch.Active.Ver==2);
     for (int i=0;i<3;++i) {
-        edit.id++; edit.action=PE_EDIT;
-        edit.resistance=i==0 ? 0 : (i==1 ? -1 : NAN);
-        CHECK(pe_calibrate(&scratch,edit)==PE_DENIED);
-        edit.id++; edit.action=PE_APPLY;
-        CHECK(pe_calibrate(&scratch,edit)==PE_DENIED && scratch.active.version==2);
+        Edit.ID++; Edit.e_Action=PE_EDIT;
+        Edit.Rs=i==0 ? 0 : (i==1 ? -1 : NAN);
+        CHECK(Calib_Step(&Scratch,Edit)==PE_DENIED);
+        Edit.ID++; Edit.e_Action=PE_APPLY;
+        CHECK(Calib_Step(&Scratch,Edit)==PE_DENIED && Scratch.Active.Ver==2);
     }
     /* 独立初始化的末版夹具，进入事务前已绑定，无拍中写入。 */
-    PeDriveRte last;
-    CHECK(pe_drive_init(&last,&c,1,0,1)==PE_OK);
-    CHECK(AswParam_Build(&c,UINT32_MAX,&last.active));
-    CHECK(CtrlSw_Init(&last.drive,1,&last.active)==PE_OK);
-    for (uint32_t k=0;k<3;++k) CHECK(step(&last,frame(&last,k),&o)==PE_OK);
-    edit.base=UINT32_MAX; edit.id++; edit.action=PE_DISCARD;
-    CHECK(pe_calibrate(&last,edit)==PE_IDLE);
-    edit.id++; edit.action=PE_APPLY;
-    CHECK(pe_calibrate(&last,edit)==PE_DENIED && last.active.version==UINT32_MAX);
-    edit.id++; edit.action=PE_SPEED_RATE; edit.speed_rate=5000;
-    CHECK(pe_calibrate(&last,edit)==PE_DENIED && last.active.version==UINT32_MAX);
-    CHECK(pe_motor_select(&last,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
-    in.trip_mask = 1;
-    CHECK(step(&interrupted,in,&o)==PE_OK && interrupted.cal.status==PE_DENIED);
-    CHECK(interrupted.active.version==1 && interrupted.active.machine.resistance==0.1f);
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,400,false,true)==PE_REJECTED);
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,400,true,true)==PE_OK && !r.acquired);
-    CHECK(NEAR(r.active.machine.inductance.x[0],0.0025) && NEAR(r.active.machine.inductance.x[3],0.002));
+    Struct_Drive_RTE Last;
+    CHECK(Drive_RTE_Init(&Last,&Cfg,1,0,1)==PE_OK);
+    CHECK(ASW_Param_Build(&Cfg,UINT32_MAX,&Last.Active));
+    CHECK(Drive_Ctrl_Init(&Last.Drive,1,&Last.Active)==PE_OK);
+    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&Last,Test_Frame(&Last,k),&Out)==PE_OK);
+    Edit.Base=UINT32_MAX; Edit.ID++; Edit.e_Action=PE_DISCARD;
+    CHECK(Calib_Step(&Last,Edit)==PE_IDLE);
+    Edit.ID++; Edit.e_Action=PE_APPLY;
+    CHECK(Calib_Step(&Last,Edit)==PE_DENIED && Last.Active.Ver==UINT32_MAX);
+    Edit.ID++; Edit.e_Action=PE_SPEED_RATE; Edit.Spd_Rate=5000;
+    CHECK(Calib_Step(&Last,Edit)==PE_DENIED && Last.Active.Ver==UINT32_MAX);
+    CHECK(Mtr_Select(&Last,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
+    In.Trip_Mask = 1;
+    CHECK(Test_Step(&Interrupted,In,&Out)==PE_OK && Interrupted.Calib.e_Status==PE_DENIED);
+    CHECK(Interrupted.Active.Ver==1 && Interrupted.Active.Mtr.Rs==0.1f);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,400,false,true)==PE_REJECTED);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,400,true,true)==PE_OK && !RTE.is_Acquired);
+    CHECK(NEAR(RTE.Active.Mtr.Inductance.X[0],0.0025) && NEAR(RTE.Active.Mtr.Inductance.X[3],0.002));
     for (uint32_t k=4;k<7;++k) {
-        in=frame(&r,k); in.command.enable=false;
-        CHECK(step(&r,in,&o)==PE_OK && !o.request.valid);
+        In=Test_Frame(&RTE,k); In.Cmd.is_Enb=false;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Req.is_Valid);
     }
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_01,700,true,true)==PE_OK);
-    CHECK(r.active.machine.resistance==0.1f && r.active.version==4);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_01,700,true,true)==PE_OK);
+    CHECK(RTE.Active.Mtr.Rs==0.1f && RTE.Active.Ver==4);
     /* 已清锁后换机，保留首因对，清本轮桥别和接管历史。 */
     for (uint32_t k=7;k<=14;++k) {
-        in=frame(&r,k);
-        in.command.enable=k==10;
-        in.trip_mask=k==10 ? 2 : 0;
-        in.command.reset=in.reset_authorized=k==12;
-        CHECK(step(&r,in,&o)==PE_OK);
+        In=Test_Frame(&RTE,k);
+        In.Cmd.is_Enb=k==10;
+        In.Trip_Mask=k==10 ? 2 : 0;
+        In.Cmd.is_Rst=In.is_Rst_Authorized=k==12;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK);
     }
-    CHECK(r.drive.mode==PE_STANDBY && r.drive.trip_bridge==2 && r.counter && r.acquired);
-    const uint32_t calls=r.calls;
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,1500,true,true)==PE_OK);
-    CHECK(!r.counter && !r.acquired && !r.speed_due && r.start_us==1500 && r.calls==calls);
-    CHECK(r.drive.first_event==10 && r.drive.first_cause==PE_F_TRIP && !r.drive.trip_bridge);
-    CHECK(!r.drive.motion.started && CtrlSw_ParamValid(&r.drive,&r.active));
-    CHECK(r.cal.pending.version==r.active.version && r.active.version==5);
-    CHECK(!cal_edges());
+    CHECK(RTE.Drive.e_Mode==PE_STANDBY && RTE.Drive.Trip_Bridge_Mask==2 && RTE.Cnt && RTE.is_Acquired);
+    const uint32_t Calls=RTE.Calls;
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,1500,true,true)==PE_OK);
+    CHECK(!RTE.Cnt && !RTE.is_Acquired && !RTE.is_Spd_Due && RTE.Start_Time==1500 && RTE.Calls==Calls);
+    CHECK(RTE.Drive.First_Evt==10 && RTE.Drive.First_Cause==PE_F_TRIP && !RTE.Drive.Trip_Bridge_Mask);
+    CHECK(!RTE.Drive.Motion.is_Started && Drive_Ctrl_Param_Valid(&RTE.Drive,&RTE.Active));
+    CHECK(RTE.Calib.Pending.Ver==RTE.Active.Ver && RTE.Active.Ver==5);
+    CHECK(!Test_Calib_Edges());
     return 0;
 }
 
 /* 用有效旧请求和非零诊断预填输出，检查各独立入口和提前返回。 */
-static const PeDriveOutput stale = {
-    .request = {.gate=PE_GATE_PWM, .valid=true, .permit=true, .duty={{1,2,3,4,5,6}}},
-    .command = {.valid=true, .event=99}, .loop_called=true, .speed_called=true,
-    .faults=PE_F_BUS, .limited=true, .modulation.limiting=3
+static const Struct_Drive_Out Stale = {
+    .Req = {.e_Gate=PE_GATE_PWM, .is_Valid=true, .is_Permit=true, .Duty={{1,2,3,4,5,6}}},
+    .Cmd = {.is_Valid=true, .Evt=99}, .is_Loop_Called=true, .is_Spd_Called=true,
+    .Flt=PE_F_BUS, .is_Limited=true, .Mod.Lim_Mask=3
 };
 
-static bool cleared(const PeDriveOutput *o)
+static bool Test_Cleared(const Struct_Drive_Out *Out)
 {
-    for (int i=0; i<6; ++i) if (o->request.duty.x[i]!=0) return false;
-    return !o->request.valid && !o->request.permit && o->request.gate==PE_GATE_OFF &&
-           !o->command.valid && !o->command.event && !o->loop_called && !o->speed_called &&
-           !o->limited && !o->modulation.limiting;
+    for (int i=0; i<6; ++i) if (Out->Req.Duty.X[i]!=0) return false;
+    return !Out->Req.is_Valid && !Out->Req.is_Permit && Out->Req.e_Gate==PE_GATE_OFF &&
+           !Out->Cmd.is_Valid && !Out->Cmd.Evt && !Out->is_Loop_Called && !Out->is_Spd_Called &&
+           !Out->is_Limited && !Out->Mod.Lim_Mask;
 }
 
-static int snapshot(void)
+static int Test_Snapshot(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o = stale;
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    PeDriveInput in = frame(&r,0), prepared = {.event=77};
-    PeWindowState w = pe_pc_window(&in);
-    in.present = false;
-    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_WAIT);
-    CHECK(o.waiting && cleared(&o) && !o.faults && prepared.event==77 && !r.calls);
-    o = stale;
-    CHECK(CtrlSw_Exec(&r.drive,&r.active,NULL,false,&o)==PE_INVALID && cleared(&o) && !o.faults);
-    CHECK(!startup(&r,&o,1));
-    o = stale;
-    CHECK(step(&r,frame(&r,3),&o)==PE_DUPLICATE && cleared(&o) && !o.faults && r.calls==4);
-    in = frame(&r,4);
-    w = pe_pc_window(&in);
-    PeDriveRte bad = r;
-    o = stale;
-    CHECK(pe_rte_begin(&bad,&in,&w,&o,NULL)==PE_INVALID && cleared(&o) && !o.faults && bad.pwm.inhibited);
-    bad = r;
-    CHECK(pe_rte_fast_step(&bad,&in,&w,NULL)==PE_INVALID && !bad.drive.latched);
-    CHECK(!bad.drive.first_cause && bad.pwm.inhibited);
-    bad = r;
-    in.reset_authorized = true;
-    w.faults = PE_F_TRIP;
-    CHECK(pe_rte_begin(&bad,&in,&w,&o,&prepared)==PE_OK && !prepared.reset_authorized);
-    CHECK(in.reset_authorized && bad.drive.latched==PE_F_TRIP);
-    PeDriveRte no_ramp=r;
-    no_ramp.drive.control.published=false;
-    no_ramp.drive.control.speed.torque_ramp=2;
-    PeDriveInput off=frame(&no_ramp,4);
-    off.command.enable=false;
-    CHECK(step(&no_ramp,off,&o)==PE_OK && !o.faults && o.mode==PE_STANDBY);
-    CHECK(!no_ramp.drive.control.speed.torque_ramp && !o.request.permit && !o.loop_called);
-    bad = r;
-    CHECK(pe_rte_fast_step(&bad,&in,&w,&o)==PE_OK && in.reset_authorized);
-    CHECK(o.faults==PE_F_TRIP && !o.request.valid);
-    bad = r;
-    w.faults = 0;
-    in.version++;
-    CHECK(pe_rte_begin(&bad,&in,&w,&o,&prepared)==PE_OK && prepared.version==in.version);
-    CHECK(bad.drive.latched==PE_F_COMMAND && !prepared.reset_authorized);
-    in = frame(&r,4);
-    o = stale;
-    w.available_mask = 0;
-    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK && cleared(&o) && !o.faults);
-    in.command.target = 0;
-    CHECK(prepared.command.target==1.2f && prepared.event==4);
-    o = stale;
-    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
-    CHECK(!o.faults && o.request.valid && o.loop_called && !o.speed_called);
-    CHECK(NEAR(o.command.point.current.x[1],2));
-    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK);
-    CHECK(o.mode==PE_RUN && !o.faults && r.pwm.inhibited);
-    CHECK(o.request.valid && o.request.event==4 && !r.drive.first_cause);
-    for (int i=0; i<PE_AXES; ++i) CHECK(r.drive.control.current.integral.x[i]==o.control.next.x[i]);
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out = Stale;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    Struct_Drive_In In = Test_Frame(&RTE,0), Prepared = {.Evt=77};
+    Struct_Window_State Window = PC_Window_Build(&In);
+    In.is_Present = false;
+    CHECK(Drive_RTE_Begin(&RTE,&In,&Window,&Out,&Prepared)==PE_WAIT);
+    CHECK(Out.is_Waiting && Test_Cleared(&Out) && !Out.Flt && Prepared.Evt==77 && !RTE.Calls);
+    Out = Stale;
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,NULL,false,&Out)==PE_INVALID && Test_Cleared(&Out) && !Out.Flt);
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    Out = Stale;
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,3),&Out)==PE_DUPLICATE && Test_Cleared(&Out) && !Out.Flt && RTE.Calls==4);
+    In = Test_Frame(&RTE,4);
+    Window = PC_Window_Build(&In);
+    Struct_Drive_RTE Bad = RTE;
+    Out = Stale;
+    CHECK(Drive_RTE_Begin(&Bad,&In,&Window,&Out,NULL)==PE_INVALID && Test_Cleared(&Out) && !Out.Flt && Bad.PWM.is_Inhibited);
+    Bad = RTE;
+    CHECK(Drive_RTE_Step(&Bad,&In,&Window,NULL)==PE_INVALID && !Bad.Drive.Flt_Latched);
+    CHECK(!Bad.Drive.First_Cause && Bad.PWM.is_Inhibited);
+    Bad = RTE;
+    In.is_Rst_Authorized = true;
+    Window.Flt = PE_F_TRIP;
+    CHECK(Drive_RTE_Begin(&Bad,&In,&Window,&Out,&Prepared)==PE_OK && !Prepared.is_Rst_Authorized);
+    CHECK(In.is_Rst_Authorized && Bad.Drive.Flt_Latched==PE_F_TRIP);
+    Struct_Drive_RTE No_Ramp=RTE;
+    No_Ramp.Drive.Ctrl.is_Published=false;
+    No_Ramp.Drive.Ctrl.Spd.Trq_Ramp=2;
+    Struct_Drive_In Off=Test_Frame(&No_Ramp,4);
+    Off.Cmd.is_Enb=false;
+    CHECK(Test_Step(&No_Ramp,Off,&Out)==PE_OK && !Out.Flt && Out.e_Mode==PE_STANDBY);
+    CHECK(!No_Ramp.Drive.Ctrl.Spd.Trq_Ramp && !Out.Req.is_Permit && !Out.is_Loop_Called);
+    Bad = RTE;
+    CHECK(Drive_RTE_Step(&Bad,&In,&Window,&Out)==PE_OK && In.is_Rst_Authorized);
+    CHECK(Out.Flt==PE_F_TRIP && !Out.Req.is_Valid);
+    Bad = RTE;
+    Window.Flt = 0;
+    In.Ver++;
+    CHECK(Drive_RTE_Begin(&Bad,&In,&Window,&Out,&Prepared)==PE_OK && Prepared.Ver==In.Ver);
+    CHECK(Bad.Drive.Flt_Latched==PE_F_COMMAND && !Prepared.is_Rst_Authorized);
+    In = Test_Frame(&RTE,4);
+    Out = Stale;
+    Window.Available_Mask = 0;
+    CHECK(Drive_RTE_Begin(&RTE,&In,&Window,&Out,&Prepared)==PE_OK && Test_Cleared(&Out) && !Out.Flt);
+    In.Cmd.Target = 0;
+    CHECK(Prepared.Cmd.Target==1.2f && Prepared.Evt==4);
+    Out = Stale;
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&Prepared,RTE.is_Spd_Due,&Out)==PE_OK);
+    CHECK(!Out.Flt && Out.Req.is_Valid && Out.is_Loop_Called && !Out.is_Spd_Called);
+    CHECK(NEAR(Out.Cmd.Point.Cur.X[1],2));
+    CHECK(Drive_RTE_Finish(&RTE,&Prepared,&Window,&Out,PE_OK)==PE_OK);
+    CHECK(Out.e_Mode==PE_RUN && !Out.Flt && RTE.PWM.is_Inhibited);
+    CHECK(Out.Req.is_Valid && Out.Req.Evt==4 && !RTE.Drive.First_Cause);
+    for (int i=0; i<PE_AXES; ++i) CHECK(RTE.Drive.Ctrl.Cur.Integral.X[i]==Out.Ctrl.Next.X[i]);
     /* 本拍仅禁止普通 PWM，已提交的积分保留。 */
-    CHECK(step(&r,frame(&r,5),&o)==PE_OK && o.request.valid && !r.pwm.inhibited);
-    CHECK(NEAR(o.control.voltage.x[1],2.2));
-    PeSpeed speed_state = {0};
-    PeMotion motion = {.ready=true};
-    o = stale;
-    in.command.source = PE_DIRECT;
-    in.command.direct_authorized = true;
-    in.command.direct = (PeDq){0,2};
-    in.command.torque = (PeRange){-1,1};
-    CHECK(!CurCmdGen_Exec(&r.active,&in,motion,&speed_state,&o.command));
-    CHECK(!o.command.valid && !o.command.event && !o.command.point.estimate);
-    CHECK(r.active.config.search.torque.high==c.search.torque.high);
-    in = frame(&r,6);
-    in.command.enable = false;
-    CHECK(step(&r,in,&o)==PE_OK && !o.faults && o.mode==PE_STANDBY);
-    CHECK(!o.loop_called && !o.command.valid && !r.drive.control.current.previous && r.pwm.inhibited);
-    for (int i=0;i<PE_AXES;++i) CHECK(r.drive.control.current.integral.x[i]==0);
-    CHECK(o.request.gate==PE_GATE_OFF && !o.request.permit && !o.request.valid);
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,5),&Out)==PE_OK && Out.Req.is_Valid && !RTE.PWM.is_Inhibited);
+    CHECK(NEAR(Out.Ctrl.Volt.X[1],2.2));
+    Struct_Spd_State Spd_State = {0};
+    Struct_Motion Motion = {.is_Ready=true};
+    Out = Stale;
+    In.Cmd.e_Src = PE_DIRECT;
+    In.Cmd.is_Direct_Authorized = true;
+    In.Cmd.Direct = (Struct_Dq){0,2};
+    In.Cmd.Trq = (Struct_Range){-1,1};
+    CHECK(!Cur_Cmd_Step(&RTE.Active,&In,Motion,&Spd_State,&Out.Cmd));
+    CHECK(!Out.Cmd.is_Valid && !Out.Cmd.Evt && !Out.Cmd.Point.Est);
+    CHECK(RTE.Active.Cfg.Search.Trq.High==Cfg.Search.Trq.High);
+    In = Test_Frame(&RTE,6);
+    In.Cmd.is_Enb = false;
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt && Out.e_Mode==PE_STANDBY);
+    CHECK(!Out.is_Loop_Called && !Out.Cmd.is_Valid && !RTE.Drive.Ctrl.Cur.is_Pre && RTE.PWM.is_Inhibited);
+    for (int i=0;i<PE_AXES;++i) CHECK(RTE.Drive.Ctrl.Cur.Integral.X[i]==0);
+    CHECK(Out.Req.e_Gate==PE_GATE_OFF && !Out.Req.is_Permit && !Out.Req.is_Valid);
     return 0;
 }
 
 /* A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。 */
-static int isolation(void)
+static int Test_Isolation(void)
 {
-    const PeDriveConfig c = ProductConfig_Default();
-    PeDriveRte a, b, solo;
-    PeDriveOutput x, y, expected;
-    CHECK(pe_drive_init(&a,&c,11,0,1)==PE_OK);
-    CHECK(pe_drive_init(&b,&c,22,0,1)==PE_OK);
-    solo = b;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_RTE RTE_A, RTE_B, Solo;
+    Struct_Drive_Out Out_X, Out_Y, Expected;
+    CHECK(Drive_RTE_Init(&RTE_A,&Cfg,11,0,1)==PE_OK);
+    CHECK(Drive_RTE_Init(&RTE_B,&Cfg,22,0,1)==PE_OK);
+    Solo = RTE_B;
     for (uint32_t k=0; k<=20; ++k) {
-        PeDriveInput ia = frame(&a,k), ib = frame(&b,k);
-        ib.command.source = PE_SPEED;
-        ib.command.target = 10;
-        if (k==4) ia.trip_mask = 1;
+        Struct_Drive_In Cur_A = Test_Frame(&RTE_A,k), Cur_B = Test_Frame(&RTE_B,k);
+        Cur_B.Cmd.e_Src = PE_SPEED;
+        Cur_B.Cmd.Target = 10;
+        if (k==4) Cur_A.Trip_Mask = 1;
         if (k>=5 && k<=8) {
-            ia.command.enable = false;
-            ia.reset_authorized = true;
-            ia.command.reset = k==7;
+            Cur_A.Cmd.is_Enb = false;
+            Cur_A.is_Rst_Authorized = true;
+            Cur_A.Cmd.is_Rst = k==7;
         }
-        x = y = stale;
-        CHECK(step(&solo,ib,&expected)==PE_OK);
-        CHECK(step(&a,ia,&x)==PE_OK && step(&b,ib,&y)==PE_OK);
-        if (k==4) CHECK(x.faults==PE_F_TRIP && !x.request.valid);
-        if (k==7) CHECK(x.mode==PE_INIT && !a.drive.latched && a.drive.first_cause==PE_F_TRIP);
-        CHECK(!y.faults && !b.drive.first_cause && y.request.instance==22 && x.request.instance==11);
-        CHECK(y.speed_called==(k==9 || k==19) && y.request.valid==(k>=9));
-        if (y.speed_called) CHECK(y.command.origin==k && y.command.torque_read==b.drive.control.speed.torque);
-        CHECK(!memcmp(b.pwm.compare,solo.pwm.compare,sizeof b.pwm.compare));
-        CHECK(b.calls==k+1 && b.counter==solo.counter && b.pwm.inhibited==solo.pwm.inhibited);
-        for (int i=0; i<6; ++i) CHECK(y.request.duty.x[i]==expected.request.duty.x[i]);
+        Out_X = Out_Y = Stale;
+        CHECK(Test_Step(&Solo,Cur_B,&Expected)==PE_OK);
+        CHECK(Test_Step(&RTE_A,Cur_A,&Out_X)==PE_OK && Test_Step(&RTE_B,Cur_B,&Out_Y)==PE_OK);
+        if (k==4) CHECK(Out_X.Flt==PE_F_TRIP && !Out_X.Req.is_Valid);
+        if (k==7) CHECK(Out_X.e_Mode==PE_INIT && !RTE_A.Drive.Flt_Latched && RTE_A.Drive.First_Cause==PE_F_TRIP);
+        CHECK(!Out_Y.Flt && !RTE_B.Drive.First_Cause && Out_Y.Req.Inst==22 && Out_X.Req.Inst==11);
+        CHECK(Out_Y.is_Spd_Called==(k==9 || k==19) && Out_Y.Req.is_Valid==(k>=9));
+        if (Out_Y.is_Spd_Called) CHECK(Out_Y.Cmd.Origin==k && Out_Y.Cmd.Trq_Read==RTE_B.Drive.Ctrl.Spd.Trq);
+        CHECK(!memcmp(RTE_B.PWM.Cmp,Solo.PWM.Cmp,sizeof RTE_B.PWM.Cmp));
+        CHECK(RTE_B.Calls==k+1 && RTE_B.Cnt==Solo.Cnt && RTE_B.PWM.is_Inhibited==Solo.PWM.is_Inhibited);
+        for (int i=0; i<6; ++i) CHECK(Out_Y.Req.Duty.X[i]==Expected.Req.Duty.X[i]);
         for (int i=0; i<PE_AXES; ++i)
-            CHECK(b.drive.control.current.integral.x[i]==solo.drive.control.current.integral.x[i]);
+            CHECK(RTE_B.Drive.Ctrl.Cur.Integral.X[i]==Solo.Drive.Ctrl.Cur.Integral.X[i]);
     }
     return 0;
 }
 
 /* 每次从同一有效组出发，失败时保留原先发布的派生组。 */
-static int config_edges(void)
+static int Test_Cfg_Edge(void)
 {
-    PeDriveConfig cfg=ProductConfig_Default();
-    PeDriveParam active;
-    PeDriveRte rte;
-    CHECK(AswParam_Build(&cfg,7,&active));
-    CHECK(!AswParam_Build(NULL,8,&active) && !AswParam_Build(&cfg,8,NULL));
-    CHECK(!AswParam_Build(&cfg,0,&active) && active.version==7);
-    CHECK(pe_drive_init(NULL,&cfg,1,0,1)==PE_INVALID);
-    CHECK(pe_drive_init(&rte,&cfg,1,0,0)==PE_INVALID && !rte.initialized && rte.pwm.inhibited);
-    const MtrParam_t *first=MtrParam_Find(MTR_DTPPMSM_01);
-    PeMachine saved=active.machine;
-    CHECK(!MtrParam_Convert(first,NULL));
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_Param Active;
+    Struct_Drive_RTE RTE;
+    CHECK(ASW_Param_Build(&Cfg,7,&Active));
+    CHECK(!ASW_Param_Build(NULL,8,&Active) && !ASW_Param_Build(&Cfg,8,NULL));
+    CHECK(!ASW_Param_Build(&Cfg,0,&Active) && Active.Ver==7);
+    CHECK(Drive_RTE_Init(NULL,&Cfg,1,0,1)==PE_INVALID);
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,0)==PE_INVALID && !RTE.is_Init && RTE.PWM.is_Inhibited);
+    const Struct_Mtr_Param *First=Mtr_Param_Find(MTR_DTPPMSM_01);
+    Struct_Mtr Saved=Active.Mtr;
+    CHECK(!Mtr_Param_Convert(First,NULL));
     for (int i=0;i<11;++i) {
-        MtrParam_t m=*first;
+        Struct_Mtr_Param Record=*First;
         switch (i) {
-        case 0: m.version=0; break;
-        case 1: m.name=NULL; break;
-        case 2: m.id=MTR_NONE; break;
-        case 3: m.shift=0; break;
-        case 4: m.inertia=NAN; break;
-        case 5: m.inertia=0; break;
-        case 6: m.basis=(MtrBasis_t)9; break;
-        case 7: m.self_d=1; break;
-        case 8: m.self_q=1; break;
-        case 9: m.mutual_d=1; break;
-        default: m=*MtrParam_Find(MTR_DTPPMSM_02); m.self_d=m.mutual_d; break;
+        case 0: Record.Ver=0; break;
+        case 1: Record.Name=NULL; break;
+        case 2: Record.e_ID=MTR_NONE; break;
+        case 3: Record.Shift=0; break;
+        case 4: Record.J=NAN; break;
+        case 5: Record.J=0; break;
+        case 6: Record.e_Basis=(Enum_Mtr_Basis)9; break;
+        case 7: Record.Self_Dx=1; break;
+        case 8: Record.Self_Qx=1; break;
+        case 9: Record.Mutual_Dx=1; break;
+        default: Record=*Mtr_Param_Find(MTR_DTPPMSM_02); Record.Self_Dx=Record.Mutual_Dx; break;
         }
-        CHECK(!MtrParam_Convert(&m,&saved) && saved.pairs==active.machine.pairs);
+        CHECK(!Mtr_Param_Convert(&Record,&Saved) && Saved.Np==Active.Mtr.Np);
     }
-    for (int n=0;n<33;++n) {
-        PeDriveConfig bad=cfg;
-        switch (n) {
-        case 0: bad.timeout_us=bad.period_us; break;
-        case 1: bad.speed_div=0; break;
-        case 2: bad.startup_timeout_us=bad.period_us; break;
-        case 3: bad.speed_phase=bad.speed_div; break;
-        case 4: bad.command_us=bad.period_us*bad.speed_div-1; break;
-        case 5: bad.prediction_us=0; break;
-        case 6: bad.skew_us=bad.prediction_us+1; break;
-        case 7: bad.zero=129*PE_TAU_F; break;
-        case 8: bad.max_step=0; break;
-        case 9: bad.max_step=PE_PI_F; break;
-        case 10: bad.speed_rate=0; break;
-        case 11: bad.rpm_max=0; break;
-        case 12: bad.voltage_max=0; break;
-        case 13: case 14: bad.speed_kp=n==13?NAN:-1; break;
-        case 15: case 16: bad.speed_ki=n==15?NAN:-1; break;
-        case 17: case 18: bad.torque_rate=n==17?NAN:-1; break;
-        case 19: bad.release=0; break;
-        case 20: bad.release=bad.sustained; break;
-        case 21: bad.instant=bad.sustained; break;
-        case 22: bad.instant=INFINITY; break;
-        case 23: bad.bootstrap=true; bad.charge_us=0; break;
-        case 24: bad.bootstrap=true; bad.exit_us=0; break;
-        case 25: bad.bootstrap=true; bad.charge_us=bad.total_us; break;
-        case 26: bad.bridge[0].peak=bad.sustained; break;
-        case 27: bad.bridge[1].peak=2e18f; bad.sustained=3e18f; bad.instant=4e18f; break;
-        case 28: bad.search.min_factor=0.7f; break;
-        case 29: bad.speed_tau=FLT_MAX; break;
+    for (int N=0;N<33;++N) {
+        Struct_Drive_Cfg Bad=Cfg;
+        switch (N) {
+        case 0: Bad.Timeout=Bad.Period; break;
+        case 1: Bad.Spd_Div=0; break;
+        case 2: Bad.Startup_Timeout=Bad.Period; break;
+        case 3: Bad.Spd_Phase=Bad.Spd_Div; break;
+        case 4: Bad.Cmd_Time=Bad.Period*Bad.Spd_Div-1; break;
+        case 5: Bad.Pred_Time=0; break;
+        case 6: Bad.Skew_Time=Bad.Pred_Time+1; break;
+        case 7: Bad.Zero=129*PE_TAU_F; break;
+        case 8: Bad.Max_Step=0; break;
+        case 9: Bad.Max_Step=PE_PI_F; break;
+        case 10: Bad.Spd_Rate=0; break;
+        case 11: Bad.Spd_Max=0; break;
+        case 12: Bad.Volt_Max=0; break;
+        case 13: case 14: Bad.Spd_Kp=N==13?NAN:-1; break;
+        case 15: case 16: Bad.Spd_Ki=N==15?NAN:-1; break;
+        case 17: case 18: Bad.Trq_Rate=N==17?NAN:-1; break;
+        case 19: Bad.Release=0; break;
+        case 20: Bad.Release=Bad.Sustained; break;
+        case 21: Bad.Instant=Bad.Sustained; break;
+        case 22: Bad.Instant=INFINITY; break;
+        case 23: Bad.is_Bootstrap=true; Bad.Charge_Time=0; break;
+        case 24: Bad.is_Bootstrap=true; Bad.Exit_Time=0; break;
+        case 25: Bad.is_Bootstrap=true; Bad.Charge_Time=Bad.Total_Time; break;
+        case 26: Bad.Bridge[0].Peak=Bad.Sustained; break;
+        case 27: Bad.Bridge[1].Peak=2e18f; Bad.Sustained=3e18f; Bad.Instant=4e18f; break;
+        case 28: Bad.Search.Min_Factor=0.7f; break;
+        case 29: Bad.Spd_Tau=FLT_MAX; break;
         case 30: case 31: case 32:
-            bad.period_us=2000000; bad.command_us=20000000; bad.timeout_us=3000000;
-            if (n==30) bad.speed_ki=FLT_MAX;
-            if (n==31) bad.torque_rate=FLT_MAX;
-            if (n==32) bad.ki.x[1]=FLT_MAX;
+            Bad.Period=2000000; Bad.Cmd_Time=20000000; Bad.Timeout=3000000;
+            if (N==30) Bad.Spd_Ki=FLT_MAX;
+            if (N==31) Bad.Trq_Rate=FLT_MAX;
+            if (N==32) Bad.Ki.X[1]=FLT_MAX;
             break;
         }
-        CHECK(!AswParam_Build(&bad,8,&active) && active.version==7 && active.derived_version==7);
+        CHECK(!ASW_Param_Build(&Bad,8,&Active) && Active.Ver==7 && Active.Derived_Ver==7);
     }
     for (int i=0;i<PE_AXES;++i) {
-        PeDriveConfig bad=cfg;
-        bad.kp.x[i]=-1;
-        CHECK(!AswParam_Build(&bad,8,&active));
-        bad=cfg; bad.ki.x[i]=-1;
-        CHECK(!AswParam_Build(&bad,8,&active) && active.version==7);
+        Struct_Drive_Cfg Bad=Cfg;
+        Bad.Kp.X[i]=-1;
+        CHECK(!ASW_Param_Build(&Bad,8,&Active));
+        Bad=Cfg; Bad.Ki.X[i]=-1;
+        CHECK(!ASW_Param_Build(&Bad,8,&Active) && Active.Ver==7);
     }
-    cfg.bridge[0].peak=2; cfg.period_us=1;
-    CHECK(AswParam_Build(&cfg,9,&active) && active.sample_s==0 && active.base.peak==2);
+    Cfg.Bridge[0].Peak=2; Cfg.Period=1;
+    CHECK(ASW_Param_Build(&Cfg,9,&Active) && Active.Sample_Time==0 && Active.Base.Peak==2);
     return 0;
 }
-static int qualification(void)
+static int Test_Qualification(void)
 {
-    PeDriveConfig c = ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    PeDriveParam p;
-    CHECK(AswParam_Build(&c,7,&p) && p.derived_version==7);
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    Struct_Drive_Param Param;
+    CHECK(ASW_Param_Build(&Cfg,7,&Param) && Param.Derived_Ver==7);
     /* 两种参数基准的映射及拒绝混填。 */
-    CHECK(!MtrParam_Find(MTR_NONE));
-    const MtrParam_t *second=MtrParam_Find(MTR_DTPPMSM_02);
-    PeMachine m;
-    CHECK(second && MtrParam_Convert(second,&m) && m.pairs==5);
-    const double modal[4]={0.0025,0.004,0.0015,0.002};
-    for (int i=0;i<4;++i) CHECK(NEAR(m.inductance.x[i],modal[i]));
-    MtrParam_t mixed=*second;
-    mixed.modal.x[3]=1;
-    CHECK(!MtrParam_Convert(&mixed,&m) && NEAR(m.inductance.x[3],0.002));
-    mixed=*MtrParam_Find(MTR_DTPPMSM_01);
-    mixed.mutual_q=0.002f;
-    CHECK(!MtrParam_Convert(&mixed,&m) && m.pairs==5);
-    CHECK(NEAR(p.base.first_factor,0.6) && p.base.peak==3);
-    CHECK(p.base.duty[1].mid==0.5f && p.base.duty[0].width==c.bridge[0].duty.high-c.bridge[0].duty.low);
-    PeDriveConfig odd=c;
-    odd.period_us=101;
-    PeDriveParam offsets;
-    CHECK(AswParam_Build(&odd,1,&offsets));
-    CHECK(offsets.sample_s==-50*1e-6f && offsets.center_s==151*1e-6f);
-    CHECK(fabsf(p.alpha-0.39346934f)<1e-6f);
-    c.speed_tau=100e-6f/18.0f;
-    CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
-    c.speed_tau=1e-6f;
-    CHECK(AswParam_Build(&c,7,&p) && p.alpha==1.0f);
-    c.speed_tau=0;
-    CHECK(!AswParam_Build(&c,8,&p) && p.version==7);
+    CHECK(!Mtr_Param_Find(MTR_NONE));
+    const Struct_Mtr_Param *Second=Mtr_Param_Find(MTR_DTPPMSM_02);
+    Struct_Mtr Mtr;
+    CHECK(Second && Mtr_Param_Convert(Second,&Mtr) && Mtr.Np==5);
+    const double Modal[4]={0.0025,0.004,0.0015,0.002};
+    for (int i=0;i<4;++i) CHECK(NEAR(Mtr.Inductance.X[i],Modal[i]));
+    Struct_Mtr_Param Mixed=*Second;
+    Mixed.Modal.X[3]=1;
+    CHECK(!Mtr_Param_Convert(&Mixed,&Mtr) && NEAR(Mtr.Inductance.X[3],0.002));
+    Mixed=*Mtr_Param_Find(MTR_DTPPMSM_01);
+    Mixed.Mutual_Qx=0.002f;
+    CHECK(!Mtr_Param_Convert(&Mixed,&Mtr) && Mtr.Np==5);
+    CHECK(NEAR(Param.Base.First_Factor,0.6) && Param.Base.Peak==3);
+    CHECK(Param.Base.Duty[1].Mid==0.5f && Param.Base.Duty[0].Width==Cfg.Bridge[0].Duty.High-Cfg.Bridge[0].Duty.Low);
+    Struct_Drive_Cfg Odd=Cfg;
+    Odd.Period=101;
+    Struct_Drive_Param Offs;
+    CHECK(ASW_Param_Build(&Odd,1,&Offs));
+    CHECK(Offs.Sample_Time==-50*1e-6f && Offs.Center_Time==151*1e-6f);
+    CHECK(fabsf(Param.Spd_Fil_Coff-0.39346934f)<1e-6f);
+    Cfg.Spd_Tau=100e-6f/18.0f;
+    CHECK(ASW_Param_Build(&Cfg,7,&Param) && Param.Spd_Fil_Coff==1.0f);
+    Cfg.Spd_Tau=1e-6f;
+    CHECK(ASW_Param_Build(&Cfg,7,&Param) && Param.Spd_Fil_Coff==1.0f);
+    Cfg.Spd_Tau=0;
+    CHECK(!ASW_Param_Build(&Cfg,8,&Param) && Param.Ver==7);
     /* 9 V 乘单精度根号三倒数。静态构建不依赖实测，运行时扣除预留后须严格为正。 */
-    c=ProductConfig_Default();
-    const float volts[2]={48,9};
-    c.bridge[1].duty=(PeRange){0,1};
-    c.bridge[1].reserve=5.1961522102355957f;
-    PePoint point;
-    CHECK(AswParam_Build(&c,8,&p) && p.version==8);
-    CHECK(!pe_current_command(&p.machine,&c.search,c.bridge,volts,0,0,0,NULL,&point));
-    c.bridge[1].reserve=nextafterf(c.bridge[1].reserve,0.0f);
-    CHECK(AswParam_Build(&c,7,&p));
-    CHECK(pe_current_command(&p.machine,&c.search,c.bridge,volts,0,0,0,NULL,&point));
-    c=ProductConfig_Default();
-    c.bridge[1].duty = (PeRange){0.6f,0.5f};
-    CHECK(!AswParam_Build(&c,8,&p) && p.version==7 && p.derived_version==7);
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_INVALID && (r.drive.latched&PE_F_CONFIG));
-    CHECK(!r.initialized && !r.drive.param.valid && r.pwm.inhibited);
-    c = ProductConfig_Default();
-    c.search.count = 2;
-    c.search.points[1] = NAN;
-    CHECK(!AswParam_Build(&c,8,&p));
-    c = ProductConfig_Default();
-    c.period_us = 2000000;
-    c.timeout_us = 6000000;
-    c.command_us = 30000000;
-    c.speed_rate = FLT_MAX;
-    CHECK(!AswParam_Build(&c,8,&p));
-    c = ProductConfig_Default();
-    c.ki.x[3] = INFINITY;
-    CHECK(!AswParam_Build(&c,8,&p));
-    c = ProductConfig_Default();
-    CHECK(pe_drive_init(&r,&c,0,0,1)==PE_INVALID && !r.initialized);
-    CHECK(r.pwm.inhibited && r.drive.latched==PE_F_CONFIG);
-    CHECK(!startup(&r,&o,1));
-    CHECK(step(&r,frame(&r,4),&o)==PE_OK && !r.pwm.inhibited);
-    CHECK(!CtrlSw_ParamValid(NULL,&p) && !CtrlSw_ParamValid(&r.drive,NULL));
-    CHECK(CtrlSw_Init(NULL,1,&p)==PE_INVALID);
+    Cfg=Product_Cfg_Default();
+    const float Volt[2]={48,9};
+    Cfg.Bridge[1].Duty=(Struct_Range){0,1};
+    Cfg.Bridge[1].Reserve=5.1961522102355957f;
+    Struct_Cur_Point Point;
+    CHECK(ASW_Param_Build(&Cfg,8,&Param) && Param.Ver==8);
+    CHECK(!Cur_Cmd_Gen_Step(&Param.Mtr,&Cfg.Search,Cfg.Bridge,Volt,0,0,0,NULL,&Point));
+    Cfg.Bridge[1].Reserve=nextafterf(Cfg.Bridge[1].Reserve,0.0f);
+    CHECK(ASW_Param_Build(&Cfg,7,&Param));
+    CHECK(Cur_Cmd_Gen_Step(&Param.Mtr,&Cfg.Search,Cfg.Bridge,Volt,0,0,0,NULL,&Point));
+    Cfg=Product_Cfg_Default();
+    Cfg.Bridge[1].Duty = (Struct_Range){0.6f,0.5f};
+    CHECK(!ASW_Param_Build(&Cfg,8,&Param) && Param.Ver==7 && Param.Derived_Ver==7);
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID && (RTE.Drive.Flt_Latched&PE_F_CONFIG));
+    CHECK(!RTE.is_Init && !RTE.Drive.Param.is_Valid && RTE.PWM.is_Inhibited);
+    Cfg = Product_Cfg_Default();
+    Cfg.Search.Cnt = 2;
+    Cfg.Search.Points[1] = NAN;
+    CHECK(!ASW_Param_Build(&Cfg,8,&Param));
+    Cfg = Product_Cfg_Default();
+    Cfg.Period = 2000000;
+    Cfg.Timeout = 6000000;
+    Cfg.Cmd_Time = 30000000;
+    Cfg.Spd_Rate = FLT_MAX;
+    CHECK(!ASW_Param_Build(&Cfg,8,&Param));
+    Cfg = Product_Cfg_Default();
+    Cfg.Ki.X[3] = INFINITY;
+    CHECK(!ASW_Param_Build(&Cfg,8,&Param));
+    Cfg = Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,0,0,1)==PE_INVALID && !RTE.is_Init);
+    CHECK(RTE.PWM.is_Inhibited && RTE.Drive.Flt_Latched==PE_F_CONFIG);
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,4),&Out)==PE_OK && !RTE.PWM.is_Inhibited);
+    CHECK(!Drive_Ctrl_Param_Valid(NULL,&Param) && !Drive_Ctrl_Param_Valid(&RTE.Drive,NULL));
+    CHECK(Drive_Ctrl_Init(NULL,1,&Param)==PE_INVALID);
     /* 独立初始化失败时旧许可不可继续使用。 */
     for (int k=0;k<4;++k) {
-        PeDrive copy=r.drive;
-        PeDriveParam arg=r.active;
-        if (k==2) arg.version=0;
-        if (k==3) ++arg.derived_version;
-        CHECK(CtrlSw_Init(&copy,k==0 ? 0U : 1U,k==1 ? NULL : &arg)==PE_INVALID);
-        CHECK(copy.latched==PE_F_CONFIG && !copy.param.valid && !copy.instance);
+        Struct_Drive_State Copy=RTE.Drive;
+        Struct_Drive_Param Arg=RTE.Active;
+        if (k==2) Arg.Ver=0;
+        if (k==3) ++Arg.Derived_Ver;
+        CHECK(Drive_Ctrl_Init(&Copy,k==0 ? 0U : 1U,k==1 ? NULL : &Arg)==PE_INVALID);
+        CHECK(Copy.Flt_Latched==PE_F_CONFIG && !Copy.Param.is_Valid && !Copy.Inst);
     }
-    for (int n=0; n<6; ++n) {
+    for (int N=0; N<6; ++N) {
         /* 独立入口分别接收状态与参数。保持运行实例只读。 */
-        PeDrive s = r.drive;
-        PeDriveParam group = r.active;
-        PeDriveInput sample = frame(&r,5);
-        if (n==0 || n==5) s.param.valid = false;
-        if (n==1) s.param.instance++;
-        if (n==2) s.param.motor = MTR_DTPPMSM_02;
-        if (n==3) s.param.version++;
-        if (n==4) group.derived_version++;
-        if (n==5) sample.trip_mask = 1;
-        CHECK(!CtrlSw_ParamValid(&s,&group));
-        o = stale;
-        CHECK(CtrlSw_Exec(&s,&group,&sample,false,&o)==PE_OK && o.mode==PE_FAILURE);
-        CHECK(o.faults==(PE_F_CONFIG|(n==5 ? PE_F_TRIP : 0)));
-        CHECK(!o.request.valid && !o.request.permit && o.request.gate==PE_GATE_OFF);
-        CHECK(!s.control.current.previous && s.first_event==5 && s.first_cause==o.faults);
-        sample = frame(&r,6);
-        sample.command.enable = false;
-        sample.command.reset = sample.reset_authorized = true;
-        CHECK(CtrlSw_Exec(&s,&r.active,&sample,false,&o)==PE_OK && (o.faults&PE_F_CONFIG));
+        Struct_Drive_State State = RTE.Drive;
+        Struct_Drive_Param Group = RTE.Active;
+        Struct_Drive_In Sample = Test_Frame(&RTE,5);
+        if (N==0 || N==5) State.Param.is_Valid = false;
+        if (N==1) State.Param.Inst++;
+        if (N==2) State.Param.e_Mtr = MTR_DTPPMSM_02;
+        if (N==3) State.Param.Ver++;
+        if (N==4) Group.Derived_Ver++;
+        if (N==5) Sample.Trip_Mask = 1;
+        CHECK(!Drive_Ctrl_Param_Valid(&State,&Group));
+        Out = Stale;
+        CHECK(Drive_Ctrl_Step(&State,&Group,&Sample,false,&Out)==PE_OK && Out.e_Mode==PE_FAILURE);
+        CHECK(Out.Flt==(PE_F_CONFIG|(N==5 ? PE_F_TRIP : 0)));
+        CHECK(!Out.Req.is_Valid && !Out.Req.is_Permit && Out.Req.e_Gate==PE_GATE_OFF);
+        CHECK(!State.Ctrl.Cur.is_Pre && State.First_Evt==5 && State.First_Cause==Out.Flt);
+        Sample = Test_Frame(&RTE,6);
+        Sample.Cmd.is_Enb = false;
+        Sample.Cmd.is_Rst = Sample.is_Rst_Authorized = true;
+        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&Sample,false,&Out)==PE_OK && (Out.Flt&PE_F_CONFIG));
     }
-    PeDriveRte other;
-    CHECK(!startup(&other,&o,2));
-    CHECK(CtrlSw_ParamValid(&r.drive,&other.active));
-    PeDriveInput wrong = frame(&other,5);
-    CHECK(step(&r,wrong,&o)==PE_OK && (o.faults&PE_F_COMMAND) && r.pwm.inhibited);
-    PeDrive invalid = {0};
-    CHECK(CtrlSw_Exec(&invalid,&p,&wrong,false,&o)==PE_INVALID && cleared(&o));
-    PeDriveParam zero = {0};
-    CHECK(CtrlSw_Exec(&r.drive,&zero,&wrong,false,&o)==PE_INVALID && cleared(&o));
-    c = ProductConfig_Default();
-    c.bootstrap = true;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0; k<3; ++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    PeDriveInput in = frame(&r,3);
-    PeDrive unbound = r.drive;
-    unbound.param.valid = false;
-    CHECK(CtrlSw_Exec(&unbound,&r.active,&in,false,&o)==PE_OK);
-    CHECK(o.faults==PE_F_CONFIG && o.mode==PE_FAILURE && o.request.gate==PE_GATE_OFF);
-    CHECK(!startup(&r,&o,1));
-    in = frame(&r,4);
-    PeDriveInput prepared;
-    PeWindowState w = pe_pc_window(&in);
-    PeDriveRte fast = r;
-    PeDriveOutput reference;
-    CHECK(step(&fast,in,&reference)==PE_OK);
-    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
-    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK && o.request.valid);
-    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK);
-    CHECK(!o.faults && o.request.valid && !r.pwm.inhibited && r.calls==fast.calls);
-    CHECK(!memcmp(r.pwm.compare,fast.pwm.compare,sizeof r.pwm.compare));
-    CHECK(!memcmp(&o.request.duty,&reference.request.duty,sizeof o.request.duty));
-    CHECK(!memcmp(&r.drive.control.current.integral,&fast.drive.control.current.integral,sizeof r.drive.control.current.integral));
+    Struct_Drive_RTE Other;
+    CHECK(!Test_Startup(&Other,&Out,2));
+    CHECK(Drive_Ctrl_Param_Valid(&RTE.Drive,&Other.Active));
+    Struct_Drive_In Wrong = Test_Frame(&Other,5);
+    CHECK(Test_Step(&RTE,Wrong,&Out)==PE_OK && (Out.Flt&PE_F_COMMAND) && RTE.PWM.is_Inhibited);
+    Struct_Drive_State Invalid = {0};
+    CHECK(Drive_Ctrl_Step(&Invalid,&Param,&Wrong,false,&Out)==PE_INVALID && Test_Cleared(&Out));
+    Struct_Drive_Param Zero = {0};
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&Zero,&Wrong,false,&Out)==PE_INVALID && Test_Cleared(&Out));
+    Cfg = Product_Cfg_Default();
+    Cfg.is_Bootstrap = true;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0; k<3; ++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    Struct_Drive_In In = Test_Frame(&RTE,3);
+    Struct_Drive_State Unbound = RTE.Drive;
+    Unbound.Param.is_Valid = false;
+    CHECK(Drive_Ctrl_Step(&Unbound,&RTE.Active,&In,false,&Out)==PE_OK);
+    CHECK(Out.Flt==PE_F_CONFIG && Out.e_Mode==PE_FAILURE && Out.Req.e_Gate==PE_GATE_OFF);
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    In = Test_Frame(&RTE,4);
+    Struct_Drive_In Prepared;
+    Struct_Window_State Window = PC_Window_Build(&In);
+    Struct_Drive_RTE Fast = RTE;
+    Struct_Drive_Out Ref;
+    CHECK(Test_Step(&Fast,In,&Ref)==PE_OK);
+    CHECK(Drive_RTE_Begin(&RTE,&In,&Window,&Out,&Prepared)==PE_OK);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&Prepared,RTE.is_Spd_Due,&Out)==PE_OK && Out.Req.is_Valid);
+    CHECK(Drive_RTE_Finish(&RTE,&Prepared,&Window,&Out,PE_OK)==PE_OK);
+    CHECK(!Out.Flt && Out.Req.is_Valid && !RTE.PWM.is_Inhibited && RTE.Calls==Fast.Calls);
+    CHECK(!memcmp(RTE.PWM.Cmp,Fast.PWM.Cmp,sizeof RTE.PWM.Cmp));
+    CHECK(!memcmp(&Out.Req.Duty,&Ref.Req.Duty,sizeof Out.Req.Duty));
+    CHECK(!memcmp(&RTE.Drive.Ctrl.Cur.Integral,&Fast.Drive.Ctrl.Cur.Integral,sizeof RTE.Drive.Ctrl.Cur.Integral));
     /* 错配来自外部帧或窗口。中间的 ASW 请求保持只读。 */
     for (int i=0;i<9;++i) {
-        PeDriveRte b = r;
-        in = frame(&b,5); w = pe_pc_window(&in);
-        if (i==0) in.command.valid=false;
-        if (i==1) w.available_mask=31;
-        if (i==2) in.command.enable=false;
-        if (i==3) ++in.instance;
-        if (i==4) ++w.clock;
-        if (i==5) in.event=b.event;
-        if (i==6) ++in.version;
-        if (i==7) ++w.load_id;
-        if (i==8) in.command.target=NAN;
-        PeStatus status=pe_rte_begin(&b,&in,&w,&o,&prepared);
+        Struct_Drive_RTE RTE_B = RTE;
+        In = Test_Frame(&RTE_B,5); Window = PC_Window_Build(&In);
+        if (i==0) In.Cmd.is_Valid=false;
+        if (i==1) Window.Available_Mask=31;
+        if (i==2) In.Cmd.is_Enb=false;
+        if (i==3) ++In.Inst;
+        if (i==4) ++Window.Clk;
+        if (i==5) In.Evt=RTE_B.Evt;
+        if (i==6) ++In.Ver;
+        if (i==7) ++Window.Load_ID;
+        if (i==8) In.Cmd.Target=NAN;
+        Enum_Status e_Status=Drive_RTE_Begin(&RTE_B,&In,&Window,&Out,&Prepared);
         if (i==5) {
-            CHECK(status==PE_DUPLICATE && b.calls==r.calls);
+            CHECK(e_Status==PE_DUPLICATE && RTE_B.Calls==RTE.Calls);
             continue;
         }
         if (i==4 || i==7) {
-            CHECK(status==PE_REJECTED && b.pwm.inhibited && !o.faults);
+            CHECK(e_Status==PE_REJECTED && RTE_B.PWM.is_Inhibited && !Out.Flt);
             continue;
         }
-        CHECK(status==PE_OK);
-        CHECK(CtrlSw_Exec(&b.drive,&b.active,&prepared,b.speed_due,&o)==PE_OK);
-        CHECK(pe_rte_finish(&b,&prepared,&w,&o,PE_OK)==PE_OK && b.pwm.inhibited);
-        CHECK(o.faults==(i==0 ? PE_F_LINK : i==1 || i==2 ? 0 : PE_F_COMMAND));
-        CHECK(o.request.valid==(i==1));
-        CHECK(!memcmp(r.pwm.compare,b.pwm.compare,sizeof r.pwm.compare));
+        CHECK(e_Status==PE_OK);
+        CHECK(Drive_Ctrl_Step(&RTE_B.Drive,&RTE_B.Active,&Prepared,RTE_B.is_Spd_Due,&Out)==PE_OK);
+        CHECK(Drive_RTE_Finish(&RTE_B,&Prepared,&Window,&Out,PE_OK)==PE_OK && RTE_B.PWM.is_Inhibited);
+        CHECK(Out.Flt==(i==0 ? PE_F_LINK : i==1 || i==2 ? 0 : PE_F_COMMAND));
+        CHECK(Out.Req.is_Valid==(i==1));
+        CHECK(!memcmp(RTE.PWM.Cmp,RTE_B.PWM.Cmp,sizeof RTE.PWM.Cmp));
     }
-    CHECK(!config_edges());
+    CHECK(!Test_Cfg_Edge());
     return 0;
 }
 
-static int publication(void)
+static int Test_Publication(void)
 {
-    const PeDriveConfig c = ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
-    for (uint32_t k=0; k<3; ++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
-    PeCalibration q = {2,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
-    CHECK(pe_cal_request(&r,q)==PE_DENIED);
-    q.instance=1; q.authorized=false;
-    CHECK(pe_cal_request(&r,q)==PE_DENIED);
-    q.authorized=true; q.id=0;
-    CHECK(pe_cal_request(&r,q)==PE_DENIED);
-    q.id=1; q.base=2;
-    CHECK(pe_cal_request(&r,q)==PE_DENIED);
-    q.base=1; q.kp.x[3]=NAN;
-    CHECK(pe_calibrate(&r,q)==PE_DENIED);
-    q.id++; q.action=PE_APPLY;
-    CHECK(pe_calibrate(&r,q)==PE_DENIED && CtrlSw_ParamValid(&r.drive,&r.active));
-    q.id++; q.action=PE_EDIT; q.kp.x[3]=2;
-    CHECK(pe_cal_request(&r,q)==PE_QUEUED);
-    q.kp.x[3]=9;
-    q.id++;
-    CHECK(pe_cal_request(&r,q)==PE_DENIED);
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0; k<3; ++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    Struct_Calib Calib = {2,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(Calib_Req(&RTE,Calib)==PE_DENIED);
+    Calib.Inst=1; Calib.is_Authorized=false;
+    CHECK(Calib_Req(&RTE,Calib)==PE_DENIED);
+    Calib.is_Authorized=true; Calib.ID=0;
+    CHECK(Calib_Req(&RTE,Calib)==PE_DENIED);
+    Calib.ID=1; Calib.Base=2;
+    CHECK(Calib_Req(&RTE,Calib)==PE_DENIED);
+    Calib.Base=1; Calib.Kp.X[3]=NAN;
+    CHECK(Calib_Step(&RTE,Calib)==PE_DENIED);
+    Calib.ID++; Calib.e_Action=PE_APPLY;
+    CHECK(Calib_Step(&RTE,Calib)==PE_DENIED && Drive_Ctrl_Param_Valid(&RTE.Drive,&RTE.Active));
+    Calib.ID++; Calib.e_Action=PE_EDIT; Calib.Kp.X[3]=2;
+    CHECK(Calib_Req(&RTE,Calib)==PE_QUEUED);
+    Calib.Kp.X[3]=9;
+    Calib.ID++;
+    CHECK(Calib_Req(&RTE,Calib)==PE_DENIED);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
     for (uint32_t k=3; k<6; ++k) {
-        CHECK(step(&r,pe_pc_frame(&r,k,k*100,test_bus,3),&o)==PE_OK && o.mode==PE_STANDBY);
-        CHECK(r.active.version==1 && r.calls==k+1 && r.cal.status==PE_QUEUED);
+        CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,k,k*100,Test_Bus,3),&Out)==PE_OK && Out.e_Mode==PE_STANDBY);
+        CHECK(RTE.Active.Ver==1 && RTE.Calls==k+1 && RTE.Calib.e_Status==PE_QUEUED);
     }
-    CHECK(pe_cal_idle(&r)==PE_IDLE && r.cal.pending.gains.kp.x[3]==2);
-    q.action=PE_APPLY;
-    CHECK(pe_calibrate(&r,q)==PE_READY && r.active.version==1 && r.drive.param.version==1);
-    CHECK(r.cal.pending.version==2 && r.cal.pending.derived_version==2);
-    CHECK(pe_cal_request(&r,q)==PE_READY);
-    PeCalibration conflict=q;
-    conflict.action=PE_DISCARD;
-    CHECK(pe_cal_request(&r,conflict)==PE_DENIED);
-    --conflict.id;
-    CHECK(pe_cal_request(&r,conflict)==PE_DENIED);
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,600,true,true)==PE_REJECTED);
-    CHECK(r.cal.pending.config.motor==c.motor && r.cal.pending.config.kp.x[3]==2);
+    CHECK(Calib_Idle_Step(&RTE)==PE_IDLE && RTE.Calib.Pending.Gain.Kp.X[3]==2);
+    Calib.e_Action=PE_APPLY;
+    CHECK(Calib_Step(&RTE,Calib)==PE_READY && RTE.Active.Ver==1 && RTE.Drive.Param.Ver==1);
+    CHECK(RTE.Calib.Pending.Ver==2 && RTE.Calib.Pending.Derived_Ver==2);
+    CHECK(Calib_Req(&RTE,Calib)==PE_READY);
+    Struct_Calib Conflict=Calib;
+    Conflict.e_Action=PE_DISCARD;
+    CHECK(Calib_Req(&RTE,Conflict)==PE_DENIED);
+    --Conflict.ID;
+    CHECK(Calib_Req(&RTE,Conflict)==PE_DENIED);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,600,true,true)==PE_REJECTED);
+    CHECK(RTE.Calib.Pending.Cfg.e_Mtr==Cfg.e_Mtr && RTE.Calib.Pending.Cfg.Kp.X[3]==2);
     for (int i=0;i<11;++i) {
-        PeDriveRte b=r;
-        PeDriveInput in=pe_pc_frame(&b,6,600,test_bus,3);
+        Struct_Drive_RTE RTE_B=RTE;
+        Struct_Drive_In In=PC_Frame_Build(&RTE_B,6,600,Test_Bus,3);
         if (i>=7) {
             const int j=(i-7)%2;
-            in.Dc_Bus_Volt_Meas[j]=i<9 ? c.common_flt.Dc_Bus_Under_Volt :
-                                         c.common_flt.Dc_Bus_Over_Volt;
+            In.Dc_Bus_Volt_Meas[j]=i<9 ? Cfg.Common_Flt.Dc_Bus_Under_Volt :
+                                         Cfg.Common_Flt.Dc_Bus_Over_Volt;
         }
-        if (i==0) in.trip_mask=1;
-        if (i==1) in.service_released=false;
-        if (i==2) in.inhibited=false;
-        if (i==3) in.command.enable=true;
-        if (i==4) in.phase.x[5]=c.release;
-        if (i==5) in.Dc_Bus_Volt_Meas[1]=c.common_flt.Dc_Bus_Over_Volt;
-        if (i==6) in.valid_mask=31;
-        CHECK(step(&b,in,&o)==PE_OK && b.cal.status==PE_DENIED);
-        CHECK(b.active.version==1 && CtrlSw_ParamValid(&b.drive,&b.active) && b.pwm.inhibited);
-        if (i==0) CHECK(o.faults==PE_F_TRIP && !o.request.permit);
+        if (i==0) In.Trip_Mask=1;
+        if (i==1) In.is_Service_Released=false;
+        if (i==2) In.is_Inhibited=false;
+        if (i==3) In.Cmd.is_Enb=true;
+        if (i==4) In.Phs.X[5]=Cfg.Release;
+        if (i==5) In.Dc_Bus_Volt_Meas[1]=Cfg.Common_Flt.Dc_Bus_Over_Volt;
+        if (i==6) In.Valid_Mask=31;
+        CHECK(Test_Step(&RTE_B,In,&Out)==PE_OK && RTE_B.Calib.e_Status==PE_DENIED);
+        CHECK(RTE_B.Active.Ver==1 && Drive_Ctrl_Param_Valid(&RTE_B.Drive,&RTE_B.Active) && RTE_B.PWM.is_Inhibited);
+        if (i==0) CHECK(Out.Flt==PE_F_TRIP && !Out.Req.is_Permit);
         if (i==1) {
-            CHECK(o.faults==PE_F_SERVICE);
-            CHECK(step(&b,pe_pc_frame(&b,7,700,test_bus,3),&o)==PE_OK);
-            PeDriveInput reset=pe_pc_frame(&b,8,800,test_bus,3);
-            reset.command.reset=reset.reset_authorized=true;
-            CHECK(step(&b,reset,&o)==PE_OK && o.faults==PE_F_SERVICE && b.pwm.inhibited);
+            CHECK(Out.Flt==PE_F_SERVICE);
+            CHECK(Test_Step(&RTE_B,PC_Frame_Build(&RTE_B,7,700,Test_Bus,3),&Out)==PE_OK);
+            Struct_Drive_In Rst=PC_Frame_Build(&RTE_B,8,800,Test_Bus,3);
+            Rst.Cmd.is_Rst=Rst.is_Rst_Authorized=true;
+            CHECK(Test_Step(&RTE_B,Rst,&Out)==PE_OK && Out.Flt==PE_F_SERVICE && RTE_B.PWM.is_Inhibited);
         }
     }
-    CHECK(step(&r,pe_pc_frame(&r,6,600,test_bus,3),&o)==PE_OK && r.cal.status==PE_APPLIED);
-    CHECK(r.active.machine.resistance==0.3f && r.active.gains.kp.x[3]==2 && o.request.version==2);
-    CHECK(r.cal.applied_event==6 && r.drive.param.version==2 && r.active.derived_version==2);
-    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,700,true,true)==PE_OK);
-    CHECK(r.drive.param.motor==MTR_DTPPMSM_02 && r.drive.param.version==3 && !r.acquired);
+    CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,6,600,Test_Bus,3),&Out)==PE_OK && RTE.Calib.e_Status==PE_APPLIED);
+    CHECK(RTE.Active.Mtr.Rs==0.3f && RTE.Active.Gain.Kp.X[3]==2 && Out.Req.Ver==2);
+    CHECK(RTE.Calib.Applied_Evt==6 && RTE.Drive.Param.Ver==2 && RTE.Active.Derived_Ver==2);
+    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,700,true,true)==PE_OK);
+    CHECK(RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02 && RTE.Drive.Param.Ver==3 && !RTE.is_Acquired);
     return 0;
 }
 
-static int rate_update(void)
+static int Test_Rate_Update(void)
 {
-    const PeDriveConfig c = ProductConfig_Default();
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0; k<9; ++k) {
-        PeDriveInput in = frame(&r,k);
-        in.command.source = PE_SPEED;
-        in.command.target = 120;
-        CHECK(step(&r,in,&o)==PE_OK && !o.speed_called);
+        Struct_Drive_In In = Test_Frame(&RTE,k);
+        In.Cmd.e_Src = PE_SPEED;
+        In.Cmd.Target = 120;
+        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.is_Spd_Called);
     }
-    PeCalibration q = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
-    CHECK(pe_calibrate(&r,q)==PE_IDLE);
-    q.id++; q.action=PE_APPLY;
-    CHECK(pe_calibrate(&r,q)==PE_DENIED);
-    q.id++; q.action=PE_SPEED_RATE; q.speed_rate=5000;
-    CHECK(pe_calibrate(&r,q)==PE_DENIED);
-    q = (PeCalibration){.instance=1,.id=4,.base=1,.authorized=true,
-                        .action=PE_SPEED_RATE,.speed_rate=20000};
+    Struct_Calib Calib = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(Calib_Step(&RTE,Calib)==PE_IDLE);
+    Calib.ID++; Calib.e_Action=PE_APPLY;
+    CHECK(Calib_Step(&RTE,Calib)==PE_DENIED);
+    Calib.ID++; Calib.e_Action=PE_SPEED_RATE; Calib.Spd_Rate=5000;
+    CHECK(Calib_Step(&RTE,Calib)==PE_DENIED);
+    Calib = (Struct_Calib){.Inst=1,.ID=4,.Base=1,.is_Authorized=true,
+                        .e_Action=PE_SPEED_RATE,.Spd_Rate=20000};
     for (int i=0;i<PE_AXES;++i) {
-        PeDriveRte test=r;
-        PeCalibration trial=q;
-        trial.speed_rate=5000;
-        trial.kp.x[i]=1;
-        CHECK(pe_calibrate(&test,trial)==PE_DENIED && test.active.version==1);
+        Struct_Drive_RTE Test=RTE;
+        Struct_Calib Trial=Calib;
+        Trial.Spd_Rate=5000;
+        Trial.Kp.X[i]=1;
+        CHECK(Calib_Step(&Test,Trial)==PE_DENIED && Test.Active.Ver==1);
     }
-    const float rates[]={0,-1,NAN,INFINITY,nextafterf(c.speed_rate,INFINITY),
-                         nextafterf(0,1),c.speed_rate};
+    const float Rates[]={0,-1,NAN,INFINITY,nextafterf(Cfg.Spd_Rate,INFINITY),
+                         nextafterf(0,1),Cfg.Spd_Rate};
     for (int j=0;j<7;++j) {
-        PeDriveRte test=r;
-        PeCalibration trial=q;
-        trial.id++;
-        trial.speed_rate=rates[j];
-        CHECK(pe_calibrate(&test,trial)==(j==6 ? PE_READY : PE_DENIED));
+        Struct_Drive_RTE Test=RTE;
+        Struct_Calib Trial=Calib;
+        Trial.ID++;
+        Trial.Spd_Rate=Rates[j];
+        CHECK(Calib_Step(&Test,Trial)==(j==6 ? PE_READY : PE_DENIED));
     }
-    CHECK(pe_calibrate(&r,q)==PE_DENIED);
-    q.id++; q.speed_rate=5000;
-    CHECK(pe_cal_request(&r,q)==PE_QUEUED);
-    PeDriveRte late = r;
-    CHECK(pe_cal_idle(&r)==PE_READY && r.active.version==1);
-    PeDriveRte before = r, after = r;
-    PeDriveInput in = frame(&r,9);
-    in.command.source = PE_SPEED;
-    in.command.target = 120;
-    PeWindowState w = pe_pc_window(&in);
-    w.faults = PE_F_TRIP;
-    CHECK(pe_rte_fast_step(&before,&in,&w,&o)==PE_OK && o.faults==PE_F_TRIP);
-    CHECK(before.cal.status==PE_DENIED && before.active.version==1 && !o.request.valid);
-    w.faults = 0; w.available_mask = 0;
-    CHECK(pe_rte_fast_step(&after,&in,&w,&o)==PE_OK && !o.faults);
-    CHECK(after.active.version==2 && after.cal.status==PE_APPLIED && after.pwm.inhibited);
-    pe_rte_inhibit(&after,&o,PE_F_TRIP,9);
-    CHECK(after.active.version==2 && after.cal.status==PE_APPLIED && after.pwm.inhibited);
-    CHECK(o.faults==PE_F_TRIP && o.mode==PE_FAILURE);
-    CHECK(o.speed_called && o.command.valid && !after.drive.control.speed.valid && !after.drive.control.published);
-    CHECK(step(&r,in,&o)==PE_OK && o.speed_called && o.command.origin==9);
-    CHECK(r.cal.applied_event==9 && o.command.version==2 && o.request.version==2);
-    CHECK(NEAR(r.drive.control.speed.ramp,5) && r.calls==10 && r.active.gains.kp.x[0]==1);
-    CHECK(r.active.machine.resistance==0.1f && r.active.config.speed_rate==5000);
-    CHECK(r.active.speed_step==5000*r.active.speed_period);
-    CHECK(step(&late,in,&o)==PE_OK && o.speed_called && NEAR(late.drive.control.speed.ramp,10));
-    CHECK(pe_cal_idle(&late)==PE_READY);
+    CHECK(Calib_Step(&RTE,Calib)==PE_DENIED);
+    Calib.ID++; Calib.Spd_Rate=5000;
+    CHECK(Calib_Req(&RTE,Calib)==PE_QUEUED);
+    Struct_Drive_RTE Late = RTE;
+    CHECK(Calib_Idle_Step(&RTE)==PE_READY && RTE.Active.Ver==1);
+    Struct_Drive_RTE Pre = RTE, After = RTE;
+    Struct_Drive_In In = Test_Frame(&RTE,9);
+    In.Cmd.e_Src = PE_SPEED;
+    In.Cmd.Target = 120;
+    Struct_Window_State Window = PC_Window_Build(&In);
+    Window.Flt = PE_F_TRIP;
+    CHECK(Drive_RTE_Step(&Pre,&In,&Window,&Out)==PE_OK && Out.Flt==PE_F_TRIP);
+    CHECK(Pre.Calib.e_Status==PE_DENIED && Pre.Active.Ver==1 && !Out.Req.is_Valid);
+    Window.Flt = 0; Window.Available_Mask = 0;
+    CHECK(Drive_RTE_Step(&After,&In,&Window,&Out)==PE_OK && !Out.Flt);
+    CHECK(After.Active.Ver==2 && After.Calib.e_Status==PE_APPLIED && After.PWM.is_Inhibited);
+    Drive_RTE_Inhibit(&After,&Out,PE_F_TRIP,9);
+    CHECK(After.Active.Ver==2 && After.Calib.e_Status==PE_APPLIED && After.PWM.is_Inhibited);
+    CHECK(Out.Flt==PE_F_TRIP && Out.e_Mode==PE_FAILURE);
+    CHECK(Out.is_Spd_Called && Out.Cmd.is_Valid && !After.Drive.Ctrl.Spd.is_Valid && !After.Drive.Ctrl.is_Published);
+    CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.is_Spd_Called && Out.Cmd.Origin==9);
+    CHECK(RTE.Calib.Applied_Evt==9 && Out.Cmd.Ver==2 && Out.Req.Ver==2);
+    CHECK(NEAR(RTE.Drive.Ctrl.Spd.Ramp,5) && RTE.Calls==10 && RTE.Active.Gain.Kp.X[0]==1);
+    CHECK(RTE.Active.Mtr.Rs==0.1f && RTE.Active.Cfg.Spd_Rate==5000);
+    CHECK(RTE.Active.Spd_Inc==5000*RTE.Active.Spd_Period);
+    CHECK(Test_Step(&Late,In,&Out)==PE_OK && Out.is_Spd_Called && NEAR(Late.Drive.Ctrl.Spd.Ramp,10));
+    CHECK(Calib_Idle_Step(&Late)==PE_READY);
     for (int i=0;i<11;++i) {
-        PeDriveRte wait=late;
-        PeDriveInput changed=frame(&wait,10);
-        changed.command.source=PE_SPEED;
-        changed.command.target=120;
-        if (i==0) changed.command.source=PE_TORQUE;
-        if (i==1) changed.command.enable=false;
-        if (i==2) changed.command.reset=true;
-        if (i==3) changed.command.time_us-=c.command_us;
-        if (i==4) changed.command.owner++;
-        if (i==5) changed.service_released=false;
-        if (i==6) changed.valid_mask=31;
-        if (i==7) changed.time.position_us-=c.period_us;
-        if (i==8) changed.command.target=NAN;
-        if (i==9 || i==10) changed.command.torque.low=1;
-        if (i==10) changed.command.time_us-=c.command_us;
-        CHECK(step(&wait,changed,&o)==PE_OK && wait.cal.status==PE_DENIED);
-        CHECK(wait.active.version==1 && !o.speed_called);
-        if (i==3) CHECK(o.faults==PE_F_LINK);
-        if (i>=8) CHECK(o.faults==(PE_F_COMMAND | (i==10 ? PE_F_LINK : 0)) &&
-                        !o.command.valid && !o.request.valid && wait.pwm.inhibited);
+        Struct_Drive_RTE Wait=Late;
+        Struct_Drive_In Changed=Test_Frame(&Wait,10);
+        Changed.Cmd.e_Src=PE_SPEED;
+        Changed.Cmd.Target=120;
+        if (i==0) Changed.Cmd.e_Src=PE_TORQUE;
+        if (i==1) Changed.Cmd.is_Enb=false;
+        if (i==2) Changed.Cmd.is_Rst=true;
+        if (i==3) Changed.Cmd.Time-=Cfg.Cmd_Time;
+        if (i==4) Changed.Cmd.Owner++;
+        if (i==5) Changed.is_Service_Released=false;
+        if (i==6) Changed.Valid_Mask=31;
+        if (i==7) Changed.Time.Pos_Time-=Cfg.Period;
+        if (i==8) Changed.Cmd.Target=NAN;
+        if (i==9 || i==10) Changed.Cmd.Trq.Low=1;
+        if (i==10) Changed.Cmd.Time-=Cfg.Cmd_Time;
+        CHECK(Test_Step(&Wait,Changed,&Out)==PE_OK && Wait.Calib.e_Status==PE_DENIED);
+        CHECK(Wait.Active.Ver==1 && !Out.is_Spd_Called);
+        if (i==3) CHECK(Out.Flt==PE_F_LINK);
+        if (i>=8) CHECK(Out.Flt==(PE_F_COMMAND | (i==10 ? PE_F_LINK : 0)) &&
+                        !Out.Cmd.is_Valid && !Out.Req.is_Valid && Wait.PWM.is_Inhibited);
     }
     for (uint32_t k=10; k<=19; ++k) {
-        in = frame(&late,k);
-        in.command.source = PE_SPEED;
-        in.command.target = 120;
-        CHECK(step(&late,in,&o)==PE_OK && !o.faults && o.speed_called==(k==19));
-        CHECK(late.calls==k+1 && o.request.version==(k==19 ? 2U : 1U));
+        In = Test_Frame(&Late,k);
+        In.Cmd.e_Src = PE_SPEED;
+        In.Cmd.Target = 120;
+        CHECK(Test_Step(&Late,In,&Out)==PE_OK && !Out.Flt && Out.is_Spd_Called==(k==19));
+        CHECK(Late.Calls==k+1 && Out.Req.Ver==(k==19 ? 2U : 1U));
     }
-    CHECK(late.cal.applied_event==19 && late.cal.status==PE_APPLIED);
-    CHECK(NEAR(late.drive.control.speed.ramp,15) && o.command.origin==19 && o.command.version==2);
+    CHECK(Late.Calib.Applied_Evt==19 && Late.Calib.e_Status==PE_APPLIED);
+    CHECK(NEAR(Late.Drive.Ctrl.Spd.Ramp,15) && Out.Cmd.Origin==19 && Out.Cmd.Ver==2);
     return 0;
 }
 
 
-static int command_limits(void)
+static int Test_Cmd_Lim(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    const PeMotion m=o.motion;
-    const PeRange unit={-1,1}, bad={1,2};
-    PeDriveInput in=frame(&r,4);
-    const PeDriveParam *p=&r.active;
-    PeSpeed speed={0};
-    float torque=5;
-    CHECK(!SpdCtrl_Exec(NULL,p,&in,unit,0) && !SpdCtrl_Exec(&speed,NULL,&in,unit,0));
-    CHECK(!SpdCtrl_Exec(&speed,p,NULL,unit,0) && !SpdCtrl_Exec(&speed,p,&in,bad,0));
-    in.command.target=NAN;
-    CHECK(!SpdCtrl_Exec(&speed,p,&in,unit,0) && !speed.valid);
-    in.command.target=1;
-    CHECK(SpdCtrl_Exec(&speed,p,&in,(PeRange){-0.01f,0.01f},0));
-    CHECK(speed.limited && speed.torque==0.01f && speed.ramp==1);
-    CHECK(!TrqCmd_Exec(NULL,p,unit,1,&torque) && !TrqCmd_Exec(&speed,NULL,unit,1,&torque));
-    CHECK(!TrqCmd_Exec(&speed,p,unit,1,NULL) && !TrqCmd_Exec(&speed,p,unit,NAN,&torque));
-    CHECK(torque==5 && speed.torque_ramp==0);
-    PeCurrentCommand out;
-    CHECK(!CurCmdGen_Exec(p,NULL,m,&speed,&out) && !CurCmdGen_Exec(p,&in,m,NULL,&out));
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out_O;
+    CHECK(!Test_Startup(&RTE,&Out_O,1));
+    const Struct_Motion Motion=Out_O.Motion;
+    const Struct_Range Unit={-1,1}, Bad={1,2};
+    Struct_Drive_In In=Test_Frame(&RTE,4);
+    const Struct_Drive_Param *Param=&RTE.Active;
+    Struct_Spd_State Spd={0};
+    float Trq=5;
+    CHECK(!Spd_Ctrl_Step(NULL,Param,&In,Unit,0) && !Spd_Ctrl_Step(&Spd,NULL,&In,Unit,0));
+    CHECK(!Spd_Ctrl_Step(&Spd,Param,NULL,Unit,0) && !Spd_Ctrl_Step(&Spd,Param,&In,Bad,0));
+    In.Cmd.Target=NAN;
+    CHECK(!Spd_Ctrl_Step(&Spd,Param,&In,Unit,0) && !Spd.is_Valid);
+    In.Cmd.Target=1;
+    CHECK(Spd_Ctrl_Step(&Spd,Param,&In,(Struct_Range){-0.01f,0.01f},0));
+    CHECK(Spd.is_Limited && Spd.Trq==0.01f && Spd.Ramp==1);
+    CHECK(!Trq_Cmd_Step(NULL,Param,Unit,1,&Trq) && !Trq_Cmd_Step(&Spd,NULL,Unit,1,&Trq));
+    CHECK(!Trq_Cmd_Step(&Spd,Param,Unit,1,NULL) && !Trq_Cmd_Step(&Spd,Param,Unit,NAN,&Trq));
+    CHECK(Trq==5 && Spd.Trq_Ramp==0);
+    Struct_Cur_Cmd Out;
+    CHECK(!Cur_Cmd_Step(Param,NULL,Motion,&Spd,&Out) && !Cur_Cmd_Step(Param,&In,Motion,NULL,&Out));
     for (int j=0;j<10;++j) {
-        PeDriveInput v=in;
-        PeSpeed idle={0};
-        if (!j) v.bus_mask=1;
-        if (j==1) v.command.valid=false;
-        if (j==2) v.instance=0;
-        if (j==3) v.command.owner=0;
-        if (j==4) ++v.version;
-        if (j==5) v.command.time_us-=p->config.command_us;
-        if (j==6) v.command.torque=bad;
-        if (j==7) v.command.source=PE_SPEED;
-        if (j==8) v.command.source=(PeSource)99;
-        if (j==9) v.command.target=NAN;
-        CHECK(!CurCmdGen_Exec(p,&v,m,&idle,&out) && !out.valid && !idle.torque_ramp);
+        Struct_Drive_In In_V=In;
+        Struct_Spd_State Idle={0};
+        if (!j) In_V.Bus_Mask=1;
+        if (j==1) In_V.Cmd.is_Valid=false;
+        if (j==2) In_V.Inst=0;
+        if (j==3) In_V.Cmd.Owner=0;
+        if (j==4) ++In_V.Ver;
+        if (j==5) In_V.Cmd.Time-=Param->Cfg.Cmd_Time;
+        if (j==6) In_V.Cmd.Trq=Bad;
+        if (j==7) In_V.Cmd.e_Src=PE_SPEED;
+        if (j==8) In_V.Cmd.e_Src=(Enum_Cmd_Src)99;
+        if (j==9) In_V.Cmd.Target=NAN;
+        CHECK(!Cur_Cmd_Step(Param,&In_V,Motion,&Idle,&Out) && !Out.is_Valid && !Idle.Trq_Ramp);
     }
-    PeDriveConfig cfg=ProductConfig_Default();
-    PeDriveParam wide;
-    cfg.torque_rate=1000;
-    speed.torque_ramp=-3;
-    CHECK(AswParam_Build(&cfg,1,&wide) && TrqCmd_Exec(&speed,&wide,unit,0,&torque) && torque==-1);
-    cfg.period_us=1000000;
-    cfg.timeout_us=5000000;
-    cfg.command_us=10000000;
-    cfg.rpm_max=cfg.torque_rate=FLT_MAX;
-    cfg.search.torque=(PeRange){-FLT_MAX,FLT_MAX};
-    CHECK(AswParam_Build(&cfg,1,&wide));
-    speed.torque_ramp=1;
-    CHECK(TrqCmd_Exec(&speed,&wide,(PeRange){0,0.1f},0.1f,&torque) && torque==0.1f);
-    speed.torque_ramp=0x1.8p+104f;
-    CHECK(!TrqCmd_Exec(&speed,&wide,(PeRange){0,FLT_MAX},FLT_MAX,&torque));
-    CHECK(speed.torque_ramp==0x1.8p+104f && torque==0.1f);
-    speed.ramp=speed.torque_ramp=-FLT_MAX;
-    in.command.torque=cfg.search.torque;
-    in.command.target=FLT_MAX;
-    CHECK(!TrqCmd_Exec(&speed,&wide,in.command.torque,FLT_MAX,&torque));
-    CHECK(!SpdCtrl_Exec(&speed,&wide,&in,unit,0) && speed.ramp==-FLT_MAX);
-    CHECK(!CurCmdGen_Exec(&wide,&in,m,&speed,&out) && !out.valid && speed.torque_ramp==-FLT_MAX);
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_Param Wide;
+    Cfg.Trq_Rate=1000;
+    Spd.Trq_Ramp=-3;
+    CHECK(ASW_Param_Build(&Cfg,1,&Wide) && Trq_Cmd_Step(&Spd,&Wide,Unit,0,&Trq) && Trq==-1);
+    Cfg.Period=1000000;
+    Cfg.Timeout=5000000;
+    Cfg.Cmd_Time=10000000;
+    Cfg.Spd_Max=Cfg.Trq_Rate=FLT_MAX;
+    Cfg.Search.Trq=(Struct_Range){-FLT_MAX,FLT_MAX};
+    CHECK(ASW_Param_Build(&Cfg,1,&Wide));
+    Spd.Trq_Ramp=1;
+    CHECK(Trq_Cmd_Step(&Spd,&Wide,(Struct_Range){0,0.1f},0.1f,&Trq) && Trq==0.1f);
+    Spd.Trq_Ramp=0x1.8p+104f;
+    CHECK(!Trq_Cmd_Step(&Spd,&Wide,(Struct_Range){0,FLT_MAX},FLT_MAX,&Trq));
+    CHECK(Spd.Trq_Ramp==0x1.8p+104f && Trq==0.1f);
+    Spd.Ramp=Spd.Trq_Ramp=-FLT_MAX;
+    In.Cmd.Trq=Cfg.Search.Trq;
+    In.Cmd.Target=FLT_MAX;
+    CHECK(!Trq_Cmd_Step(&Spd,&Wide,In.Cmd.Trq,FLT_MAX,&Trq));
+    CHECK(!Spd_Ctrl_Step(&Spd,&Wide,&In,Unit,0) && Spd.Ramp==-FLT_MAX);
+    CHECK(!Cur_Cmd_Step(&Wide,&In,Motion,&Spd,&Out) && !Out.is_Valid && Spd.Trq_Ramp==-FLT_MAX);
     return 0;
 }
 
-static int motor_limits(void)
+static int Test_Mtr_Lim(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    const PeMotion m=o.motion;
-    const PeDriveParam *p=&r.active;
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    const Struct_Motion Motion=Out.Motion;
+    const Struct_Drive_Param *Param_P=&RTE.Active;
     /* 独立整拍尊重调用者的 40 r/min 起点，反馈 20 仅供 PI 计算。 */
-    PeDrive standalone=r.drive;
-    standalone.control=(PeMotorCtrlState){.speed={.ramp=40}};
-    PeDriveInput first=frame(&r,4);
-    first.command.source=standalone.source=PE_SPEED;
-    first.command.target=80;
-    o=(PeDriveOutput){.motion=m};
-    MtrCtrl_Exec(&standalone,p,&first,true,20,&o);
-    CHECK(!o.faults && o.speed_called && o.command.valid && standalone.control.published);
-    CHECK(standalone.control.speed.ramp==50 && NEAR(standalone.control.speed.integral,0.03));
+    Struct_Drive_State Standalone=RTE.Drive;
+    Standalone.Ctrl=(Struct_Mtr_Ctrl_State){.Spd={.Ramp=40}};
+    Struct_Drive_In First=Test_Frame(&RTE,4);
+    First.Cmd.e_Src=Standalone.e_Src=PE_SPEED;
+    First.Cmd.Target=80;
+    Out=(Struct_Drive_Out){.Motion=Motion};
+    Mtr_Ctrl_Step(&Standalone,Param_P,&First,true,20,&Out);
+    CHECK(!Out.Flt && Out.is_Spd_Called && Out.Cmd.is_Valid && Standalone.Ctrl.is_Published);
+    CHECK(Standalone.Ctrl.Spd.Ramp==50 && NEAR(Standalone.Ctrl.Spd.Integral,0.03));
     for (int j=0;j<4;++j) {
-        PeDrive unit=r.drive;
-        PeDriveInput in=frame(&r,4);
-        in.command.source=unit.source=PE_SPEED;
-        o=(PeDriveOutput){.motion=m};
-        if (j==1) in.command.torque=(PeRange){1,2};
+        Struct_Drive_State Unit=RTE.Drive;
+        Struct_Drive_In In=Test_Frame(&RTE,4);
+        In.Cmd.e_Src=Unit.e_Src=PE_SPEED;
+        Out=(Struct_Drive_Out){.Motion=Motion};
+        if (j==1) In.Cmd.Trq=(Struct_Range){1,2};
         if (j==2) {
-            PeDriveInput prev=frame(&r,3);
-            prev.command.source=PE_SPEED;
-            CHECK(SpdCtrl_Exec(&unit.control.speed,p,&prev,prev.command.torque,0));
-            unit.control.published=false;
+            Struct_Drive_In Pre=Test_Frame(&RTE,3);
+            Pre.Cmd.e_Src=PE_SPEED;
+            CHECK(Spd_Ctrl_Step(&Unit.Ctrl.Spd,Param_P,&Pre,Pre.Cmd.Trq,0));
+            Unit.Ctrl.is_Published=false;
         }
-        if (j==3) in.trip_mask=1;
-        MtrCtrl_Exec(&unit,p,&in,j!=2,0,&o);
-        CHECK(o.faults==(j==1 ? PE_F_COMMAND : j==3 ? PE_F_TRIP : 0));
-        CHECK(o.request.valid==!(j%2) && o.speed_called==(j!=2));
-        if (j==2) CHECK(!o.waiting && o.command.origin==3 && unit.control.speed.event==3);
+        if (j==3) In.Trip_Mask=1;
+        Mtr_Ctrl_Step(&Unit,Param_P,&In,j!=2,0,&Out);
+        CHECK(Out.Flt==(j==1 ? PE_F_COMMAND : j==3 ? PE_F_TRIP : 0));
+        CHECK(Out.Req.is_Valid==!(j%2) && Out.is_Spd_Called==(j!=2));
+        if (j==2) CHECK(!Out.is_Waiting && Out.Cmd.Origin==3 && Unit.Ctrl.Spd.Evt==3);
     }
     for (int j=0;j<2;++j) {
-        PeDrive unit=r.drive;
-        PeDriveInput in=frame(&r,4);
-        in.bus_mask=1;
-        o=(PeDriveOutput){.faults=j ? 0 : PE_F_BUS,.waiting=j!=0};
-        MtrCtrl_Command(&unit,p,&in,PE_GATE_PWM,&o);
-        CHECK(o.faults==(j ? 0 : PE_F_BUS) && !o.command.valid);
+        Struct_Drive_State Unit=RTE.Drive;
+        Struct_Drive_In In=Test_Frame(&RTE,4);
+        In.Bus_Mask=1;
+        Out=(Struct_Drive_Out){.Flt=j ? 0 : PE_F_BUS,.is_Waiting=j!=0};
+        Mtr_Ctrl_Cmd_Step(&Unit,Param_P,&In,PE_GATE_PWM,&Out);
+        CHECK(Out.Flt==(j ? 0 : PE_F_BUS) && !Out.Cmd.is_Valid);
     }
     /* 用独立入口的外部相量、旧积分及配置触发失败，保留对应阶段的输出哨兵。 */
     for (int j=0;j<5;++j) {
-        PeDriveConfig cfg=ProductConfig_Default();
-        PeDriveParam param;
-        PeDriveInput in=frame(&r,4);
-        PeDrive unit=r.drive;
-        cfg.decouple=false;
-        cfg.voltage_max=FLT_MAX;
-        in.command.target=0;
-        if (!j) in.phase.x[0]=FLT_MAX;
-        if (j==1 || j==2) unit.control.current.integral.x[PE_MD]=0.75f*FLT_MAX;
-        if (j==1) unit.control.current.integral.x[PE_DD]=0.75f*FLT_MAX;
+        Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+        Struct_Drive_Param Param;
+        Struct_Drive_In In=Test_Frame(&RTE,4);
+        Struct_Drive_State Unit=RTE.Drive;
+        Cfg.is_Decouple=false;
+        Cfg.Volt_Max=FLT_MAX;
+        In.Cmd.Target=0;
+        if (!j) In.Phs.X[0]=FLT_MAX;
+        if (j==1 || j==2) Unit.Ctrl.Cur.Integral.X[PE_MD]=0.75f*FLT_MAX;
+        if (j==1) Unit.Ctrl.Cur.Integral.X[PE_DD]=0.75f*FLT_MAX;
         if (j==3) {
-            cfg.kp.x[PE_MD]=FLT_MAX;
-            in.command.source=unit.source=PE_DIRECT;
-            in.command.direct_authorized=true;
-            in.command.direct.d=-2;
+            Cfg.Kp.X[PE_MD]=FLT_MAX;
+            In.Cmd.e_Src=Unit.e_Src=PE_DIRECT;
+            In.Cmd.is_Direct_Authorized=true;
+            In.Cmd.Direct.Dx=-2;
         }
         if (j==4) {
-            cfg.search.harmonic_count=1;
-            cfg.search.harmonic_speed=1;
-            cfg.search.harmonics[0]=(PeHarmonic){1,4,0};
-            in.command.target=1.2f;
+            Cfg.Search.Harm_Cnt=1;
+            Cfg.Search.Harm_Spd=1;
+            Cfg.Search.Harm[0]=(Struct_Harm){1,4,0};
+            In.Cmd.Target=1.2f;
         }
-        CHECK(AswParam_Build(&cfg,1,&param));
-        o=(PeDriveOutput){.motion=m};
-        o.control.next.x[0]=5;
-        o.modulation.span[0]=7;
-        MtrCtrl_Exec(&unit,&param,&in,false,0,&o);
-        CHECK(o.faults==(!j ? PE_F_SENSOR : j<4 ? PE_F_CONTROL : 0));
-        CHECK(o.request.valid==(j==4) && o.loop_called==(j!=0));
-        if (j<4) CHECK(o.modulation.span[0]==7 && !unit.control.current.previous);
-        if (j==3) CHECK(o.control.next.x[0]==5);
-        if (j==4) CHECK(o.limited && o.command.point.injection_removed &&
-            !o.command.point.derated && !o.command.point.current.x[PE_DD]);
+        CHECK(ASW_Param_Build(&Cfg,1,&Param));
+        Out=(Struct_Drive_Out){.Motion=Motion};
+        Out.Ctrl.Next.X[0]=5;
+        Out.Mod.Span[0]=7;
+        Mtr_Ctrl_Step(&Unit,&Param,&In,false,0,&Out);
+        CHECK(Out.Flt==(!j ? PE_F_SENSOR : j<4 ? PE_F_CONTROL : 0));
+        CHECK(Out.Req.is_Valid==(j==4) && Out.is_Loop_Called==(j!=0));
+        if (j<4) CHECK(Out.Mod.Span[0]==7 && !Unit.Ctrl.Cur.is_Pre);
+        if (j==3) CHECK(Out.Ctrl.Next.X[0]==5);
+        if (j==4) CHECK(Out.is_Limited && Out.Cmd.Point.is_Injection_Removed &&
+            !Out.Cmd.Point.is_Derated && !Out.Cmd.Point.Cur.X[PE_DD]);
     }
     return 0;
 }
-static int dynamic_limits(void)
+static int Test_Dynamic_Lim(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
     for (int i=0; i<8; ++i) {
-        PeDriveRte b = r;
-        PeDriveInput in = frame(&b,4);
-        in.command.torque = (PeRange){-0.3f,0.6f};
-        if (i==1) in.command.target=-1.2f;
-        if (i==2) in.command.torque=(PeRange){0,0};
-        if (i==3) in.command.torque.low=NAN;
-        if (i==4) in.command.torque.high=INFINITY;
-        if (i==5) in.command.target=NAN;
-        if (i==6) in.command.torque=(PeRange){1,-1};
-        if (i==7) in.Dc_Bus_Volt_Meas[1]=b.active.config.common_flt.Dc_Bus_Under_Volt;
-        CHECK(step(&b,in,&o)==PE_OK);
+        Struct_Drive_RTE RTE_B = RTE;
+        Struct_Drive_In In = Test_Frame(&RTE_B,4);
+        In.Cmd.Trq = (Struct_Range){-0.3f,0.6f};
+        if (i==1) In.Cmd.Target=-1.2f;
+        if (i==2) In.Cmd.Trq=(Struct_Range){0,0};
+        if (i==3) In.Cmd.Trq.Low=NAN;
+        if (i==4) In.Cmd.Trq.High=INFINITY;
+        if (i==5) In.Cmd.Target=NAN;
+        if (i==6) In.Cmd.Trq=(Struct_Range){1,-1};
+        if (i==7) In.Dc_Bus_Volt_Meas[1]=RTE_B.Active.Cfg.Common_Flt.Dc_Bus_Under_Volt;
+        CHECK(Test_Step(&RTE_B,In,&Out)==PE_OK);
         if (i<3) {
-            CHECK(!o.faults && o.command.valid && o.command.point.derated && o.limited);
-            CHECK(NEAR(o.command.point.estimate,i==0 ? 0.6 : i==1 ? -0.3 : 0));
+            CHECK(!Out.Flt && Out.Cmd.is_Valid && Out.Cmd.Point.is_Derated && Out.is_Limited);
+            CHECK(NEAR(Out.Cmd.Point.Est,i==0 ? 0.6 : i==1 ? -0.3 : 0));
         } else {
-            CHECK(o.faults==(i==7 ? PE_F_UNDER : PE_F_COMMAND));
-            CHECK(!o.request.valid && b.pwm.inhibited);
+            CHECK(Out.Flt==(i==7 ? PE_F_UNDER : PE_F_COMMAND));
+            CHECK(!Out.Req.is_Valid && RTE_B.PWM.is_Inhibited);
         }
     }
     /* 独立给定只改变实时母线。转矩常数 1.5 N·m/A，2 A 时需 2 V。 */
-    PeDriveParam p=r.active;
-    p.machine.pairs=2;
-    p.machine.flux=0.25f;
-    p.machine.resistance=1;
-    p.config.search.derate=false;
-    p.config.bridge[0].reserve=p.config.bridge[1].reserve=1;
-    CHECK(pe_machine_valid(&p.machine) && pe_search_valid(&p.config.search));
-    CHECK(p.config.search.count==1 && p.config.search.points[0]==0 &&
-          3*p.machine.pairs*p.machine.flux > p.config.search.min_factor);
-    PeMotion motion={.ready=true};
-    PeSpeed source={0};
-    PeCurrentCommand given={0};
-    PeBridge saved[2];
-    memcpy(saved,p.config.bridge,sizeof saved);
+    Struct_Drive_Param Param=RTE.Active;
+    Param.Mtr.Np=2;
+    Param.Mtr.Psif=0.25f;
+    Param.Mtr.Rs=1;
+    Param.Cfg.Search.is_Derate=false;
+    Param.Cfg.Bridge[0].Reserve=Param.Cfg.Bridge[1].Reserve=1;
+    CHECK(Mtr_Valid(&Param.Mtr) && Search_Valid(&Param.Cfg.Search));
+    CHECK(Param.Cfg.Search.Cnt==1 && Param.Cfg.Search.Points[0]==0 &&
+          3*Param.Mtr.Np*Param.Mtr.Psif > Param.Cfg.Search.Min_Factor);
+    Struct_Motion Motion={.is_Ready=true};
+    Struct_Spd_State Src={0};
+    Struct_Cur_Cmd Given={0};
+    Struct_Bridge Saved[2];
+    memcpy(Saved,Param.Cfg.Bridge,sizeof Saved);
     for (int j=0;j<3;++j) {
-        PeDriveInput v=frame(&r,4);
-        v.command.target=3;
-        if (j) v.Dc_Bus_Volt_Meas[j-1]=5;
-        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
-        CHECK(given.valid==(j==0) && given.point.current.x[PE_MQ]==(j ? 0 : 2));
-        CHECK(!memcmp(saved,p.config.bridge,sizeof saved));
+        Struct_Drive_In In_V=Test_Frame(&RTE,4);
+        In_V.Cmd.Target=3;
+        if (j) In_V.Dc_Bus_Volt_Meas[j-1]=5;
+        CHECK(Cur_Cmd_Step(&Param,&In_V,Motion,&Src,&Given)==(j==0));
+        CHECK(Given.is_Valid==(j==0) && Given.Point.Cur.X[PE_MQ]==(j ? 0 : 2));
+        CHECK(!memcmp(Saved,Param.Cfg.Bridge,sizeof Saved));
     }
     /* 两个预留量分别为 1、2 V。交换母线后可用半径从 12.856 V 变为 11.856 V。 */
-    p.machine.resistance=6;
-    p.config.bridge[1].reserve=2;
+    Param.Mtr.Rs=6;
+    Param.Cfg.Bridge[1].Reserve=2;
     for (int j=0;j<2;++j) {
-        PeDriveInput v=frame(&r,4);
-        v.command.target=3;
-        v.Dc_Bus_Volt_Meas[j]=30;
-        PePoint point;
-        CHECK(pe_current_command(&p.machine,&p.config.search,p.config.bridge,
-                                 v.Dc_Bus_Volt_Meas,0,0,3,NULL,&point)==(j==0));
-        CHECK(pe_current_command_in_range(&p.machine,&p.config.search,p.config.search.torque,
-                                          p.config.bridge,v.Dc_Bus_Volt_Meas,0,0,3,NULL,&point)==(j==0));
-        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
+        Struct_Drive_In In_V=Test_Frame(&RTE,4);
+        In_V.Cmd.Target=3;
+        In_V.Dc_Bus_Volt_Meas[j]=30;
+        Struct_Cur_Point Point;
+        CHECK(Cur_Cmd_Gen_Step(&Param.Mtr,&Param.Cfg.Search,Param.Cfg.Bridge,
+                                 In_V.Dc_Bus_Volt_Meas,0,0,3,NULL,&Point)==(j==0));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Param.Mtr,&Param.Cfg.Search,Param.Cfg.Search.Trq,
+                                          Param.Cfg.Bridge,In_V.Dc_Bus_Volt_Meas,0,0,3,NULL,&Point)==(j==0));
+        CHECK(Cur_Cmd_Step(&Param,&In_V,Motion,&Src,&Given)==(j==0));
     }
     /* 独立给定：运动量失败在斜坡写点之后。整拍故障收尾则清状态。 */
-    PeDriveConfig ramp_cfg=ProductConfig_Default();
-    ramp_cfg.torque_rate=10000;
-    PeDriveParam ramp;
-    CHECK(AswParam_Build(&ramp_cfg,r.active.version,&ramp));
+    Struct_Drive_Cfg Ramp_Cfg=Product_Cfg_Default();
+    Ramp_Cfg.Trq_Rate=10000;
+    Struct_Drive_Param Ramp;
+    CHECK(ASW_Param_Build(&Ramp_Cfg,RTE.Active.Ver,&Ramp));
     /* 独立分段调用仍由 Finish 处理速度保持和发布资格。 */
-    PeDrive staged=r.drive;
-    PeDriveInput request=frame(&r,4);
-    PeDriveOutput ready={.motion=motion};
-    MtrCtrl_Command(&staged,&ramp,&request,PE_GATE_PWM,&ready);
-    MtrCtrl_Finish(&staged,PE_GATE_PWM,&ready);
-    CHECK(ready.command.valid && staged.control.published && staged.control.speed.torque_ramp==1);
-    PeDriveOutput off={0};
-    MtrCtrl_Finish(&staged,PE_GATE_OFF,&off);
-    CHECK(!off.command.valid && !staged.control.published && !staged.control.speed.torque_ramp);
+    Struct_Drive_State Staged=RTE.Drive;
+    Struct_Drive_In Req=Test_Frame(&RTE,4);
+    Struct_Drive_Out Ready={.Motion=Motion};
+    Mtr_Ctrl_Cmd_Step(&Staged,&Ramp,&Req,PE_GATE_PWM,&Ready);
+    Mtr_Ctrl_Finish(&Staged,PE_GATE_PWM,&Ready);
+    CHECK(Ready.Cmd.is_Valid && Staged.Ctrl.is_Published && Staged.Ctrl.Spd.Trq_Ramp==1);
+    Struct_Drive_Out Off={0};
+    Mtr_Ctrl_Finish(&Staged,PE_GATE_OFF,&Off);
+    CHECK(!Off.Cmd.is_Valid && !Staged.Ctrl.is_Published && !Staged.Ctrl.Spd.Trq_Ramp);
     for (int j=0;j<2;++j) {
-        PeDriveInput v=frame(&r,4);
-        v.command.target=2;
-        PeMotion bad=motion;
-        if (j) bad.angle=nextafterf(128*PE_TAU_F,INFINITY);
-        else bad.omega=NAN;
-        PeSpeed sp={0};
-        CHECK(!CurCmdGen_Exec(&ramp,&v,bad,&sp,&given) && !given.valid);
-        CHECK(sp.torque_ramp==1);
-        ++v.event;
-        v.now_us+=100;
-        CHECK(CurCmdGen_Exec(&ramp,&v,motion,&sp,&given) && sp.torque_ramp==2);
-        PeDrive unit=r.drive;
-        PeDriveOutput y={.motion=bad};
-        MtrCtrl_Command(&unit,&ramp,&v,PE_GATE_PWM,&y);
-        CHECK(y.faults==PE_F_COMMAND && !y.command.valid && unit.control.speed.torque_ramp==1);
-        MtrCtrl_Finish(&unit,PE_GATE_PWM,&y);
-        CHECK(unit.control.speed.torque_ramp==0);
-        unit=r.drive;
-        y=(PeDriveOutput){.motion=bad};
-        MtrCtrl_Exec(&unit,&ramp,&v,false,0,&y);
-        CHECK(y.faults==PE_F_COMMAND && unit.control.speed.torque_ramp==0);
+        Struct_Drive_In In_V=Test_Frame(&RTE,4);
+        In_V.Cmd.Target=2;
+        Struct_Motion Bad=Motion;
+        if (j) Bad.Ang=nextafterf(128*PE_TAU_F,INFINITY);
+        else Bad.Omega=NAN;
+        Struct_Spd_State Spd_Sp={0};
+        CHECK(!Cur_Cmd_Step(&Ramp,&In_V,Bad,&Spd_Sp,&Given) && !Given.is_Valid);
+        CHECK(Spd_Sp.Trq_Ramp==1);
+        ++In_V.Evt;
+        In_V.Now+=100;
+        CHECK(Cur_Cmd_Step(&Ramp,&In_V,Motion,&Spd_Sp,&Given) && Spd_Sp.Trq_Ramp==2);
+        Struct_Drive_State Unit=RTE.Drive;
+        Struct_Drive_Out Out_Y={.Motion=Bad};
+        Mtr_Ctrl_Cmd_Step(&Unit,&Ramp,&In_V,PE_GATE_PWM,&Out_Y);
+        CHECK(Out_Y.Flt==PE_F_COMMAND && !Out_Y.Cmd.is_Valid && Unit.Ctrl.Spd.Trq_Ramp==1);
+        Mtr_Ctrl_Finish(&Unit,PE_GATE_PWM,&Out_Y);
+        CHECK(Unit.Ctrl.Spd.Trq_Ramp==0);
+        Unit=RTE.Drive;
+        Out_Y=(Struct_Drive_Out){.Motion=Bad};
+        Mtr_Ctrl_Step(&Unit,&Ramp,&In_V,false,0,&Out_Y);
+        CHECK(Out_Y.Flt==PE_F_COMMAND && Unit.Ctrl.Spd.Trq_Ramp==0);
         /* 独立速度拍仍接收外部旧速度和目标。已配置限幅不能掩盖无穷输入。 */
-        unit=r.drive;
-        unit.source=v.command.source=PE_SPEED;
-        v.command.target=j ? INFINITY : 2;
-        y=(PeDriveOutput){.motion=motion};
-        MtrCtrl_Exec(&unit,&ramp,&v,true,j ? 0 : INFINITY,&y);
-        CHECK(y.speed_called && y.faults==PE_F_COMMAND && !y.command.valid && !unit.control.speed.valid);
-        v.command.source=PE_TORQUE;
-        v.command.target=2;
-        sp=(PeSpeed){0};
-        bad.ready=false;
-        CHECK(!CurCmdGen_Exec(&ramp,&v,bad,&sp,&given) && sp.torque_ramp==0);
-        v.command.source=PE_DIRECT;
-        CHECK(!CurCmdGen_Exec(&ramp,&v,motion,&sp,&given) && sp.torque_ramp==0);
+        Unit=RTE.Drive;
+        Unit.e_Src=In_V.Cmd.e_Src=PE_SPEED;
+        In_V.Cmd.Target=j ? INFINITY : 2;
+        Out_Y=(Struct_Drive_Out){.Motion=Motion};
+        Mtr_Ctrl_Step(&Unit,&Ramp,&In_V,true,j ? 0 : INFINITY,&Out_Y);
+        CHECK(Out_Y.is_Spd_Called && Out_Y.Flt==PE_F_COMMAND && !Out_Y.Cmd.is_Valid && !Unit.Ctrl.Spd.is_Valid);
+        In_V.Cmd.e_Src=PE_TORQUE;
+        In_V.Cmd.Target=2;
+        Spd_Sp=(Struct_Spd_State){0};
+        Bad.is_Ready=false;
+        CHECK(!Cur_Cmd_Step(&Ramp,&In_V,Bad,&Spd_Sp,&Given) && Spd_Sp.Trq_Ramp==0);
+        In_V.Cmd.e_Src=PE_DIRECT;
+        CHECK(!Cur_Cmd_Step(&Ramp,&In_V,Motion,&Spd_Sp,&Given) && Spd_Sp.Trq_Ramp==0);
     }
     /* 同一时刻只有速度保持值过期，外层命令依然新鲜。 */
     for (int j=0;j<3;++j) {
-        PeDriveInput v=frame(&r,4);
-        v.command.source=PE_SPEED;
-        source=(PeSpeed){.valid=true,.event=2,.time_us=v.now_us-(p.config.command_us-1U+(uint32_t)j)};
-        CHECK(CurCmdGen_Exec(&p,&v,motion,&source,&given)==(j==0));
-        if (!j) CHECK(given.origin==2 && given.event==4);
-        else CHECK(!given.valid);
-        PeDriveRte held=r;
-        held.drive.source=PE_SPEED;
-        held.drive.control.speed=source;
-        CHECK(step(&held,v,&o)==PE_OK && !o.speed_called);
-        CHECK(o.faults==(j ? PE_F_COMMAND : 0) && o.command.valid==(j==0));
-        held=r;
-        v=frame(&held,4);
-        v.command.time_us=v.now_us-(p.config.command_us-1U+(uint32_t)j);
-        CHECK(step(&held,v,&o)==PE_OK && o.faults==(j ? PE_F_LINK : 0));
+        Struct_Drive_In In_V=Test_Frame(&RTE,4);
+        In_V.Cmd.e_Src=PE_SPEED;
+        Src=(Struct_Spd_State){.is_Valid=true,.Evt=2,.Time=In_V.Now-(Param.Cfg.Cmd_Time-1U+(uint32_t)j)};
+        CHECK(Cur_Cmd_Step(&Param,&In_V,Motion,&Src,&Given)==(j==0));
+        if (!j) CHECK(Given.Origin==2 && Given.Evt==4);
+        else CHECK(!Given.is_Valid);
+        Struct_Drive_RTE Held=RTE;
+        Held.Drive.e_Src=PE_SPEED;
+        Held.Drive.Ctrl.Spd=Src;
+        CHECK(Test_Step(&Held,In_V,&Out)==PE_OK && !Out.is_Spd_Called);
+        CHECK(Out.Flt==(j ? PE_F_COMMAND : 0) && Out.Cmd.is_Valid==(j==0));
+        Held=RTE;
+        In_V=Test_Frame(&Held,4);
+        In_V.Cmd.Time=In_V.Now-(Param.Cfg.Cmd_Time-1U+(uint32_t)j);
+        CHECK(Test_Step(&Held,In_V,&Out)==PE_OK && Out.Flt==(j ? PE_F_LINK : 0));
     }
-    PeSpeed speed = {.integral=0.5f};
-    PeDriveInput in = frame(&r,4);
-    CHECK(SpdCtrl_Exec(&speed,&r.active,&in,(PeRange){0,0},0));
-    CHECK(speed.torque==0 && speed.limited && speed.integral==0.5f);
-    CHECK(!command_limits() && !motor_limits());
+    Struct_Spd_State Spd = {.Integral=0.5f};
+    Struct_Drive_In In = Test_Frame(&RTE,4);
+    CHECK(Spd_Ctrl_Step(&Spd,&RTE.Active,&In,(Struct_Range){0,0},0));
+    CHECK(Spd.Trq==0 && Spd.is_Limited && Spd.Integral==0.5f);
+    CHECK(!Test_Cmd_Lim() && !Test_Mtr_Lim());
     return 0;
 }
 
 /* 独立量化接收外来请求。分段收尾只消费该拍 ASW 原始结果。 */
-static int pwm_permission(void)
+static int Test_PWM_Permission(void)
 {
-    PeDriveRte r;
-    PeDriveOutput o;
-    CHECK(!startup(&r,&o,1));
-    const uint16_t old[6]={11,22,33,44,55,66};
-    PeDriveInput in=frame(&r,4), prepared;
-    PeWindowState w=pe_pc_window(&in);
-    CHECK(pe_rte_begin(&r,&in,&w,&o,&prepared)==PE_OK);
-    CHECK(CtrlSw_Exec(&r.drive,&r.active,&prepared,r.speed_due,&o)==PE_OK);
-    CHECK(o.request.gate==PE_GATE_PWM && o.request.valid && o.request.permit);
-    const uint16_t expected[6]={5000,5361,4639,5313,5313,4688};
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Out Out;
+    CHECK(!Test_Startup(&RTE,&Out,1));
+    const uint16_t Old[6]={11,22,33,44,55,66};
+    Struct_Drive_In In=Test_Frame(&RTE,4), Prepared;
+    Struct_Window_State Window_W=PC_Window_Build(&In);
+    CHECK(Drive_RTE_Begin(&RTE,&In,&Window_W,&Out,&Prepared)==PE_OK);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&Prepared,RTE.is_Spd_Due,&Out)==PE_OK);
+    CHECK(Out.Req.e_Gate==PE_GATE_PWM && Out.Req.is_Valid && Out.Req.is_Permit);
+    const uint16_t Expected[6]={5000,5361,4639,5313,5313,4688};
     for (int i=0; i<27; ++i) {
         if (i>=4 && i<9) {
-            PeDriveRte b;
-            PeDriveOutput other;
-            CHECK(!startup(&b,&other,1));
-            PeDriveInput v=frame(&b,4);
-            PeWindowState window=pe_pc_window(&v);
-            if (i==4) ++v.time.clock;
-            if (i==5) ++v.time.load_id;
-            if (i==6) v.event=b.event;
-            if (i==7) ++v.version;
-            if (i==8) ++v.instance;
-            const PeStatus st=pe_rte_fast_step(&b,&v,&window,&other);
-            CHECK(st==(i<6 ? PE_REJECTED : i==6 ? PE_DUPLICATE : PE_OK));
-            CHECK(b.pwm.inhibited && other.faults==(i>6 ? PE_F_COMMAND : 0));
+            Struct_Drive_RTE RTE_B;
+            Struct_Drive_Out Other;
+            CHECK(!Test_Startup(&RTE_B,&Other,1));
+            Struct_Drive_In In_V=Test_Frame(&RTE_B,4);
+            Struct_Window_State Window=PC_Window_Build(&In_V);
+            if (i==4) ++In_V.Time.Clk;
+            if (i==5) ++In_V.Time.Load_ID;
+            if (i==6) In_V.Evt=RTE_B.Evt;
+            if (i==7) ++In_V.Ver;
+            if (i==8) ++In_V.Inst;
+            const Enum_Status e_St=Drive_RTE_Step(&RTE_B,&In_V,&Window,&Other);
+            CHECK(e_St==(i<6 ? PE_REJECTED : i==6 ? PE_DUPLICATE : PE_OK));
+            CHECK(RTE_B.PWM.is_Inhibited && Other.Flt==(i>6 ? PE_F_COMMAND : 0));
             continue;
         }
-        PeActuation a={.valid=true,.permit=true,.gate=PE_GATE_PWM,
-                       .duty={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}}};
-        if (i==0) a.valid=false;
-        else if (i==1) a.permit=false;
-        else if (i==2) a.gate=PE_GATE_OFF;
-        else if (i==3) a.gate=PE_GATE_BOOT;
-        else if (i<15) a.duty.x[i-9]=nextafterf(0.1f,0);
-        else if (i<21) a.duty.x[i-15]=nextafterf(0.9f,1);
-        else a.duty.x[i-21]=NAN;
-        uint16_t counts[6];
-        memcpy(counts,old,sizeof old);
-        CHECK(pe_pwm_compare(&a,r.active.config.bridge,10000,counts)==(i>=9 && i<21));
+        Struct_Actuation Req_A={.is_Valid=true,.is_Permit=true,.e_Gate=PE_GATE_PWM,
+                       .Duty={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}}};
+        if (i==0) Req_A.is_Valid=false;
+        else if (i==1) Req_A.is_Permit=false;
+        else if (i==2) Req_A.e_Gate=PE_GATE_OFF;
+        else if (i==3) Req_A.e_Gate=PE_GATE_BOOT;
+        else if (i<15) Req_A.Duty.X[i-9]=nextafterf(0.1f,0);
+        else if (i<21) Req_A.Duty.X[i-15]=nextafterf(0.9f,1);
+        else Req_A.Duty.X[i-21]=NAN;
+        uint16_t Cnt[6];
+        memcpy(Cnt,Old,sizeof Old);
+        CHECK(PWM_Cmp_Step(&Req_A,RTE.Active.Cfg.Bridge,10000,Cnt)==(i>=9 && i<21));
         if (i>=9 && i<21) {
             for (int k=0; k<6; ++k)
-                CHECK(counts[k]==(k==(i-9)%6 ? (i<15 ? 1000 : 9000) : 5000));
-        } else CHECK(!memcmp(counts,old,sizeof old));
+                CHECK(Cnt[k]==(k==(i-9)%6 ? (i<15 ? 1000 : 9000) : 5000));
+        } else CHECK(!memcmp(Cnt,Old,sizeof Old));
     }
-    CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK && !r.pwm.inhibited);
-    CHECK(!memcmp(r.pwm.compare,expected,sizeof expected));
-    CHECK(CtrlSw_Exec(NULL,&r.active,&in,false,&o)==PE_INVALID && !o.request.valid);
-    CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,NULL)==PE_INVALID);
-    CHECK(!CurCmdGen_Exec(NULL,&in,o.motion,&r.drive.control.speed,&o.command) && !o.command.valid);
-    CHECK(!CurCmdGen_Exec(&r.active,&in,o.motion,&r.drive.control.speed,NULL));
+    CHECK(Drive_RTE_Finish(&RTE,&Prepared,&Window_W,&Out,PE_OK)==PE_OK && !RTE.PWM.is_Inhibited);
+    CHECK(!memcmp(RTE.PWM.Cmp,Expected,sizeof Expected));
+    CHECK(Drive_Ctrl_Step(NULL,&RTE.Active,&In,false,&Out)==PE_INVALID && !Out.Req.is_Valid);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,NULL)==PE_INVALID);
+    CHECK(!Cur_Cmd_Step(NULL,&In,Out.Motion,&RTE.Drive.Ctrl.Spd,&Out.Cmd) && !Out.Cmd.is_Valid);
+    CHECK(!Cur_Cmd_Step(&RTE.Active,&In,Out.Motion,&RTE.Drive.Ctrl.Spd,NULL));
     return 0;
 }
 
 /* 17 码、100 µs。把除法改为乘预存倒数会改变单精度末位和低通首值。 */
-static int motion_division(void)
+static int Test_Motion_Div(void)
 {
-    const PeDriveConfig c=ProductConfig_Default();
-    PeDriveParam p;
-    CHECK(AswParam_Build(&c,1,&p));
-    const float gap=17.0f*(PE_TAU_F/4096.0f);
-    const float inverse=1.0f/p.period;
-    CHECK(gap*inverse==260.7767333984375f);
-    for (int sign=-1; sign<=1; sign+=2) {
-        PeMotionState history={0};
-        PeMotion m;
-        const float start=sign>0 ? 0 : gap, end=sign>0 ? gap : 0;
-        CHECK(MotionFbk_Upd(&history,&p,start,UINT32_MAX-49U,&m) && !m.ready);
-        CHECK(MotionFbk_Upd(&history,&p,end,50,&m) && m.ready);
-        CHECK(m.omega==sign*260.776763916015625f*p.machine.pairs);
-        CHECK(m.rpm==sign*2490.234619140625f);
-        CHECK(!MotionFbk_Upd(&history,&p,end,50,&m));
-        CHECK(MotionFbk_Upd(&history,&p,end,150,&m) && m.ready && m.omega==0);
+    const Struct_Drive_Cfg Cfg_C=Product_Cfg_Default();
+    Struct_Drive_Param Param;
+    CHECK(ASW_Param_Build(&Cfg_C,1,&Param));
+    const float Gap=17.0f*(PE_TAU_F/4096.0f);
+    const float Inverse=1.0f/Param.Period;
+    CHECK(Gap*Inverse==260.7767333984375f);
+    for (int Sign=-1; Sign<=1; Sign+=2) {
+        Struct_Motion_State History={0};
+        Struct_Motion Motion;
+        const float Start=Sign>0 ? 0 : Gap, End=Sign>0 ? Gap : 0;
+        CHECK(Motion_Fbk_Step(&History,&Param,Start,UINT32_MAX-49U,&Motion) && !Motion.is_Ready);
+        CHECK(Motion_Fbk_Step(&History,&Param,End,50,&Motion) && Motion.is_Ready);
+        CHECK(Motion.Omega==Sign*260.776763916015625f*Param.Mtr.Np);
+        CHECK(Motion.Spd==Sign*2490.234619140625f);
+        CHECK(!Motion_Fbk_Step(&History,&Param,End,50,&Motion));
+        CHECK(Motion_Fbk_Step(&History,&Param,End,150,&Motion) && Motion.is_Ready && Motion.Omega==0);
     }
 
-    PeMotionState h={0};
-    PeMotion m={0};
-    CHECK(!MotionFbk_Upd(&h,&p,-0.001f,0,&m) && !MotionFbk_Upd(&h,&p,PE_TAU_F,0,&m));
-    PeDriveConfig cfg=c;
-    cfg.zero=128*PE_TAU_F;
-    CHECK(AswParam_Build(&cfg,1,&p) && !MotionFbk_Upd(&h,&p,1,0,&m) && !h.started);
-    cfg.zero=0;
-    cfg.speed_tau=1e-7f;
-    CHECK(AswParam_Build(&cfg,1,&p) && p.alpha==1);
-    CHECK(MotionFbk_Upd(&h,&p,0,0,&m) && MotionFbk_Upd(&h,&p,0.01f,100,&m));
-    CHECK(MotionFbk_Upd(&h,&p,0.01f,200,&m) && m.ready && m.rpm==0);
-    const PeTiming t={50,{50,60},200,{250,260},1,1};
-    PeAngles a;
-    m=(PeMotion){0,0,100,true};
-    CHECK(!PhaseAngle_Calc(NULL,&t,m,&a) && !PhaseAngle_Calc(&p,NULL,m,&a));
-    CHECK(!PhaseAngle_Calc(&p,&t,m,NULL) && !PhaseAngle_Calc(&p,&t,(PeMotion){0},&a));
+    Struct_Motion_State State={0};
+    Struct_Motion Motion={0};
+    CHECK(!Motion_Fbk_Step(&State,&Param,-0.001f,0,&Motion) && !Motion_Fbk_Step(&State,&Param,PE_TAU_F,0,&Motion));
+    Struct_Drive_Cfg Cfg=Cfg_C;
+    Cfg.Zero=128*PE_TAU_F;
+    CHECK(ASW_Param_Build(&Cfg,1,&Param) && !Motion_Fbk_Step(&State,&Param,1,0,&Motion) && !State.is_Started);
+    Cfg.Zero=0;
+    Cfg.Spd_Tau=1e-7f;
+    CHECK(ASW_Param_Build(&Cfg,1,&Param) && Param.Spd_Fil_Coff==1);
+    CHECK(Motion_Fbk_Step(&State,&Param,0,0,&Motion) && Motion_Fbk_Step(&State,&Param,0.01f,100,&Motion));
+    CHECK(Motion_Fbk_Step(&State,&Param,0.01f,200,&Motion) && Motion.is_Ready && Motion.Spd==0);
+    const Struct_Timing Timing_T={50,{50,60},200,{250,260},1,1};
+    Struct_Phs_Ang Ang_A;
+    Motion=(Struct_Motion){0,0,100,true};
+    CHECK(!Phs_Ang_Step(NULL,&Timing_T,Motion,&Ang_A) && !Phs_Ang_Step(&Param,NULL,Motion,&Ang_A));
+    CHECK(!Phs_Ang_Step(&Param,&Timing_T,Motion,NULL) && !Phs_Ang_Step(&Param,&Timing_T,(Struct_Motion){0},&Ang_A));
     for (int j=0;j<9;++j) {
-        PeTiming v=t;
-        PeMotion input=m;
-        if (j==0) v.sample_us[1]+=11;
-        if (j==1) v.sample_us[1]=29;
-        if (j==2) v.center_us[1]=451;
-        if (j==3) v.sample_us[0]=v.sample_us[1]=50U-251U;
-        if (j==4) v.load_us=v.center_us[0]=v.center_us[1]=50U-251U;
-        if (j==5 || j==6) input.omega=1e7f;
-        if (j==5) v.sample_us[0]=v.sample_us[1]=150;
-        if (j==7) v.sample_us[1]=49;
-        if (j==8) v.load_us=v.center_us[0]=v.center_us[1]=49;
-        a.sample[0]=a.center[0]=9;
-        CHECK(PhaseAngle_Calc(&p,&v,input,&a)==(j>=7));
-        if (j<7) CHECK(a.sample[0]==9 && a.center[0]==9);
-        if (j==7) CHECK(NEAR(a.sample[1],pe_angle_wrap(-1e-4f-p.shift)));
-        if (j==8) CHECK(NEAR(a.center[0],pe_angle_wrap(-1e-4f)));
+        Struct_Timing Timing=Timing_T;
+        Struct_Motion In=Motion;
+        if (j==0) Timing.Sample_Time[1]+=11;
+        if (j==1) Timing.Sample_Time[1]=29;
+        if (j==2) Timing.Center_Time[1]=451;
+        if (j==3) Timing.Sample_Time[0]=Timing.Sample_Time[1]=50U-251U;
+        if (j==4) Timing.Load_Time=Timing.Center_Time[0]=Timing.Center_Time[1]=50U-251U;
+        if (j==5 || j==6) In.Omega=1e7f;
+        if (j==5) Timing.Sample_Time[0]=Timing.Sample_Time[1]=150;
+        if (j==7) Timing.Sample_Time[1]=49;
+        if (j==8) Timing.Load_Time=Timing.Center_Time[0]=Timing.Center_Time[1]=49;
+        Ang_A.Sample[0]=Ang_A.Center[0]=9;
+        CHECK(Phs_Ang_Step(&Param,&Timing,In,&Ang_A)==(j>=7));
+        if (j<7) CHECK(Ang_A.Sample[0]==9 && Ang_A.Center[0]==9);
+        if (j==7) CHECK(NEAR(Ang_A.Sample[1],Ang_Wrap(-1e-4f-Param.Shift)));
+        if (j==8) CHECK(NEAR(Ang_A.Center[0],Ang_Wrap(-1e-4f)));
     }
     return 0;
 }
 
 /* 从速度到期拍的真实提交值分叉，分别验证准入、调节后故障和出口跳闸。 */
-static int regulator_reset(void)
+static int Test_Reg_Rst(void)
 {
-    PeDriveConfig c=ProductConfig_Default();
-    c.torque_rate=10000;
-    PeDriveRte run;
-    PeDriveOutput o;
-    CHECK(pe_drive_init(&run,&c,1,0,1)==PE_OK);
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Cfg.Trq_Rate=10000;
+    Struct_Drive_RTE Run;
+    Struct_Drive_Out Out;
+    CHECK(Drive_RTE_Init(&Run,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0;k<=9;++k) {
-        PeDriveInput in=frame(&run,k);
-        in.command.source=PE_SPEED;
-        in.command.target=120;
-        in.phase=(PePhases){{0.3f,-0.1f,-0.2f,0,0,0}};
-        CHECK(step(&run,in,&o)==PE_OK && !o.faults);
+        Struct_Drive_In In=Test_Frame(&Run,k);
+        In.Cmd.e_Src=PE_SPEED;
+        In.Cmd.Target=120;
+        In.Phs=(Struct_Phs){{0.3f,-0.1f,-0.2f,0,0,0}};
+        CHECK(Test_Step(&Run,In,&Out)==PE_OK && !Out.Flt);
     }
-    CHECK(o.request.permit && !check_running(&run.drive));
-    const PeDriveOutput issued=o;
-    PeDriveInput in=frame(&run,10);
-    in.command.source=PE_SPEED;
-    in.command.target=120;
-    PeWindowState w=pe_pc_window(&in);
-    ++w.load_id;
-    PeDriveRte r=run;
-    CHECK(pe_rte_fast_step(&r,&in,&w,&o)==PE_REJECTED && r.pwm.inhibited);
-    CHECK(!o.faults && r.drive.mode==PE_RUN && r.calls==run.calls);
-    CHECK(r.drive.control.current.integral.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && r.drive.control.speed.valid);
-    for (int split=0;split<2;++split) {
-        r=run;
-        PeDriveInput missing=in, prepared;
-        missing.present=false;
-        const PeStatus result=split ? pe_rte_begin(&r,&missing,&w,&o,&prepared) :
-                                      pe_rte_fast_step(&r,&missing,&w,&o);
-        CHECK(result==PE_REJECTED && r.calls==run.calls && r.sample==run.sample);
-        CHECK(r.pwm.inhibited && !o.request.permit && !o.command.valid && o.faults==PE_F_FRAME);
-        CHECK(r.drive.mode==PE_FAILURE && r.drive.first_event==10 && stopped(&r.drive));
-        CHECK(r.drive.motion.time_us==run.drive.motion.time_us && r.drive.motion.rpm.valid);
-        CHECK(CtrlSw_ParamValid(&r.drive,&r.active));
-        pe_rte_inhibit(&r,&o,PE_F_TRIP,11);
-        CHECK(o.faults==(PE_F_FRAME|PE_F_TRIP) && r.drive.first_cause==PE_F_FRAME);
-        CHECK(r.drive.first_event==10 && stopped(&r.drive));
+    CHECK(Out.Req.is_Permit && !Test_Run_State(&Run.Drive));
+    const Struct_Drive_Out Issued=Out;
+    Struct_Drive_In In=Test_Frame(&Run,10);
+    In.Cmd.e_Src=PE_SPEED;
+    In.Cmd.Target=120;
+    Struct_Window_State Window=PC_Window_Build(&In);
+    ++Window.Load_ID;
+    Struct_Drive_RTE RTE=Run;
+    CHECK(Drive_RTE_Step(&RTE,&In,&Window,&Out)==PE_REJECTED && RTE.PWM.is_Inhibited);
+    CHECK(!Out.Flt && RTE.Drive.e_Mode==PE_RUN && RTE.Calls==Run.Calls);
+    CHECK(RTE.Drive.Ctrl.Cur.Integral.X[PE_MQ]==Run.Drive.Ctrl.Cur.Integral.X[PE_MQ] && RTE.Drive.Ctrl.Spd.is_Valid);
+    for (int Split=0;Split<2;++Split) {
+        RTE=Run;
+        Struct_Drive_In Missing=In, Prepared;
+        Missing.is_Present=false;
+        const Enum_Status e_Result=Split ? Drive_RTE_Begin(&RTE,&Missing,&Window,&Out,&Prepared) :
+                                      Drive_RTE_Step(&RTE,&Missing,&Window,&Out);
+        CHECK(e_Result==PE_REJECTED && RTE.Calls==Run.Calls && RTE.Sample==Run.Sample);
+        CHECK(RTE.PWM.is_Inhibited && !Out.Req.is_Permit && !Out.Cmd.is_Valid && Out.Flt==PE_F_FRAME);
+        CHECK(RTE.Drive.e_Mode==PE_FAILURE && RTE.Drive.First_Evt==10 && Test_Stopped(&RTE.Drive));
+        CHECK(RTE.Drive.Motion.Time==Run.Drive.Motion.Time && RTE.Drive.Motion.Spd.is_Valid);
+        CHECK(Drive_Ctrl_Param_Valid(&RTE.Drive,&RTE.Active));
+        Drive_RTE_Inhibit(&RTE,&Out,PE_F_TRIP,11);
+        CHECK(Out.Flt==(PE_F_FRAME|PE_F_TRIP) && RTE.Drive.First_Cause==PE_F_FRAME);
+        CHECK(RTE.Drive.First_Evt==10 && Test_Stopped(&RTE.Drive));
     }
-    r=run;
-    PeDriveInput dup=frame(&r,9);
-    CHECK(step(&r,dup,&o)==PE_DUPLICATE && !r.pwm.inhibited && r.drive.control.speed.valid);
-    dup.trip_mask=1;
-    CHECK(step(&r,dup,&o)==PE_DUPLICATE && r.pwm.inhibited && stopped(&r.drive));
-    CHECK(o.faults==PE_F_TRIP && r.calls==run.calls);
+    RTE=Run;
+    Struct_Drive_In Dup=Test_Frame(&RTE,9);
+    CHECK(Test_Step(&RTE,Dup,&Out)==PE_DUPLICATE && !RTE.PWM.is_Inhibited && RTE.Drive.Ctrl.Spd.is_Valid);
+    Dup.Trip_Mask=1;
+    CHECK(Test_Step(&RTE,Dup,&Out)==PE_DUPLICATE && RTE.PWM.is_Inhibited && Test_Stopped(&RTE.Drive));
+    CHECK(Out.Flt==PE_F_TRIP && RTE.Calls==Run.Calls);
 
-    r=run;
-    PeDriveInput off=in;
-    off.command.enable=false;
-    CHECK(step(&r,off,&o)==PE_OK && o.mode==PE_STANDBY && !o.faults && stopped(&r.drive));
-    CHECK(o.old.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ]);
-    r=run;
-    PeDriveInput late=in;
-    late.time.center_us[0]+=c.prediction_us;
-    CHECK(step(&r,late,&o)==PE_OK && !o.faults && !o.request.permit && !r.drive.control.current.previous);
-    CHECK(r.drive.control.current.integral.x[PE_MQ]==0 && r.drive.control.speed.valid && r.drive.control.published);
+    RTE=Run;
+    Struct_Drive_In Off=In;
+    Off.Cmd.is_Enb=false;
+    CHECK(Test_Step(&RTE,Off,&Out)==PE_OK && Out.e_Mode==PE_STANDBY && !Out.Flt && Test_Stopped(&RTE.Drive));
+    CHECK(Out.Old.X[PE_MQ]==Run.Drive.Ctrl.Cur.Integral.X[PE_MQ]);
+    RTE=Run;
+    Struct_Drive_In Late=In;
+    Late.Time.Center_Time[0]+=Cfg.Pred_Time;
+    CHECK(Test_Step(&RTE,Late,&Out)==PE_OK && !Out.Flt && !Out.Req.is_Permit && !RTE.Drive.Ctrl.Cur.is_Pre);
+    CHECK(RTE.Drive.Ctrl.Cur.Integral.X[PE_MQ]==0 && RTE.Drive.Ctrl.Spd.is_Valid && RTE.Drive.Ctrl.is_Published);
 
-    r=run;
-    PeDriveInput trip=in;
-    trip.trip_mask=2;
-    CHECK(step(&r,trip,&o)==PE_OK && o.faults==PE_F_TRIP && r.drive.trip_bridge==2);
-    CHECK(o.old.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && stopped(&r.drive));
-    CHECK(step(&r,frame(&r,11),&o)==PE_OK && o.mode==PE_FAILURE && stopped(&r.drive));
-    CHECK(r.drive.entered_us==trip.now_us && r.drive.motion.time_us==1100);
+    RTE=Run;
+    Struct_Drive_In Trip=In;
+    Trip.Trip_Mask=2;
+    CHECK(Test_Step(&RTE,Trip,&Out)==PE_OK && Out.Flt==PE_F_TRIP && RTE.Drive.Trip_Bridge_Mask==2);
+    CHECK(Out.Old.X[PE_MQ]==Run.Drive.Ctrl.Cur.Integral.X[PE_MQ] && Test_Stopped(&RTE.Drive));
+    CHECK(Test_Step(&RTE,Test_Frame(&RTE,11),&Out)==PE_OK && Out.e_Mode==PE_FAILURE && Test_Stopped(&RTE.Drive));
+    CHECK(RTE.Drive.Entered_Time==Trip.Now && RTE.Drive.Motion.Time==1100);
 
-    r=run;
-    o=issued;
-    pe_rte_inhibit(&r,&o,PE_F_TRIP,9);
-    CHECK(o.request.permit && o.request.valid && o.command.valid && o.loop_called && r.pwm.inhibited);
-    CHECK(o.control.next.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && stopped(&r.drive));
-    CHECK(r.drive.mode==PE_FAILURE && !r.drive.edges.low_reset && r.drive.first_event==9);
+    RTE=Run;
+    Out=Issued;
+    Drive_RTE_Inhibit(&RTE,&Out,PE_F_TRIP,9);
+    CHECK(Out.Req.is_Permit && Out.Req.is_Valid && Out.Cmd.is_Valid && Out.is_Loop_Called && RTE.PWM.is_Inhibited);
+    CHECK(Out.Ctrl.Next.X[PE_MQ]==Run.Drive.Ctrl.Cur.Integral.X[PE_MQ] && Test_Stopped(&RTE.Drive));
+    CHECK(RTE.Drive.e_Mode==PE_FAILURE && !RTE.Drive.Edges.is_Low_Rst && RTE.Drive.First_Evt==9);
     for (uint32_t k=10;k<=15;++k) {
-        PeDriveInput x=frame(&r,k);
-        x.command.enable=k>=14;
-        x.command.reset=x.reset_authorized=k==11;
-        CHECK(step(&r,x,&o)==PE_OK && r.drive.first_cause==PE_F_TRIP);
-        CHECK(o.old.x[PE_MQ]==0 && o.request.permit==(k==15));
-        if (k<14) CHECK(stopped(&r.drive));
-        if (k==10) CHECK(o.mode==PE_FAILURE && r.drive.edges.low_reset);
-        if (k==11) CHECK(o.mode==PE_INIT && !r.drive.latched);
-        if (k==14) CHECK(o.mode==PE_RUN && r.drive.control.current.previous && !o.loop_called);
+        Struct_Drive_In In_X=Test_Frame(&RTE,k);
+        In_X.Cmd.is_Enb=k>=14;
+        In_X.Cmd.is_Rst=In_X.is_Rst_Authorized=k==11;
+        CHECK(Test_Step(&RTE,In_X,&Out)==PE_OK && RTE.Drive.First_Cause==PE_F_TRIP);
+        CHECK(Out.Old.X[PE_MQ]==0 && Out.Req.is_Permit==(k==15));
+        if (k<14) CHECK(Test_Stopped(&RTE.Drive));
+        if (k==10) CHECK(Out.e_Mode==PE_FAILURE && RTE.Drive.Edges.is_Low_Rst);
+        if (k==11) CHECK(Out.e_Mode==PE_INIT && !RTE.Drive.Flt_Latched);
+        if (k==14) CHECK(Out.e_Mode==PE_RUN && RTE.Drive.Ctrl.Cur.is_Pre && !Out.is_Loop_Called);
     }
     return 0;
 }
 
 int Test_Case_Step(const char *Case_Name)
 {
-    if (!strcmp(Case_Name, "bus_protection")) return bus_protection();
-    if (!strcmp(Case_Name, "trace")) return trace();
-    if (!strcmp(Case_Name, "timing")) return timing();
-    if (!strcmp(Case_Name, "motion_division")) return motion_division();
-    if (!strcmp(Case_Name, "pwm_permission")) return pwm_permission();
-    if (!strcmp(Case_Name, "admission")) return admission() || regulator_reset();
-    if (!strcmp(Case_Name, "commands")) return commands();
-    if (!strcmp(Case_Name, "electrical")) return electrical();
-    if (!strcmp(Case_Name, "speed")) return speed();
-    if (!strcmp(Case_Name, "bootstrap")) return bootstrap();
-    if (!strcmp(Case_Name, "calibration")) return calibration();
-    if (!strcmp(Case_Name, "snapshot")) return snapshot();
-    if (!strcmp(Case_Name, "isolation")) return isolation();
-    if (!strcmp(Case_Name, "qualification")) return qualification();
-    if (!strcmp(Case_Name, "publication")) return publication();
-    if (!strcmp(Case_Name, "rate_update")) return rate_update();
-    if (!strcmp(Case_Name, "dynamic_limits")) return dynamic_limits();
+    if (!strcmp(Case_Name, "bus_protection")) return Test_Bus_Protection();
+    if (!strcmp(Case_Name, "trace")) return Test_Trace();
+    if (!strcmp(Case_Name, "timing")) return Test_Timing();
+    if (!strcmp(Case_Name, "motion_division")) return Test_Motion_Div();
+    if (!strcmp(Case_Name, "pwm_permission")) return Test_PWM_Permission();
+    if (!strcmp(Case_Name, "admission")) return Test_Admission() || Test_Reg_Rst();
+    if (!strcmp(Case_Name, "commands")) return Test_Cmd();
+    if (!strcmp(Case_Name, "electrical")) return Test_Elec();
+    if (!strcmp(Case_Name, "speed")) return Test_Spd();
+    if (!strcmp(Case_Name, "bootstrap")) return Test_Bootstrap();
+    if (!strcmp(Case_Name, "calibration")) return Test_Calib();
+    if (!strcmp(Case_Name, "snapshot")) return Test_Snapshot();
+    if (!strcmp(Case_Name, "isolation")) return Test_Isolation();
+    if (!strcmp(Case_Name, "qualification")) return Test_Qualification();
+    if (!strcmp(Case_Name, "publication")) return Test_Publication();
+    if (!strcmp(Case_Name, "rate_update")) return Test_Rate_Update();
+    if (!strcmp(Case_Name, "dynamic_limits")) return Test_Dynamic_Lim();
     return 2;
 }

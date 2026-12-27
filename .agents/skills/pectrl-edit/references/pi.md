@@ -1,6 +1,6 @@
 # 通用 PI 接口影响检查
 
-先确认变更对象是公开入口 `pe_pi_step`、共享的 `PI_Axis_Calc`、具体控制环还是 C Caller 映射。先看 `pi_path` 确认所查检出的调用方式，修改三路共用的计算时均需复核单环、速度环和四轴电流环。
+先确认变更对象是公开入口 `PI_Reg_Step`、共享的 `PI_Axis_Step`、具体控制环还是 C Caller 映射。先看 `pi_path` 确认所查检出的调用方式，修改三路共用的计算时均需复核单环、速度环和四轴电流环。
 
 ## 当前接口基线
 
@@ -10,7 +10,7 @@
 
 ## 按调用路径复核
 
-在平台根运行 `python -B ./.agents/skills/pectrl-edit/scripts/impact.py`。`references` 和 `PI_Axis_Calc` 分别列出公开与内部引用。`call_paths` 按下表的入口和必经函数分段查找实际调用，每段保留一条最短路径。`call_sites` 给出对应的文件、行号和调用双方。缺少某一段时查看 `review`，用 `--symbol pe_current_prepared` 等查询补查直接调用。
+在平台根运行 `python -B ./.agents/skills/pectrl-edit/scripts/impact.py`。`references` 和 `PI_Axis_Step` 分别列出公开与内部引用。`call_paths` 按下表的入口和必经函数分段查找实际调用，每段保留一条最短路径。`call_sites` 给出对应的文件、行号和调用双方。缺少某一段时查看 `review`，用 `--symbol Cur_Ctrl_Prepared_Step` 等查询补查直接调用。
 
 | 路径 | 重点核对 |
 |---|---|
@@ -30,7 +30,7 @@
 | 变更范围 | 优先复核的用例与判据 |
 |---|---|
 | 公开标量接口或计算 | `pi_unit` 下的 [pi、invalid](../../../../A07_Tests/Unit/ControlLib/Test_PI_Reg.c) 和 [signal](../../../../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c) 覆盖单步、连续调用、指针约束和饱和。接口变化另查 C Caller，沿单环和速度环复核使用者。`direct` 还需核对四轴调用。 |
-| 单环状态、复位或适配 | `loop` 下的 `lifecycle`、`adapter` 和 [independent](../../../../A07_Tests/Integration/RTE/Test_Loop_RTE.c)。`pe_tests independent` 调用 `two_channels`，交错执行两组板级对象和 `PeLoop`，一路反馈无效时另一路仍应继续工作。参考波形另查 `plant` 下的 `winding`、`buck`。 |
+| 单环状态、复位或适配 | `loop` 下的 `lifecycle`、`adapter` 和 [independent](../../../../A07_Tests/Integration/RTE/Test_Loop_RTE.c)。`pe_tests independent` 调用 `Test_Two_Ch`，交错执行两组板级对象和 `Struct_Loop_State`，一路反馈无效时另一路仍应继续工作。参考波形另查 `plant` 下的 `winding`、`buck`。 |
 | 速度环、四轴电流环或整机状态 | 取 `test_scope` 的适用项。接管要同时核整拍 `speed` 和独立预置反例 `dynamic_limits`，改动配置或重启时补查 `rate_update`、`admission`。四轴查 `current`，整机查 [isolation](../../../../A07_Tests/Integration/Drive/Test_Drive_Ctrl.c) 单路复位后另一实例的调度和积分。 |
 | 共享轴计算 | 合并上述范围，保留公开接口、四轴原值与候选积分、两级实例隔离的独立判据。 |
 

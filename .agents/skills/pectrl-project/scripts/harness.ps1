@@ -31,7 +31,7 @@ try {
     }
 } finally { $zip.Dispose() }
 if ($plant -ne 'PeDualPlant' -or $preload -notmatch 'InitPeDriveHost\(' -or $initial -notmatch 'InitPeDrive\(' -or
-    $adapter -ne 'Sim_PWM_ISR.c' -or $callers.Count -ne 1 -or $callers[0] -ne 'pe_sim_pwm_isr') {
+    $adapter -ne 'Sim_PWM_ISR.c' -or $callers.Count -ne 1 -or $callers[0] -ne 'Sim_PWM_ISR') {
     throw '请核对固定顶层的 Plant 引用、加载回调、模型工作区、仿真源和唯一的 PWM C Caller。'
 }
 foreach ($path in "$root/PECtrl_Platform.prj","$src/$plant.slx","$src/$adapter","$src/InitPeDrive.m","$src/InitPeDriveHost.m") {

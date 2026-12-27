@@ -23,7 +23,7 @@ def collect(functions):
         if source.startswith("A07_"):
             continue
         name = fn["name"].split(":")[-1]
-        if file.name == "F28335_Main.c" and name == "IT_board_start":
+        if file.name == "F28335_Main.c" and name == "IT_Board_Start":
             name = "main"
         label = source + "::" + name
         counts[label] += fn["count"]

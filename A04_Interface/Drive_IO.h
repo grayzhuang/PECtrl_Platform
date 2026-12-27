@@ -8,9 +8,9 @@
 typedef enum {
     PE_FAILURE = 0, PE_SLEEP = 1, PE_INIT = 2, PE_CALIB = 3,
     PE_STANDBY = 4, PE_RUN = 5, PE_BOOTSTRAP = 6
-} PeDriveMode;
-typedef enum { PE_GATE_OFF, PE_GATE_BOOT, PE_GATE_PWM } PeGate;
-typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } PeSource;
+} Enum_Drive_Mode;
+typedef enum { PE_GATE_OFF, PE_GATE_BOOT, PE_GATE_PWM } Enum_Gate;
+typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } Enum_Cmd_Src;
 
 /* 故障字只表示本软件的判据。硬件反馈由集成层单独提供。 */
 #define PE_F_TRIP       (1UL << 0)
@@ -29,52 +29,53 @@ typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } PeSource;
 #define PE_F_LINK       (1UL << 15)
 #define PE_F_COMMAND    (1UL << 16)
 
+/* 事件与位置的时间戳统一使用 μs。 */
 typedef struct {
-    uint32_t sequence, time_us;
-    uint16_t owner;
-    bool valid, enable, reset, direct_authorized;
-    PeSource source;
-    float target; /* 整机 N·m 或 r/min */
-    PeDq direct;  /* 共模 A */
-    PeRange torque;
-} PeDriveCommand;
+    uint32_t Sequence, Time;
+    uint16_t Owner;
+    bool is_Valid, is_Enb, is_Rst, is_Direct_Authorized;
+    Enum_Cmd_Src e_Src;
+    float Target; /* 整机 N·m 或 r/min */
+    Struct_Dq Direct;  /* 共模 A */
+    Struct_Range Trq;
+} Struct_Drive_Cmd;
 
 typedef struct {
-    uint32_t position_us, sample_us[2], load_us, center_us[2];
-    uint32_t load_id, clock;
-} PeTiming;
+    uint32_t Pos_Time, Sample_Time[2], Load_Time, Center_Time[2];
+    uint32_t Load_ID, Clk;
+} Struct_Timing;
 
 /* ADC 质量随本拍快照传递。低位起为 A B C U V W Idc1 Idc2，母线电压另用两位。
- * version 为独立的 ADC 配置版，零表示工程量直入。原码由本实例产品层保管。 */
+ * Ver 为独立的 ADC 配置版，零表示工程量直入。原码由本实例产品层保管。 */
 enum { PE_ADC_MISSING = 1, PE_ADC_REFERENCE = 2, PE_ADC_FACTOR = 4 };
 typedef struct {
-    uint32_t instance, event, sample, time_us, version;
-    uint16_t received, saturated, low, high, failed, recovery;
-    uint16_t bus_saturated, bus_failed, reason;
-    bool offsets_ready;
-} PeAdcQuality;
+    uint32_t Inst, Evt, Sample, Time, Ver;
+    uint16_t Received_Mask, Sat_Mask, Low_Mask, High_Mask, Failed_Mask, Recovery_Mask;
+    uint16_t Bus_Sat_Mask, Bus_Failed_Mask, Reason;
+    bool is_Offs_Ready;
+} Struct_ADC_Quality;
 
 typedef struct {
-    uint32_t instance, event, sample, now_us, version;
-    PeTiming time;
-    PeDriveCommand command;
-    PePhases phase;
-    uint16_t identity[6], valid_mask, trip_mask, bus_mask; /* 相号 0..5，低位在前 */
-    float Dc_Bus_Volt_Meas[2]; /* ABC、UVW 母线采样值，V，有效性见 bus_mask */
-    float mechanical; /* 位置 rad，已校正机械零位 */
-    bool present, position_valid, self_test_ok, offsets_ok, inhibited;
-    bool reset_authorized, service_released;
-    uint32_t bootstrap_id; /* 两桥生效和退出凭据对应的请求号 */
-    uint16_t charging_mask, exited_mask;
-    PeAdcQuality adc;
-} PeDriveInput;
+    uint32_t Inst, Evt, Sample, Now, Ver;
+    Struct_Timing Time;
+    Struct_Drive_Cmd Cmd;
+    Struct_Phs Phs;
+    uint16_t Identity[6], Valid_Mask, Trip_Mask, Bus_Mask; /* 相号 0..5，低位在前 */
+    float Dc_Bus_Volt_Meas[2]; /* ABC、UVW 母线采样值，V，有效性见 Bus_Mask */
+    float Mech_Ang; /* 位置 rad，已校正机械零位 */
+    bool is_Present, is_Pos_Valid, is_Self_Test_OK, is_Offs_OK, is_Inhibited;
+    bool is_Rst_Authorized, is_Service_Released;
+    uint32_t Bootstrap_ID; /* 两桥生效和退出凭据对应的请求号 */
+    uint16_t Charging_Mask, Exited_Mask;
+    Struct_ADC_Quality ADC;
+} Struct_Drive_In;
 
 typedef struct {
-    uint32_t instance, event, version, load_id, clock;
-    PeGate gate;
-    bool valid, permit;
-    PePhases duty;
-    uint32_t bootstrap_id;
-} PeActuation;
+    uint32_t Inst, Evt, Ver, Load_ID, Clk;
+    Enum_Gate e_Gate;
+    bool is_Valid, is_Permit;
+    Struct_Phs Duty;
+    uint32_t Bootstrap_ID;
+} Struct_Actuation;
 
 #endif

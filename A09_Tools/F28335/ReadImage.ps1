@@ -75,11 +75,11 @@ if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0
     throw '检查 FastRTS 两张表是否完整装入 RAML0_5，不能使用 NOLOAD。'
 }
 # 启动、硬件绑定和交付边界缺失属于错误。内部入口变化另审实际运算和调用关系。
-$required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable','_Isr_PwmIsr',
-    '_pe_target_init','_pe_target_io_step','_pe_target_finish','_pe_f28335_init',
-    '_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit','_pe_f28335_write','_pe_cal_idle')
-$internal = @('_Rte_Execute','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
-    '_MtrCtrl_Run','_pe_command_prepared','_pe_current_prepared','_PI_Axis_Calc','_pe_modulate_prepared')
+$required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable','_ePWM_ISR',
+    '_F28335_Target_Init','_F28335_Target_IO_Step','_F28335_Target_Finish','_F28335_Drv_Init',
+    '_F28335_Drv_Acquire','_F28335_TZ_Read','_F28335_ePWM_Inhibit','_ePWM_Cmp_Write','_Calib_Idle_Step')
+$internal = @('_RTE_Path_Step','_ADC_Decode','_PWM_Cmp_Prepared_Step','_Drive_Ctrl_Active_Step',
+    '_Mtr_Ctrl_Path_Step','_Cur_Cmd_Gen_Prepared_Step','_Cur_Ctrl_Prepared_Step','_PI_Axis_Step','_PWM_Mod_Prepared_Step')
 $review = @()
 foreach ($name in @('code_start') + $required + $internal) {
     $count = @($symbols | Where-Object name -CEQ $name).Count
@@ -89,8 +89,8 @@ foreach ($name in @('code_start') + $required + $internal) {
 $testAccess = @($symbols.name -cmatch '^_?(?:UT_|IT_)')
 if ($testAccess) { throw "FAIL 正式 RAM 意外链接测试访问代码或存储 $testAccess" }
 # 独立原始接口不参与本板 ISR，检查实际运算入口和被排除的包装。
-foreach ($name in '_pe_rte_fast_step','_CtrlSw_ParamValid','_pe_pi_step',
-         '_Cur_Cmd_Check','_Cur_Gains_Check','_PWM_Mod_Check') {
+foreach ($name in '_Drive_RTE_Step','_Drive_Ctrl_Param_Valid','_PI_Reg_Step',
+         '_Cur_Cmd_Search_Step','_Cur_Gain_Valid','_PWM_Mod_Check') {
     if (@($symbols | Where-Object name -CEQ $name).Count) { throw "RAM 意外链接独立入口。$name" }
 }
 $registers = @{
@@ -171,7 +171,7 @@ foreach ($name in $required + $internal + @($providers.Keys)) {
     if ($name -cin $review) { continue }
     if (!$addresses.ContainsKey($name)) { throw "关键符号未归入 RAM 代码段 $name" }
 }
-$isr = $addresses['_Isr_PwmIsr']
+$isr = $addresses['_ePWM_ISR']
 $reachable = if ($CompilerRoot) {
     $dis = & "$CompilerRoot/bin/dis2000.exe" -d -q $image.FullName
     if ($LASTEXITCODE) { throw "dis2000 读取映像失败 $($image.Name)" }

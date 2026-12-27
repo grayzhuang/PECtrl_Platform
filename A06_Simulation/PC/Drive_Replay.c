@@ -2,62 +2,62 @@
 #include "Drive_Replay.h"
 #include <math.h>
 
-bool pe_replay_fields_valid(const double *u)
+bool Replay_Fields_Valid(const double *Samples)
 {
-    return (u[8] == 0 || u[8] == 1) && u[9] >= 0 && u[9] <= 63 && u[9] == floor(u[9]) &&
-           u[13] >= 0 && u[13] <= 3 && u[13] == floor(u[13]);
+    return (Samples[8] == 0 || Samples[8] == 1) && Samples[9] >= 0 && Samples[9] <= 63 && Samples[9] == floor(Samples[9]) &&
+           Samples[13] >= 0 && Samples[13] <= 3 && Samples[13] == floor(Samples[13]);
 }
 
-bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *input)
+bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, Struct_Drive_In *Frame)
 {
-    if (!pe_replay_fields_valid(u)) return false;
-    const float volts[2] = {(float)u[11], (float)u[12]};
-    PeDriveInput in = pe_pc_frame(r, k, k*r->active.config.period_us, volts, (uint16_t)u[13]);
-    for (int i = 0; i < 6; ++i) in.phase.x[i] = (float)u[i];
-    in.mechanical = (float)u[6];
-    in.command.target = (float)u[7];
-    in.command.enable = u[8] != 0;
-    in.valid_mask = (uint16_t)u[9];
-    if (u[10] != 0) {
-        if (in.command.enable || k > (UINT32_MAX-2U)/2U) return false;
-        PeCalibration q = {in.instance,2U*k+1U,in.version,true,PE_EDIT,
-                           (float)u[10],r->active.config.kp,0};
-        if (pe_calibrate(r,q) != PE_IDLE) return false;
-        ++q.id;
-        q.action = PE_APPLY;
-        if (pe_calibrate(r,q) != PE_READY) return false;
+    if (!Replay_Fields_Valid(Samples)) return false;
+    const float Volt[2] = {(float)Samples[11], (float)Samples[12]};
+    Struct_Drive_In In = PC_Frame_Build(RTE, Evt, Evt*RTE->Active.Cfg.Period, Volt, (uint16_t)Samples[13]);
+    for (int I = 0; I < 6; ++I) In.Phs.X[I] = (float)Samples[I];
+    In.Mech_Ang = (float)Samples[6];
+    In.Cmd.Target = (float)Samples[7];
+    In.Cmd.is_Enb = Samples[8] != 0;
+    In.Valid_Mask = (uint16_t)Samples[9];
+    if (Samples[10] != 0) {
+        if (In.Cmd.is_Enb || Evt > (UINT32_MAX-2U)/2U) return false;
+        Struct_Calib Calib = {In.Inst,2U*Evt+1U,In.Ver,true,PE_EDIT,
+                           (float)Samples[10],RTE->Active.Cfg.Kp,0};
+        if (Calib_Step(RTE,Calib) != PE_IDLE) return false;
+        ++Calib.ID;
+        Calib.e_Action = PE_APPLY;
+        if (Calib_Step(RTE,Calib) != PE_READY) return false;
     }
-    *input = in;
+    *Frame = In;
     return true;
 }
 
-void pe_replay_output(const PeDriveRte *r, const PeDriveOutput *out, double *y)
+void Replay_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
-    for (int i = 0; i < 6; ++i) y[i] = out->request.duty.x[i];
-    Sim_Out_Write(r, out, y);
+    for (int I = 0; I < 6; ++I) Ctrl[I] = Result->Req.Duty.X[I];
+    Sim_Out_Write(RTE, Result, Ctrl);
 }
 
-void Sim_Out_Write(const PeDriveRte *r, const PeDriveOutput *out, double *y)
+void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
-    y[6] = !r->pwm.inhibited;
+    Ctrl[6] = !RTE->PWM.is_Inhibited;
     for (int i = 0; i < 4; ++i) {
-        y[7+i] = out->feedback.x[i];
-        y[11+i] = r->drive.control.current.integral.x[i];
+        Ctrl[7+i] = Result->Fbk.X[i];
+        Ctrl[11+i] = RTE->Drive.Ctrl.Cur.Integral.X[i];
     }
-    y[15] = out->faults;
-    y[16] = r->active.version;
-    y[17] = out->mode;
-    y[18] = r->active.machine.resistance;
+    Ctrl[15] = Result->Flt;
+    Ctrl[16] = RTE->Active.Ver;
+    Ctrl[17] = Result->e_Mode;
+    Ctrl[18] = RTE->Active.Mtr.Rs;
 }
 
-bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
+bool Drive_Replay_Step(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, double *Ctrl)
 {
-    PeDriveInput in;
-    if (!pe_replay_input(r, k, u, &in)) return false;
-    PeWindowState w = pe_pc_window(&in);
-    PeDriveOutput out;
-    const PeStatus status = pe_rte_fast_step(r,&in,&w,&out);
-    if (!pe_replay_status_ok(status)) return false;
-    pe_replay_output(r, &out, y);
+    Struct_Drive_In In;
+    if (!Replay_In_Read(RTE, Evt, Samples, &In)) return false;
+    Struct_Window_State Window = PC_Window_Build(&In);
+    Struct_Drive_Out Result;
+    const Enum_Status e_Status = Drive_RTE_Step(RTE,&In,&Window,&Result);
+    if (!Replay_Status_Valid(e_Status)) return false;
+    Replay_Out_Write(RTE, &Result, Ctrl);
     return true;
 }

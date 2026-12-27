@@ -4,20 +4,20 @@
 
 #include "DTP_Ctrl.h"
 
-typedef enum { MTR_NONE = 0, MTR_DTPPMSM_01 = 1, MTR_DTPPMSM_02 = 2 } MtrId_t;
-typedef enum { MTR_MODAL = 1, MTR_SELF_MUTUAL = 2 } MtrBasis_t;
+typedef enum { MTR_NONE = 0, MTR_DTPPMSM_01 = 1, MTR_DTPPMSM_02 = 2 } Enum_Mtr_ID;
+typedef enum { MTR_MODAL = 1, MTR_SELF_MUTUAL = 2 } Enum_Mtr_Basis;
 
 typedef struct {
-    MtrId_t id;
-    const char *name;
-    uint16_t version, pairs;
-    float resistance, flux, shift, inertia; /* 每相 Ω、每组 Wb、电角 rad、kg·m² */
-    MtrBasis_t basis;
-    PeAxes modal; /* H */
-    float self_d, self_q, mutual_d, mutual_q; /* H，与 modal 互斥 */
-} MtrParam_t;
+    Enum_Mtr_ID e_ID;
+    const char *Name;
+    uint16_t Ver, Np;
+    float Rs, Psif, Shift, J; /* 每相 Ω、每组 Wb、电角 rad、kg·m² */
+    Enum_Mtr_Basis e_Basis;
+    Struct_Axes Modal; /* H */
+    float Self_Dx, Self_Qx, Mutual_Dx, Mutual_Qx; /* H，与 Modal 互斥 */
+} Struct_Mtr_Param;
 
-const MtrParam_t *MtrParam_Find(MtrId_t id);
-bool MtrParam_Convert(const MtrParam_t *record, PeMachine *machine);
+const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID);
+bool Mtr_Param_Convert(const Struct_Mtr_Param *Record, Struct_Mtr *Mtr);
 
 #endif

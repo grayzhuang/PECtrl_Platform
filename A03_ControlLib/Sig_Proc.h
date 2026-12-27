@@ -5,18 +5,18 @@
 #include "Math_Const.h"
 #include <stdbool.h>
 
-typedef struct { float low, high; } PeRange;
-typedef struct { float value; bool valid, limited; } PeScalar;
-typedef struct { float value; bool valid; } PeFilter;
+typedef struct { float Low, High; } Struct_Range;
+typedef struct { float Value; bool is_Valid, is_Limited; } Struct_Scalar;
+typedef struct { float Value; bool is_Valid; } Struct_Fil;
 
-bool pe_in_range(float x, PeRange range);
-PeScalar pe_limit(float x, PeRange range);
+bool In_Range(float X, Struct_Range Range);
+Struct_Scalar Lim(float X, Struct_Range Range);
 /* 上下行速率为非负幅值每秒，周期单位 s。失败不提交，停机由调用者清零。 */
-PeScalar pe_ramp_step(float target, PeRange range, float rise, float fall,
-                      float period, float *state);
+Struct_Scalar Ramp_Step(float Target, Struct_Range Range, float Rise, float Fall, float Period,
+                        float *State);
 /* 仅新样本调用，历史失效后首点直通。权重为 (0,1]。 */
-PeScalar pe_lpf_step(float sample, float alpha, PeFilter *state);
+Struct_Scalar LPF_Step(float Sample, float Fil_Coff, Struct_Fil *State);
 /* 角度 rad，限定局部角度以免超大原始值丢失相位。失败返回 NaN。 */
-float pe_angle_wrap(float angle);
+float Ang_Wrap(float Ang);
 
 #endif

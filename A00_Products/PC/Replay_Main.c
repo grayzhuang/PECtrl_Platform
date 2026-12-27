@@ -9,79 +9,79 @@
 
 int main(int argc, char **argv)
 {
-    const bool raw = (argc == 10 || argc == 14) && !strcmp(argv[2],"--raw");
-    const bool isr = raw || (argc == 6 && !strcmp(argv[2],"--isr"));
-    if (argc != 2 && !isr) return 2;
-    PeDriveConfig config = ProductConfig_Default();
-    if (!strcmp(argv[1],"1")) config.motor = MTR_DTPPMSM_01;
-    else if (!strcmp(argv[1],"2")) config.motor = MTR_DTPPMSM_02;
+    const bool is_Raw = (argc == 10 || argc == 14) && !strcmp(argv[2],"--raw");
+    const bool is_ISR = is_Raw || (argc == 6 && !strcmp(argv[2],"--isr"));
+    if (argc != 2 && !is_ISR) return 2;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    if (!strcmp(argv[1],"1")) Cfg.e_Mtr = MTR_DTPPMSM_01;
+    else if (!strcmp(argv[1],"2")) Cfg.e_Mtr = MTR_DTPPMSM_02;
     else return 2;
-    PeDriveRte r;
-    PeTarget target;
-    PeIsrOptions opt = {0};
-    float diag[PE_DIAG_COUNT];
-    uint32_t event[PE_EVT_COUNT];
-    if (isr) {
-        long values[3];
+    Struct_Drive_RTE RTE;
+    Struct_F28335_Target Target;
+    Struct_ISR_Opt Opt = {0};
+    float Diag[PE_DIAG_COUNT];
+    uint32_t Evt[PE_EVT_COUNT];
+    if (is_ISR) {
+        long Values[3];
         for (int i = 0; i < 3; ++i) {
-            char *end;
+            char *End;
             errno = 0;
-            const char *arg = argv[i+3];
-            values[i] = strtol(arg, &end, 10);
-            if (end == arg || *end || errno || values[i] < -1 ||
-                (i < 2 && values[i] != 0 && values[i] != 1)) return 2;
+            const char *Arg = argv[i+3];
+            Values[i] = strtol(Arg, &End, 10);
+            if (End == Arg || *End || errno || Values[i] < -1 ||
+                (i < 2 && Values[i] != 0 && Values[i] != 1)) return 2;
         }
-        opt = (PeIsrOptions){.speed_mode=values[0]!=0, .board_timing=values[1]!=0,
-            .exit_trip_at=values[2], .raw_io=raw};
-        if (raw) {
-            double *channel[] = {&opt.adc_miss_at,
-                &opt.rdc_timeout_at, &opt.rdc_fault_at, &opt.bad_zero_at};
+        Opt = (Struct_ISR_Opt){.is_Spd_Mode=Values[0]!=0, .is_Board_Timing=Values[1]!=0,
+            .Exit_Trip_At=Values[2], .is_Raw_IO=is_Raw};
+        if (is_Raw) {
+            double *Ch[] = {&Opt.ADC_Miss_At,
+                &Opt.RDC_Timeout_At, &Opt.RDC_Flt_At, &Opt.Bad_Zero_At};
             for (int i = 0; i < 4; ++i) {
-                char *end;
+                char *End;
                 errno = 0;
-                const char *arg = argv[i+6];
-                const double x = strtod(arg,&end);
-                if (arg==end || *end || errno || !isfinite(x) ||
-                    x < -1 || x != floor(x)) return 2;
-                *channel[i] = x;
+                const char *Arg = argv[i+6];
+                const double X = strtod(Arg,&End);
+                if (Arg==End || *End || errno || !isfinite(X) ||
+                    X < -1 || X != floor(X)) return 2;
+                *Ch[i] = X;
             }
         }
-        if (pe_target_init(&target,&config) != PE_OK) return 3;
-        if (raw && argc == 14) {
-            double adc[4];
+        if (F28335_Target_Init(&Target,&Cfg) != PE_OK) return 3;
+        if (is_Raw && argc == 14) {
+            double ADC[4];
             for (int i = 0; i < 4; ++i) {
-                char *end;
-                const char *arg = argv[i+10];
+                char *End;
+                const char *Arg = argv[i+10];
                 errno = 0;
-                adc[i] = strtod(arg, &end);
-                if (end == arg || *end || errno) return 2;
+                ADC[i] = strtod(Arg, &End);
+                if (End == Arg || *End || errno) return 2;
             }
-            if (!pe_isr_adc_start(&target, adc)) return 2;
+            if (!PC_ADC_Init(&Target, ADC)) return 2;
         }
-    } else if (pe_drive_init(&r,&config,1,0,1) != PE_OK) return 3;
-    double u[PE_REPLAY_INPUTS], y[PE_REPLAY_OUTPUTS];
+    } else if (Drive_RTE_Init(&RTE,&Cfg,1,0,1) != PE_OK) return 3;
+    double U[PE_REPLAY_INPUTS], Y[PE_REPLAY_OUTPUTS];
     uint32_t k = 0;
-    char line[1024];
-    while (fgets(line, sizeof line, stdin)) {
-        if (!strchr(line,'\n') && !feof(stdin)) return 4;
-        char *field = line;
+    char Line[1024];
+    while (fgets(Line, sizeof Line, stdin)) {
+        if (!strchr(Line,'\n') && !feof(stdin)) return 4;
+        char *Field = Line;
         for (int i = 0; i < PE_REPLAY_INPUTS; ++i) {
-            char *end;
+            char *End;
             errno = 0;
-            u[i] = strtod(field,&end);
-            if (end == field || errno == ERANGE || (*end && !isspace((unsigned char)*end))) return 4;
-            field = end;
+            U[i] = strtod(Field,&End);
+            if (End == Field || errno == ERANGE || (*End && !isspace((unsigned char)*End))) return 4;
+            Field = End;
         }
-        while (isspace((unsigned char)*field)) ++field;
-        if (*field) return 4;
-        if (isr) {
-            if (!pe_isr_host_step(&target,&opt,u,y,diag,event)) return 5;
-        } else if (!pe_replay_step(&r,k,u,y)) return 5;
+        while (isspace((unsigned char)*Field)) ++Field;
+        if (*Field) return 4;
+        if (is_ISR) {
+            if (!PC_PWM_ISR(&Target,&Opt,U,Y,Diag,Evt)) return 5;
+        } else if (!Drive_Replay_Step(&RTE,k,U,Y)) return 5;
         ++k;
-        for (int i = 0; i < PE_REPLAY_OUTPUTS; ++i) printf("%s%.17g",i ? "," : "",y[i]);
-        if (isr) {
-            for (int i = 0; i < PE_DIAG_COUNT; ++i) printf(",%.17g",diag[i]);
-            for (int i = 0; i < PE_EVT_COUNT; ++i) printf(",%lu",(unsigned long)event[i]);
+        for (int i = 0; i < PE_REPLAY_OUTPUTS; ++i) printf("%s%.17g",i ? "," : "",Y[i]);
+        if (is_ISR) {
+            for (int i = 0; i < PE_DIAG_COUNT; ++i) printf(",%.17g",Diag[i]);
+            for (int i = 0; i < PE_EVT_COUNT; ++i) printf(",%lu",(unsigned long)Evt[i]);
         }
         putchar('\n');
     }

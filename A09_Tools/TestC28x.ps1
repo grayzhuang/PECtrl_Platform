@@ -47,9 +47,9 @@ if ($C2000WareRoot) {
         (Join-Path $dest 'Test_DTP_Link.obj') @objects $layout $rts
     if ($LASTEXITCODE) { throw 'F28335 离线链接失败。' }
     $symbols = Get-Content -Raw -LiteralPath $map
-    foreach ($symbol in '_pe_rte_fast_step','_CtrlSw_ExecActive','_CtrlSw_ParamValid',
-             '_pe_command_prepared','_pe_current_prepared','_pe_pwm_compare_prepared',
-             '_pe_pi_step','_pe_modulate_prepared') {
+    foreach ($symbol in '_Drive_RTE_Step','_Drive_Ctrl_Active_Step','_Drive_Ctrl_Param_Valid',
+             '_Cur_Cmd_Gen_Prepared_Step','_Cur_Ctrl_Prepared_Step','_PWM_Cmp_Prepared_Step',
+             '_PI_Reg_Step','_PWM_Mod_Prepared_Step') {
         if (!$symbols.Contains($symbol)) { throw "MAP 缺少 $symbol" }
     }
     Write-Output $map

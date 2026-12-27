@@ -4,36 +4,36 @@
 #include <math.h>
 
 /* 两组对称、星点悬浮的合成电机，仅作软件回归。 */
-static const MtrParam_t Par_MtrLib[] = {
+static const Struct_Mtr_Param Mtr_Lib[] = {
     {MTR_DTPPMSM_01, "DTPPMSM_01", 1, 4, 0.1f, 0.05f, PE_PI_DIV_6_F, 0.01f,
      MTR_MODAL, {{0.002f, 0.002f, 0.001f, 0.001f}}, 0, 0, 0, 0},
     {MTR_DTPPMSM_02, "DTPPMSM_02", 1, 5, 0.2f, 0.04f, PE_PI_DIV_6_F, 0.015f,
      MTR_SELF_MUTUAL, {{0}}, 0.002f, 0.003f, 0.0005f, 0.001f}
 };
 
-const MtrParam_t *MtrParam_Find(MtrId_t id)
+const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
 {
-    const MtrParam_t *found = NULL;
-    for (size_t i = 0; i < sizeof Par_MtrLib / sizeof Par_MtrLib[0]; ++i) {
-        if (Par_MtrLib[i].id != id) continue;
-        if (found) return NULL;
-        found = &Par_MtrLib[i];
+    const Struct_Mtr_Param *Found = NULL;
+    for (size_t i = 0; i < sizeof Mtr_Lib / sizeof Mtr_Lib[0]; ++i) {
+        if (Mtr_Lib[i].e_ID != e_Mtr_ID) continue;
+        if (Found) return NULL;
+        Found = &Mtr_Lib[i];
     }
-    return found;
+    return Found;
 }
 
-bool MtrParam_Convert(const MtrParam_t *r, PeMachine *machine)
+bool Mtr_Param_Convert(const Struct_Mtr_Param *Record, Struct_Mtr *Mtr)
 {
-    if (!r || !machine || !r->version || !r->name || !r->id ||
-        r->shift != PE_PI_DIV_6_F || !isfinite(r->inertia) || r->inertia <= 0) return false;
-    PeMachine m = {r->resistance, r->flux, r->modal, r->pairs};
-    if (r->basis == MTR_SELF_MUTUAL) {
-        for (int i = 0; i < PE_AXES; ++i) if (r->modal.x[i] != 0) return false;
-        m.inductance = (PeAxes){{r->self_d + r->mutual_d, r->self_q + r->mutual_q,
-                                 r->self_d - r->mutual_d, r->self_q - r->mutual_q}};
-    } else if (r->basis != MTR_MODAL || r->self_d || r->self_q || r->mutual_d || r->mutual_q)
+    if (!Record || !Mtr || !Record->Ver || !Record->Name || !Record->e_ID ||
+        Record->Shift != PE_PI_DIV_6_F || !isfinite(Record->J) || Record->J <= 0) return false;
+    Struct_Mtr Cand = {Record->Rs, Record->Psif, Record->Modal, Record->Np};
+    if (Record->e_Basis == MTR_SELF_MUTUAL) {
+        for (int i = 0; i < PE_AXES; ++i) if (Record->Modal.X[i] != 0) return false;
+        Cand.Inductance = (Struct_Axes){{Record->Self_Dx + Record->Mutual_Dx, Record->Self_Qx + Record->Mutual_Qx,
+                                 Record->Self_Dx - Record->Mutual_Dx, Record->Self_Qx - Record->Mutual_Qx}};
+    } else if (Record->e_Basis != MTR_MODAL || Record->Self_Dx || Record->Self_Qx || Record->Mutual_Dx || Record->Mutual_Qx)
         return false;
-    if (!pe_machine_valid(&m)) return false;
-    *machine = m;
+    if (!Mtr_Valid(&Cand)) return false;
+    *Mtr = Cand;
     return true;
 }

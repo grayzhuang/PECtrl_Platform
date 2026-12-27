@@ -7,37 +7,37 @@
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
-    const MtrParam_t *r = NULL;
-    const MtrId_t ids[] = {MTR_DTPPMSM_01, MTR_DTPPMSM_02};
-    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
-        const MtrParam_t *candidate = MtrParam_Find(ids[i]);
-        if (candidate && !strcmp(argv[1],candidate->name)) r = candidate;
+    const Struct_Mtr_Param *Record = NULL;
+    const Enum_Mtr_ID e_IDs[] = {MTR_DTPPMSM_01, MTR_DTPPMSM_02};
+    for (size_t i = 0; i < sizeof e_IDs / sizeof e_IDs[0]; ++i) {
+        const Struct_Mtr_Param *Cand = Mtr_Param_Find(e_IDs[i]);
+        if (Cand && !strcmp(argv[1],Cand->Name)) Record = Cand;
     }
-    PeDriveConfig config = ProductConfig_Default();
-    PeDriveParam p;
-    if (!r) return 2;
-    config.motor = r->id;
-    if (!AswParam_Build(&config,1,&p)) return 3;
-    const bool modal = r->basis == MTR_MODAL;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_Param Param;
+    if (!Record) return 2;
+    Cfg.e_Mtr = Record->e_ID;
+    if (!ASW_Param_Build(&Cfg,1,&Param)) return 3;
+    const bool is_Modal = Record->e_Basis == MTR_MODAL;
     printf("{\n \"meta\":{\"motorId\":\"%s\",\"motorType\":\"DTPPMSM\",\"schemaVersion\":3,"
            "\"parameterVersion\":%u,\"snapshotType\":\"default\",\"sourceRevision\":\"%s\","
-           "\"buildConfig\":\"PC-%u\"},\n",r->name,(unsigned)r->version,
+           "\"buildConfig\":\"PC-%u\"},\n",Record->Name,(unsigned)Record->Ver,
            PE_PARAM_SOURCE,(unsigned)CFG_MOTOR);
     printf(" \"configuration\":{\"phaseCount\":6,\"windingCount\":2,\"windingShiftDeg\":%.9g,"
            "\"polePairs\":%u,\"periodUs\":%lu},\n",
-           r->shift*180.0f/PE_PI_F,(unsigned)r->pairs,(unsigned long)config.period_us);
-    printf(" \"electrical\":{\"Rs\":%.9g,\"Psif\":%.9g,",r->resistance,r->flux);
-    if (modal) {
+           Record->Shift*180.0f/PE_PI_F,(unsigned)Record->Np,(unsigned long)Cfg.Period);
+    printf(" \"electrical\":{\"Rs\":%.9g,\"Psif\":%.9g,",Record->Rs,Record->Psif);
+    if (is_Modal) {
         printf("\"inductanceBasis\":\"modal\",\"LdMu\":%.9g,\"LqMu\":%.9g,"
                "\"LdDelta\":%.9g,\"LqDelta\":%.9g},\n",
-               r->modal.x[0],r->modal.x[1],r->modal.x[2],r->modal.x[3]);
+               Record->Modal.X[0],Record->Modal.X[1],Record->Modal.X[2],Record->Modal.X[3]);
     } else {
         printf("\"inductanceBasis\":\"selfMutual\",\"LdSelf\":%.9g,\"LqSelf\":%.9g,"
-               "\"Md\":%.9g,\"Mq\":%.9g},\n",r->self_d,r->self_q,r->mutual_d,r->mutual_q);
+               "\"Md\":%.9g,\"Mq\":%.9g},\n",Record->Self_Dx,Record->Self_Qx,Record->Mutual_Dx,Record->Mutual_Qx);
     }
-    printf(" \"mechanical\":{\"J\":%.9g},\n",r->inertia);
+    printf(" \"mechanical\":{\"J\":%.9g},\n",Record->J);
     printf(" \"units\":{\"Rs\":\"Ohm\",\"Psif\":\"Wb\",\"J\":\"kg*m^2\",%s}\n}\n",
-        modal ? "\"LdMu\":\"H\",\"LqMu\":\"H\",\"LdDelta\":\"H\",\"LqDelta\":\"H\"" :
+        is_Modal ? "\"LdMu\":\"H\",\"LqMu\":\"H\",\"LdDelta\":\"H\",\"LqDelta\":\"H\"" :
                 "\"LdSelf\":\"H\",\"LqSelf\":\"H\",\"Md\":\"H\",\"Mq\":\"H\"");
     return fflush(stdout) != 0 || ferror(stdout);
 }

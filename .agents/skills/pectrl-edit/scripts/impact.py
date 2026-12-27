@@ -9,15 +9,15 @@ import re
 ROOT = Path(__file__).resolve().parents[4]
 TREES = ("A00_Products", "A01_BSW", "A02_ASW", "A03_ControlLib", "A04_Interface",
          "A05_RTE", "A06_Simulation", "A07_Tests", "A09_Tools")
-PUBLIC, AXIS = "pe_pi_step", "PI_Axis_Calc"
+PUBLIC, AXIS = "PI_Reg_Step", "PI_Axis_Step"
 AXIS_HEADER = "A03_ControlLib/PI_Reg_Internal.h"
 PI, DTP = "A03_ControlLib/PI_Reg.c", "A03_ControlLib/DTP_Ctrl.c"
 LOOP, MOTOR = "A02_ASW/Loop_Ctrl.c", "A02_ASW/Mtr_Ctrl.c"
 RTE_TEST, DRIVE_TEST = "A07_Tests/Integration/RTE/Test_Loop_RTE.c", "A07_Tests/Integration/Drive/Test_Drive_Ctrl.c"
 CMAKE = "A07_Tests/CMakeLists.txt"
 IMPORTER = "A06_Simulation/Simulink/BuildPeLibrary.m"
-INPUTS = ["error", "kp", "ki_ts", "lower", "upper", "integral"]
-OUTPUTS = ["command", "next_integral"]
+INPUTS = ["Err", "Kp", "Ki_Ts", "Lower", "Upper", "Integral"]
+OUTPUTS = ["Cmd", "Next_Integral"]
 
 
 def sources():
@@ -100,7 +100,7 @@ def references(file, code, token, owners, refs, review):
 def scan(files, symbol, review):
     # 以 (文件, 函数名) 区分不同翻译单元中的同名 static 函数。
     refs, bodies, exports, calls = defaultdict(list), {}, defaultdict(list), defaultdict(list)
-    token = re.compile(r"\b(?:pe_pi_step|PI_Axis_Calc)\b" if symbol == PUBLIC else rf"\b{symbol}\b")
+    token = re.compile(r"\b(?:PI_Reg_Step|PI_Axis_Step)\b" if symbol == PUBLIC else rf"\b{symbol}\b")
     for file, text in files.items():
         if file.lower().endswith(".m"):
             for line, row in enumerate(text.splitlines(), 1):
@@ -150,21 +150,21 @@ def trace(graph, start, target, exclude):
 
 def check_paths(graph, result, review, use_axis, consumers):
     # 端点来自实际运行和测试入口。按当版 PI 调用者找中间段，重命名不要求恢复包装层。
-    tick = ("A05_RTE/Loop_RTE.c", "pe_tick")
-    board = ("A00_Products/DTP/F28335/F28335_Target.c", "pe_target_io_step")
-    speed_check = (MOTOR, "SpdCtrl_Exec")
+    tick = ("A05_RTE/Loop_RTE.c", "Loop_RTE_Step")
+    board = ("A00_Products/DTP/F28335/F28335_Target.c", "F28335_Target_IO_Step")
+    speed_check = (MOTOR, "Spd_Ctrl_Step")
     scalar = (PI, PUBLIC)
     terminal = (PI, AXIS) if use_axis else scalar
     scalar_path = (scalar, terminal) if use_axis else (scalar,)
     routes = {
         "loop": (tick, *scalar_path),
-        "adapter": ((LOOP, "pe_asw_fast_step"), *scalar_path),
-        "independent": ((RTE_TEST, "two_channels"), tick),
+        "adapter": ((LOOP, "Loop_Ctrl_Step"), *scalar_path),
+        "independent": ((RTE_TEST, "Test_Two_Ch"), tick),
     }
     for label, start, file in (
         ("speed", board, MOTOR), ("speed_checked", speed_check, MOTOR),
-        ("current", board, DTP), ("current_ref", (DTP, "pe_current_step"), DTP),
-        ("isolation", (DRIVE_TEST, "isolation"), DTP),
+        ("current", board, DTP), ("current_ref", (DTP, "Cur_Ctrl_Step"), DTP),
+        ("isolation", (DRIVE_TEST, "Test_Isolation"), DTP),
     ):
         sites = consumers[file]
         if len(sites) == 1 and sites[0].get("caller"):
@@ -174,7 +174,7 @@ def check_paths(graph, result, review, use_axis, consumers):
     for label, points in routes.items():
         names = [points[0][1]]
         for src, dst in zip(points, points[1:]):
-            # 已核准参数的速度支路不能靠另一支路的 SpdCtrl_Exec 补齐。
+            # 已核准参数的速度支路不能靠另一支路的 Spd_Ctrl_Step 补齐。
             segment = trace(graph, src, dst, speed_check if label == "speed" else None)
             if not segment:
                 review.append(f"{src[0]} 的 {src[1]} 未追踪到 {dst[0]} 的 {dst[1]}")
@@ -193,16 +193,13 @@ def check_pi(refs, review, fail, use_axis):
     if use_axis:
         signatures.append((AXIS, AXIS_HEADER))
     for name, header in signatures:
-        expected = params if name == PUBLIC else params + ["float *raw"]
+        expected = params if name == PUBLIC else params + ["float *Raw_Value"]
         for kind, file in (("declaration", header), ("definition", PI)):
             found = [r for r in refs[name] if r["kind"] == kind]
             if len(found) != 1 or found[0]["file"] != file:
                 review.append(f"{file} 需要唯一的 {name} {kind}，请核对声明、定义和条件编译")
                 continue
             args = [re.sub(r"\s*\*\s*", " *", arg) for arg in found[0]["args"]]
-            # 内部声明写 raw，实现用 raw_value 避免与局部计算量重名。
-            if name == AXIS and args[-1:] == ["float *raw_value"]:
-                args[-1] = "float *raw"
             if found[0]["returns"] != "uint16_t" or args != expected:
                 (fail if name == PUBLIC and kind == "declaration" else review).append(
                     f"{file}:{found[0]['line']} 的 {name} 返回值或参数与当前约定不符")
@@ -211,10 +208,10 @@ def check_pi(refs, review, fail, use_axis):
                 fail.append(f"{ref['file']}:{ref['line']} 的 {name} 应有 {len(expected)} 个实参")
 
     public = [r for r in refs[PUBLIC] if r["kind"] == "call"]
-    for file, caller in ((LOOP, "pe_loop_step"),
-                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "pi_limits"),
-                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "bad_inputs"),
-                         ("A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c", "signal")):
+    for file, caller in ((LOOP, "Loop_Step"),
+                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "Test_PI_Lim"),
+                         ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "Test_Bad_In"),
+                         ("A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c", "Test_Signal")):
         if not any(r["file"] == file and r.get("caller") == caller for r in public):
             review.append(f"{file} 的 {caller} 未找到预期的 {PUBLIC} 直接调用")
     if use_axis:
@@ -245,11 +242,11 @@ def check_pi(refs, review, fail, use_axis):
             if file == PI:
                 valid = args[:8] == INPUTS + OUTPUTS and args[8].startswith("&")
             elif file == MOTOR:
-                valid = args[5:] == ["s->integral", "&s->torque", "&s->integral", "&raw"]
+                valid = args[5:] == ["State->Integral", "&State->Trq", "&State->Integral", "&Raw"]
             else:
-                valid = args[5:] == ["old->x[i]", "&u", "&out->next.x[i]", "&out->raw.x[i]"]
+                valid = args[5:] == ["Old->X[i]", "&Volt", "&Out->Next.X[i]", "&Out->Raw.X[i]"]
             if not valid:
-                swapped = args[7:] in (["&raw", "&s->integral"], ["&out->raw.x[i]", "&out->next.x[i]"])
+                swapped = args[7:] in (["&Raw", "&State->Integral"], ["&Out->Raw.X[i]", "&Out->Next.X[i]"])
                 issues = fail if swapped or len(set(args[6:])) < 3 else review
                 issues.append(f"{file}:{site['line']} 请复核 {site.get('caller')} 传入 {AXIS} 的参数和输出顺序")
     return consumers
@@ -266,9 +263,9 @@ def check_mapping(files, result, review):
     if names != INPUTS + OUTPUTS:
         review.append(f"{importer} 的 expected 参数顺序与 PI 约定不符")
     for part in ("InterfaceHeaders='PI_Reg.h'", "SourceFiles=fullfile(source,'PI_Reg.c')",
-                 "getFunctions(importer.ParseInfo,'pe_pi_step')", "isequal({args.Name},expected)",
+                 "getFunctions(importer.ParseInfo,'PI_Reg_Step')", "isequal({args.Name},expected)",
                  "forindex=7:8", "args(index).Scope='Output'", "args(index).Size='1'",
-                 "ReturnArgument.Label='valid'", "importer.import('Functions',{'pe_pi_step'})"):
+                 "ReturnArgument.Label='is_Valid'", "importer.import('Functions',{'PI_Reg_Step'})"):
         if part not in flat:
             review.append(f"{importer} 中未识别映射项 {part}")
     counts = re.search(r"isequal\s*\(\s*ports\(1:2\)\s*,\s*\[\s*(\d+)[,\s]+(\d+)\s*\]\s*\)", matlab)
@@ -302,10 +299,10 @@ def check_tests(files, bodies, result, review):
                 result["test_scope"][group].append(name)
 
     # 保留单环查询的旧字段。两级测试分别核对 CTest、程序分派和实际状态变量。
-    result["multi_instance"] = dict(file=RTE_TEST, function="two_channels", case="independent")
+    result["multi_instance"] = dict(file=RTE_TEST, function="Test_Two_Ch", case="independent")
     result["multi_instance_cases"] = []
-    for case, program, file, fn in (("independent", "pe_tests", RTE_TEST, "two_channels"),
-                                    ("isolation", "test_drive", DRIVE_TEST, "isolation")):
+    for case, program, file, fn in (("independent", "pe_tests", RTE_TEST, "Test_Two_Ch"),
+                                    ("isolation", "test_drive", DRIVE_TEST, "Test_Isolation")):
         registration = cases.get(case, {})
         if registration.get("level") != "Integration" or registration.get("command") != f"{program} {case}":
             review.append(f"{CMAKE} 未找到 {program} {case} 的集成测试调度")
@@ -326,29 +323,29 @@ def check_tests(files, bodies, result, review):
                         body_line=text.count("\n", 0, start) + 1 if start else None)
         result["multi_instance_cases"].append(evidence)
         if case == "independent":
-            pairs = re.findall(r"pe_tick\(&(\w+),&(\w+),", body)
+            pairs = re.findall(r"Loop_RTE_Step\(&(\w+),&(\w+),", body)
             states = sorted({state for _, state in pairs})
             evidence["instances"] = states
             if len(states) < 2 or len({board for board, _ in pairs}) < 2:
-                review.append(f"{file} 的 {fn} 未识别两组独立的板级对象和 PeLoop 实例")
-            if ".feedback=NAN" not in body or not any(
-                    f"CHECK({a}.fault_latched&&!{b}.fault_latched" in body
+                review.append(f"{file} 的 {fn} 未识别两组独立的板级对象和 Struct_Loop_State 实例")
+            if ".Fbk=NAN" not in body or not any(
+                    f"CHECK({a}.is_Flt_Latched&&!{b}.is_Flt_Latched" in body
                     for a in states for b in states if a != b):
                 review.append(f"{file} 的 {fn} 需核对无效反馈注入和故障隔离断言")
         else:
-            init = dict(re.findall(r"pe_drive_init\(&(\w+),[^,]+,(\w+),", body))
-            stepped = set(re.findall(r"\bstep\(&(\w+),", body))
+            init = dict(re.findall(r"Drive_RTE_Init\(&(\w+),[^,]+,(\w+),", body))
+            stepped = set(re.findall(r"\bTest_Step\(&(\w+),", body))
             peers = sorted(stepped.intersection(init))
             baseline = sorted(stepped.difference(init))
             evidence.update(instances=peers, reference=baseline)
             # 要求两实例比较同一积分成员、同一轴。中间结构名从用例取证。
-            integral = r"((?:\.\w+)*\.integral\.x\[\w+\])"
+            integral = r"((?:\.\w+)*\.Integral\.X\[\w+\])"
             if len({init[s] for s in peers}) < 2 or not any(
                     f"{ref}={peer};" in body and re.search(
                         rf"\b{peer}{integral}=={ref}\1", body)
                     for ref in baseline for peer in peers):
                 review.append(f"{file} 的 {fn} 需核对不同实例 ID、独立运行对照与四轴积分比较")
-            if not all(term in body for term in (".trip_mask=", ".command.reset=", ".speed_called==")):
+            if not all(term in body for term in (".Trip_Mask=", ".Cmd.is_Rst=", ".is_Spd_Called==")):
                 review.append(f"{file} 的 {fn} 需核对故障注入、单路复位与速度环调度断言")
 
 

@@ -12,357 +12,359 @@
 #define ZERO_STILL_CODES 2
 #define ZERO_INV_SAMPLES (1.0f / PE_ZERO_SAMPLES)
 
-static void reset_zero(PeTarget *t);
+static void ADC_Zero_Rst(Struct_F28335_Target *Target);
 
-PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
+Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_Cfg *Cfg)
 {
-    if (!t) return PE_INVALID;
-    t->busy = false;
-    t->entries = t->completed = t->reentries = 0;
-    t->tbprd = 0;
-    t->output = (PeDriveOutput){0};
-    t->status = PE_INVALID;
-    t->input = (PeDriveInput){0};
-    t->nominal_us = t->samples = 0;
-    t->adc_misses = t->spi_errors = 0;
-    static const PeTargetAdc empty_adc = {.recorded = false};
-    t->adc = empty_adc;
-    const PeAdcConfig automatic = {PE_ADC_AUTO, PE_ADC_AUTO, 0, 1};
-    pe_adc_prepare(&automatic, 1, &t->adc.active);
-    t->clock_started = false;
-    reset_zero(t);
-    t->rdc = (PeRdcDiag){0};
-    t->trip_phases = 0;
+    if (!Target) return PE_INVALID;
+    Target->is_Busy = false;
+    Target->Entries = Target->Completed = Target->Reentries = 0;
+    Target->TBPRD = 0;
+    Target->Out = (Struct_Drive_Out){0};
+    Target->e_Status = PE_INVALID;
+    Target->In = (Struct_Drive_In){0};
+    Target->Nominal_Time = Target->Samples = 0;
+    Target->ADC_Misses = Target->SPI_Err = 0;
+    static const Struct_Target_ADC Empty_ADC = {.is_Recorded = false};
+    Target->ADC = Empty_ADC;
+    const Struct_ADC_Cfg Auto = {PE_ADC_AUTO, PE_ADC_AUTO, 0, 1};
+    ADC_Prepare(&Auto, 1, &Target->ADC.Active);
+    Target->is_Clk_Started = false;
+    ADC_Zero_Rst(Target);
+    Target->RDC = (Struct_RDC_Diag){0};
+    Target->Trip_Phs_Mask = 0;
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
-    if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ) {
-        pe_drive_init_top(&t->rte, NULL, 1, 0, 1, 0, true);
+    if (!Cfg || Cfg->Period > 2UL * UINT16_MAX / PE_SYSCLK_MHZ) {
+        Drive_RTE_PWM_Init(&Target->RTE, NULL, 1, 0, 1, 0, true);
         return PE_INVALID;
     }
-    PeDriveConfig board = *config;
-    if (!board.startup_timeout_us) board.startup_timeout_us = PE_STARTUP_LIMIT_US;
-    const uint16_t top = (uint16_t)(board.period_us * PE_SYSCLK_MHZ / 2UL);
-    if (pe_drive_init_top(&t->rte, &board, 1, 0, 1, top, true) != PE_OK) return PE_INVALID;
-    t->tbprd = top;
-    t->status = PE_WAIT;
+    Struct_Drive_Cfg Board = *Cfg;
+    if (!Board.Startup_Timeout) Board.Startup_Timeout = PE_STARTUP_LIMIT_US;
+    const uint16_t Top = (uint16_t)(Board.Period * PE_SYSCLK_MHZ / 2UL);
+    if (Drive_RTE_PWM_Init(&Target->RTE, &Board, 1, 0, 1, Top, true) != PE_OK) return PE_INVALID;
+    Target->TBPRD = Top;
+    Target->e_Status = PE_WAIT;
     return PE_OK;
 }
 
-static uint16_t bridge_mask(uint16_t phases)
+static uint16_t Bridge_Mask(uint16_t Phs)
 {
-    return (uint16_t)(((phases & 7U) ? 1U : 0U) | ((phases & 56U) ? 2U : 0U));
+    return (uint16_t)(((Phs & 7U) ? 1U : 0U) | ((Phs & 56U) ? 2U : 0U));
 }
 
 /* 顺序只在这里定义。动作有效区沿用原板级判据，恢复窗为离线示例。 */
-const PeAdcBoard pe_f28335_adc_board = {
+const Struct_ADC_Board F28335_ADC_Board = {
     {1, 0, 4, 2, 3, 5, 7, 8, 6, 9}, {0.6f, 2.8f}, {0.65f, 2.75f}
 };
 
-static void reset_zero(PeTarget *t)
+static void ADC_Zero_Rst(Struct_F28335_Target *Target)
 {
-    static const PeZero initial = {0};
-    t->zero = initial;
-    for (int i = 0; i < 8; ++i) t->zero.offset[i] = ZERO_NOMINAL_V;
-    t->dc_current_valid = 0;
-    t->dc_current[0] = t->dc_current[1] = 0;
+    static const Struct_ADC_Zero Initial = {0};
+    Target->Zero = Initial;
+    for (int i = 0; i < 8; ++i) Target->Zero.Offs[i] = ZERO_NOMINAL_V;
+    Target->Dc_Cur_Valid_Mask = 0;
+    Target->Dc_Cur[0] = Target->Dc_Cur[1] = 0;
 }
 
-PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_t base,
-                                 uint32_t now, bool stopped, bool inhibited)
+Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_Cfg *Cfg, uint32_t Base,
+                                 uint32_t Now, bool is_Triggers_Stopped, bool is_Inhibited)
 {
-    if (!t || !config || !t->rte.initialized) return PE_INVALID;
-    PeDriveRte *r = &t->rte;
-    const bool startup = !t->entries && r->drive.mode == PE_SLEEP;
-    if (!stopped || !inhibited || t->busy || !r->pwm.inhibited ||
-        (!startup && (r->drive.mode != PE_STANDBY || !t->input.inhibited || t->input.command.enable)) ||
-        t->trip_phases || r->drive.latched ||
-        r->cal.status == PE_QUEUED || r->cal.status == PE_READY ||
-        base != t->adc.active.version || base == UINT32_MAX) return PE_REJECTED;
-    PeAdcSetup next;
-    if (!pe_adc_prepare(config, base+1U, &next)) return PE_INVALID;
+    if (!Target || !Cfg || !Target->RTE.is_Init) return PE_INVALID;
+    Struct_Drive_RTE *RTE = &Target->RTE;
+    const bool is_Startup = !Target->Entries && RTE->Drive.e_Mode == PE_SLEEP;
+    if (!is_Triggers_Stopped || !is_Inhibited || Target->is_Busy || !RTE->PWM.is_Inhibited ||
+        (!is_Startup && (RTE->Drive.e_Mode != PE_STANDBY || !Target->In.is_Inhibited || Target->In.Cmd.is_Enb)) ||
+        Target->Trip_Phs_Mask || RTE->Drive.Flt_Latched ||
+        RTE->Calib.e_Status == PE_QUEUED || RTE->Calib.e_Status == PE_READY ||
+        Base != Target->ADC.Active.Ver || Base == UINT32_MAX) return PE_REJECTED;
+    Struct_ADC_Setup Next;
+    if (!ADC_Prepare(Cfg, Base+1U, &Next)) return PE_INVALID;
     /* 停触发后独占重建，保留控制参数、事件计数和首因。 */
-    Rte_Rebind(r, now);
-    r->drive.adc_version = next.version;
-    t->adc.active = next;
-    t->adc.frame = (PeAdcData){0};
-    t->input = (PeDriveInput){0};
-    t->output = (PeDriveOutput){0};
-    t->rdc.history = false;
-    t->clock_started = false;
-    reset_zero(t);
-    t->status = PE_WAIT;
+    RTE_Rebind(RTE, Now);
+    RTE->Drive.ADC_Ver = Next.Ver;
+    Target->ADC.Active = Next;
+    Target->ADC.Frame = (Struct_ADC_Data){0};
+    Target->In = (Struct_Drive_In){0};
+    Target->Out = (Struct_Drive_Out){0};
+    Target->RDC.is_History = false;
+    Target->is_Clk_Started = false;
+    ADC_Zero_Rst(Target);
+    Target->e_Status = PE_WAIT;
     return PE_OK;
 }
 
-static void convert_adc(PeTarget *t, const PeF28335Raw *raw)
+static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
-    PeDriveInput *in = &t->input;
-    PeAdcQuality *q = &in->adc;
-    PeAdcData *f = &t->adc.frame;
-    q->instance = in->instance;
-    q->event = in->event;
-    q->version = t->adc.active.version;
-    q->offsets_ready = t->zero.ready;
-    if (!t->rte.acquired) t->rte.drive.adc_version = q->version;
-    q->saturated = q->low = q->high = q->failed = q->recovery = 0;
-    q->bus_saturated = q->bus_failed = q->reason = 0;
-    in->present = raw->adc_ready;
-    if (!raw->adc_ready) {
-        t->dc_current_valid = 0;
-        in->valid_mask = in->bus_mask = q->received = 0;
-        in->sample = q->sample = q->time_us = 0;
+    Struct_Drive_In *In = &Target->In;
+    Struct_ADC_Quality *ADC_Quality = &In->ADC;
+    Struct_ADC_Data *Frame = &Target->ADC.Frame;
+    ADC_Quality->Inst = In->Inst;
+    ADC_Quality->Evt = In->Evt;
+    ADC_Quality->Ver = Target->ADC.Active.Ver;
+    ADC_Quality->is_Offs_Ready = Target->Zero.is_Ready;
+    if (!Target->RTE.is_Acquired) Target->RTE.Drive.ADC_Ver = ADC_Quality->Ver;
+    ADC_Quality->Sat_Mask = ADC_Quality->Low_Mask = ADC_Quality->High_Mask = ADC_Quality->Failed_Mask = ADC_Quality->Recovery_Mask = 0;
+    ADC_Quality->Bus_Sat_Mask = ADC_Quality->Bus_Failed_Mask = ADC_Quality->Reason = 0;
+    In->is_Present = Raw->is_ADC_Ready;
+    if (!Raw->is_ADC_Ready) {
+        Target->Dc_Cur_Valid_Mask = 0;
+        In->Valid_Mask = In->Bus_Mask = ADC_Quality->Received_Mask = 0;
+        In->Sample = ADC_Quality->Sample = ADC_Quality->Time = 0;
         for (unsigned i = 0; i < 6; ++i) {
-            in->identity[i] = 0;
-            in->phase.x[i] = 0;
+            In->Identity[i] = 0;
+            In->Phs.X[i] = 0;
         }
-        in->Dc_Bus_Volt_Meas[0] = in->Dc_Bus_Volt_Meas[1] = 0;
-        static const PeAdcData empty = {0};
-        *f = empty;
-        q->reason = PE_ADC_MISSING;
-        ++t->adc_misses;
+        In->Dc_Bus_Volt_Meas[0] = In->Dc_Bus_Volt_Meas[1] = 0;
+        static const Struct_ADC_Data Empty = {0};
+        *Frame = Empty;
+        ADC_Quality->Reason = PE_ADC_MISSING;
+        ++Target->ADC_Misses;
     } else {
-        q->sample = in->sample = ++t->samples;
-        q->time_us = in->time.sample_us[0];
-        for (unsigned i = 0; i < 12; ++i) f->raw[i] = raw->adc[i];
-        const uint16_t mask = pe_adc_decode(&pe_f28335_adc_board, &t->adc.active, f, q);
-        in->valid_mask = mask & 63U;
-        t->dc_current_valid = mask >> 6;
-        in->bus_mask = (uint16_t)(3U & ~q->bus_failed);
+        ADC_Quality->Sample = In->Sample = ++Target->Samples;
+        ADC_Quality->Time = In->Time.Sample_Time[0];
+        for (unsigned i = 0; i < 12; ++i) Frame->Raw[i] = Raw->ADC[i];
+        const uint16_t Mask = ADC_Decode(&F28335_ADC_Board, &Target->ADC.Active, Frame, ADC_Quality);
+        In->Valid_Mask = Mask & 63U;
+        Target->Dc_Cur_Valid_Mask = Mask >> 6;
+        In->Bus_Mask = (uint16_t)(3U & ~ADC_Quality->Bus_Failed_Mask);
         for (unsigned i = 0; i < 6; ++i) {
-            in->identity[i] = (uint16_t)i;
-            in->phase.x[i] = (mask & (1U << i)) ?
-                (f->volts[i] - t->zero.offset[i])*24.99f : 0;
+            In->Identity[i] = (uint16_t)i;
+            In->Phs.X[i] = (Mask & (1U << i)) ?
+                (Frame->Volt[i] - Target->Zero.Offs[i])*24.99f : 0;
         }
         for (unsigned j = 0; j < 2; ++j) {
-            in->Dc_Bus_Volt_Meas[j] = (in->bus_mask & (1U << j)) ? f->volts[8U+j]*99.920457f : 0;
-            if (t->dc_current_valid & (1U << j))
-                t->dc_current[j] = (f->volts[6U+j] - t->zero.offset[6U+j])*24.99f;
+            In->Dc_Bus_Volt_Meas[j] = (In->Bus_Mask & (1U << j)) ? Frame->Volt[8U+j]*99.920457f : 0;
+            if (Target->Dc_Cur_Valid_Mask & (1U << j))
+                Target->Dc_Cur[j] = (Frame->Volt[6U+j] - Target->Zero.Offs[6U+j])*24.99f;
         }
     }
     /* 首次异常同时冻结全部通道。没有 ADC 帧时只留事件，不沿用旧原码或系数。 */
-    if (!t->adc.recorded && (in->bus_mask != 3U || in->valid_mask != 63U ||
-                             t->dc_current_valid != 3U)) {
-        t->adc.first = *q;
-        t->adc.first_data = *f;
-        t->adc.recorded = true;
+    if (!Target->ADC.is_Recorded && (In->Bus_Mask != 3U || In->Valid_Mask != 63U ||
+                             Target->Dc_Cur_Valid_Mask != 3U)) {
+        Target->ADC.First = *ADC_Quality;
+        Target->ADC.First_Data = *Frame;
+        Target->ADC.is_Recorded = true;
     }
 }
 
 /* 两个 12 位机械码的最短有向差，半圈歧义由步进限值否决。 */
-static int16_t delta_codes(uint16_t a, uint16_t b)
+static int16_t RDC_Code_Delta(uint16_t A, uint16_t B)
 {
-    return (int16_t)((a + 6144U - b) & 4095U) - 2048;
+    return (int16_t)((A + 6144U - B) & 4095U) - 2048;
 }
 
-static uint32_t resolver(PeTarget *t, const PeF28335Raw *raw)
+static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
-    PeRdcDiag *d = &t->rdc;
-    const uint16_t code = raw->position_word >> 4;
-    d->fault = 0;
-    d->delta = 0;
-    if (raw->position_status != PE_RDC_OK) {
-        ++t->spi_errors;
-        d->fault |= raw->position_status == PE_RDC_STALE ? PE_RDC_OLD :
-                    raw->position_status == PE_RDC_TIMEOUT ? PE_RDC_LATE : PE_RDC_OVERFLOW;
-    } else if (raw->rdc_fault) {
-        d->fault |= raw->rdc_fault;
+    Struct_RDC_Diag *RDC_Diag = &Target->RDC;
+    const uint16_t Code = Raw->Pos_Word >> 4;
+    RDC_Diag->Flt = 0;
+    RDC_Diag->Delta = 0;
+    if (Raw->e_Pos_Status != PE_RDC_OK) {
+        ++Target->SPI_Err;
+        RDC_Diag->Flt |= Raw->e_Pos_Status == PE_RDC_STALE ? PE_RDC_OLD :
+                    Raw->e_Pos_Status == PE_RDC_TIMEOUT ? PE_RDC_LATE : PE_RDC_OVERFLOW;
+    } else if (Raw->RDC_Flt) {
+        RDC_Diag->Flt |= Raw->RDC_Flt;
         for (int i = 0; i < 8; ++i)
-            if (raw->rdc_fault & (1U << i)) ++d->device_count[i];
-    } else if (d->history) {
-        d->delta = delta_codes(code, d->last_good);
-        if (fabsf((float)d->delta * (PE_TAU_F / 4096.0f)) > t->rte.active.config.max_step)
-            d->fault |= PE_RDC_JUMP;
+            if (Raw->RDC_Flt & (1U << i)) ++RDC_Diag->Device_Cnt[i];
+    } else if (RDC_Diag->is_History) {
+        RDC_Diag->Delta = RDC_Code_Delta(Code, RDC_Diag->Last_Good);
+        if (fabsf((float)RDC_Diag->Delta * (PE_TAU_F / 4096.0f)) > Target->RTE.Active.Cfg.Max_Step)
+            RDC_Diag->Flt |= PE_RDC_JUMP;
     }
-    if (d->fault) {
-        d->latched |= d->fault;
-        ++d->failed;
-        ++d->consecutive;
-        d->bad_word = raw->position_word;
-        d->bad_reason = d->fault;
-        d->bad_delta = d->delta;
-        d->bad_event = t->input.event;
-        d->bad_us = raw->irq_us;
-        d->history = false;
-        t->input.position_valid = false;
-        t->input.mechanical = 0;
+    if (RDC_Diag->Flt) {
+        RDC_Diag->Latched |= RDC_Diag->Flt;
+        ++RDC_Diag->Failed;
+        ++RDC_Diag->Consecutive;
+        RDC_Diag->Bad_Word = Raw->Pos_Word;
+        RDC_Diag->Bad_Reason = RDC_Diag->Flt;
+        RDC_Diag->Bad_Delta = RDC_Diag->Delta;
+        RDC_Diag->Bad_Evt = Target->In.Evt;
+        RDC_Diag->Bad_Time = Raw->IRQ_Time;
+        RDC_Diag->is_History = false;
+        Target->In.is_Pos_Valid = false;
+        Target->In.Mech_Ang = 0;
         return PE_F_MOTION;
     }
-    d->last_good = code;
-    d->history = true;
-    d->consecutive = 0;
-    const uint16_t angle = (uint16_t)((code + 4096U - 4025U) & 4095U);
-    t->input.mechanical = (float)angle * (PE_TAU_F / 4096.0f);
-    t->input.position_valid = true;
+    RDC_Diag->Last_Good = Code;
+    RDC_Diag->is_History = true;
+    RDC_Diag->Consecutive = 0;
+    const uint16_t Ang = (uint16_t)((Code + 4096U - 4025U) & 4095U);
+    Target->In.Mech_Ang = (float)Ang * (PE_TAU_F / 4096.0f);
+    Target->In.is_Pos_Valid = true;
     return 0;
 }
 
-static uint32_t calibrate(PeTarget *t, uint32_t faults)
+static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
 {
-    PeZero *z = &t->zero;
-    PeDriveInput *in = &t->input;
-    const PeDrive *s = &t->rte.drive;
-    const uint32_t age = in->now_us - s->entered_us;
-    const bool complete = in->valid_mask == 63 && in->bus_mask == 3 &&
-                          t->dc_current_valid == 3;
-    const bool safe = in->inhibited && !in->trip_mask && !s->latched && !faults;
-    in->self_test_ok = complete && safe && (s->mode == PE_INIT ? age >= PE_ZERO_SETTLE_US :
-                                             s->mode != PE_SLEEP);
-    in->offsets_ok = z->ready && in->self_test_ok;
-    if (z->ready || s->mode != PE_CALIB) return 0;
-    if (age >= t->rte.active.config.startup_timeout_us) z->reason |= PE_ZERO_EXPIRED;
-    if (!safe || z->pending) z->reason |= PE_ZERO_INTERRUPTED;
-    if (!complete || faults) {
-        z->bad_channels = (uint16_t)(0xffU & ~(in->valid_mask | (t->dc_current_valid << 6)));
-        z->reason |= PE_ZERO_INPUT;
+    Struct_ADC_Zero *Zero = &Target->Zero;
+    Struct_Drive_In *In = &Target->In;
+    const Struct_Drive_State *State = &Target->RTE.Drive;
+    const uint32_t Age = In->Now - State->Entered_Time;
+    const bool is_Done = In->Valid_Mask == 63 && In->Bus_Mask == 3 &&
+                          Target->Dc_Cur_Valid_Mask == 3;
+    const bool is_Safe = In->is_Inhibited && !In->Trip_Mask && !State->Flt_Latched && !Flt;
+    In->is_Self_Test_OK = is_Done && is_Safe && (State->e_Mode == PE_INIT ? Age >= PE_ZERO_SETTLE_US :
+                                             State->e_Mode != PE_SLEEP);
+    In->is_Offs_OK = Zero->is_Ready && In->is_Self_Test_OK;
+    if (Zero->is_Ready || State->e_Mode != PE_CALIB) return 0;
+    if (Age >= Target->RTE.Active.Cfg.Startup_Timeout) Zero->Reason |= PE_ZERO_EXPIRED;
+    if (!is_Safe || Zero->is_Pending) Zero->Reason |= PE_ZERO_INTERRUPTED;
+    if (!is_Done || Flt) {
+        Zero->Bad_Ch = (uint16_t)(0xffU & ~(In->Valid_Mask | (Target->Dc_Cur_Valid_Mask << 6)));
+        Zero->Reason |= PE_ZERO_INPUT;
     }
-    if (z->reason) return PE_F_CONFIG;
+    if (Zero->Reason) return PE_F_CONFIG;
 
-    if (!z->count) z->anchor = t->rdc.last_good;
-    const int16_t move = delta_codes(t->rdc.last_good, z->anchor);
-    if (move < -ZERO_STILL_CODES || move > ZERO_STILL_CODES) z->reason |= PE_ZERO_MOVING;
+    if (!Zero->Cnt) Zero->Anchor = Target->RDC.Last_Good;
+    const int16_t Move = RDC_Code_Delta(Target->RDC.Last_Good, Zero->Anchor);
+    if (Move < -ZERO_STILL_CODES || Move > ZERO_STILL_CODES) Zero->Reason |= PE_ZERO_MOVING;
     for (int i = 0; i < 8; ++i) {
-        const float v = t->adc.frame.volts[i];
-        if (!z->count || v < z->low[i]) z->low[i] = v;
-        if (!z->count || v > z->high[i]) z->high[i] = v;
-        uint16_t reason = 0;
-        if (fabsf(v - ZERO_NOMINAL_V) > ZERO_BAND_V) reason |= PE_ZERO_RANGE;
-        if (z->high[i] - z->low[i] > ZERO_SPAN_V) reason |= PE_ZERO_SPREAD;
-        if (reason) {
-            z->bad_channels |= (uint16_t)(1U << i);
-            z->reason |= reason;
+        const float V = Target->ADC.Frame.Volt[i];
+        if (!Zero->Cnt || V < Zero->Low[i]) Zero->Low[i] = V;
+        if (!Zero->Cnt || V > Zero->High[i]) Zero->High[i] = V;
+        uint16_t Reason = 0;
+        if (fabsf(V - ZERO_NOMINAL_V) > ZERO_BAND_V) Reason |= PE_ZERO_RANGE;
+        if (Zero->High[i] - Zero->Low[i] > ZERO_SPAN_V) Reason |= PE_ZERO_SPREAD;
+        if (Reason) {
+            Zero->Bad_Ch |= (uint16_t)(1U << i);
+            Zero->Reason |= Reason;
         }
     }
-    if (z->reason) return PE_F_CONFIG;
+    if (Zero->Reason) return PE_F_CONFIG;
     /* 累计相对名义中点的差，减少单精度累加误差。最后一拍仍用原工作组。 */
-    for (int i = 0; i < 8; ++i) z->sum_delta[i] += t->adc.frame.volts[i] - ZERO_NOMINAL_V;
-    if (++z->count == PE_ZERO_SAMPLES) {
+    for (int i = 0; i < 8; ++i) Zero->Sum_Delta[i] += Target->ADC.Frame.Volt[i] - ZERO_NOMINAL_V;
+    if (++Zero->Cnt == PE_ZERO_SAMPLES) {
         for (int i = 0; i < 8; ++i)
-            z->candidate[i] = ZERO_NOMINAL_V + z->sum_delta[i]*ZERO_INV_SAMPLES;
-        z->pending = true;
+            Zero->Cand[i] = ZERO_NOMINAL_V + Zero->Sum_Delta[i]*ZERO_INV_SAMPLES;
+        Zero->is_Pending = true;
     }
     return 0;
 }
 
-static uint32_t acquire(PeTarget *t, const PeF28335Raw *raw, uint32_t event,
-                        const PeDriveCommand *simulation)
+static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
+                                   uint32_t Evt, const Struct_Drive_Cmd *Simulation)
 {
-    const PeDriveConfig *c = &t->rte.active.config;
-    const uint32_t period = c->period_us;
+    const Struct_Drive_Cfg *Cfg = &Target->RTE.Active.Cfg;
+    const uint32_t Period = Cfg->Period;
     /* 首拍定基，后续按载波名义周期推进。 */
-    if (t->clock_started) {
-        t->nominal_us += period;
+    if (Target->is_Clk_Started) {
+        Target->Nominal_Time += Period;
     } else {
-        t->clock_started = true;
-        t->nominal_us = raw->irq_us;
+        Target->is_Clk_Started = true;
+        Target->Nominal_Time = Raw->IRQ_Time;
     }
-    const uint32_t now = t->nominal_us;
-    PeDriveInput *in = &t->input;
-    in->now_us = now;
-    in->time.clock = t->rte.clock;
-    in->time.position_us = now;
-    in->time.sample_us[0] = in->time.sample_us[1] = now - period/2U;
-    in->time.load_us = now + period;
-    in->time.load_id = event + 1U;
-    in->time.center_us[0] = in->time.center_us[1] = in->time.load_us + period/2U;
-    in->inhibited = raw->inhibited;
-    in->service_released = true;
-    in->reset_authorized = false;
-    in->bootstrap_id = 0;
-    in->charging_mask = in->exited_mask = 0;
-    t->trip_phases |= raw->trip_phases;
-    in->trip_mask = bridge_mask(t->trip_phases);
-    convert_adc(t, raw);
-    const uint32_t faults = resolver(t, raw);
-    const uint32_t zero_faults = calibrate(t, faults);
+    const uint32_t Now = Target->Nominal_Time;
+    Struct_Drive_In *In = &Target->In;
+    In->Now = Now;
+    In->Time.Clk = Target->RTE.Clk;
+    In->Time.Pos_Time = Now;
+    In->Time.Sample_Time[0] = In->Time.Sample_Time[1] = Now - Period/2U;
+    In->Time.Load_Time = Now + Period;
+    In->Time.Load_ID = Evt + 1U;
+    In->Time.Center_Time[0] = In->Time.Center_Time[1] = In->Time.Load_Time + Period/2U;
+    In->is_Inhibited = Raw->is_Inhibited;
+    In->is_Service_Released = true;
+    In->is_Rst_Authorized = false;
+    In->Bootstrap_ID = 0;
+    In->Charging_Mask = In->Exited_Mask = 0;
+    Target->Trip_Phs_Mask |= Raw->Trip_Phs_Mask;
+    In->Trip_Mask = Bridge_Mask(Target->Trip_Phs_Mask);
+    ADC_Frame_Convert(Target, Raw);
+    const uint32_t Flt = RDC_Step(Target, Raw);
+    const uint32_t Zero_Flt = ADC_Zero_Step(Target, Flt);
     /* 离线产品仅有本地禁用命令，没有使能或清锁源。 */
-    PeDriveCommand *cmd = &in->command;
-    cmd->owner = 1;
-    cmd->valid = true;
-    cmd->sequence = event;
-    cmd->time_us = now;
-    cmd->torque = c->search.torque;
-    cmd->reset = cmd->direct_authorized = false;
-    cmd->direct.d = cmd->direct.q = 0;
+    Struct_Drive_Cmd *Cmd = &In->Cmd;
+    Cmd->Owner = 1;
+    Cmd->is_Valid = true;
+    Cmd->Sequence = Evt;
+    Cmd->Time = Now;
+    Cmd->Trq = Cfg->Search.Trq;
+    Cmd->is_Rst = Cmd->is_Direct_Authorized = false;
+    Cmd->Direct.Dx = Cmd->Direct.Qx = 0;
 #if defined(PE_VIRTUAL_IO)
-    cmd->source = simulation ? simulation->source : PE_TORQUE;
-    cmd->target = simulation ? simulation->target : 0;
-    cmd->enable = simulation && simulation->enable;
+    Cmd->e_Src = Simulation ? Simulation->e_Src : PE_TORQUE;
+    Cmd->Target = Simulation ? Simulation->Target : 0;
+    Cmd->is_Enb = Simulation && Simulation->is_Enb;
 #else
-    (void)simulation;
-    cmd->source = PE_TORQUE;
-    cmd->target = 0;
-    cmd->enable = false;
+    (void)Simulation;
+    Cmd->e_Src = PE_TORQUE;
+    Cmd->Target = 0;
+    Cmd->is_Enb = false;
 #endif
-    return faults | zero_faults;
+    return Flt | Zero_Flt;
 }
 
-static PeStatus dispatch(PeTarget *t, uint32_t now, const PeDriveInput *frame,
-                         const PeF28335Raw *raw, const PeDriveCommand *simulation)
+static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now,
+                                      const Struct_Drive_In *Frame, const Struct_F28335_Raw *Raw,
+                                      const Struct_Drive_Cmd *Simulation)
 {
-    if (!t || !t->rte.initialized) return PE_INVALID;
-    const uint32_t event = t->entries++;
-    if (t->busy) {
-        ++t->reentries;
+    if (!Target || !Target->RTE.is_Init) return PE_INVALID;
+    const uint32_t Evt = Target->Entries++;
+    if (Target->is_Busy) {
+        ++Target->Reentries;
         return PE_REJECTED;
     }
-    t->busy = true;
+    Target->is_Busy = true;
     /* 取得本实例独占的本拍快照。重入时不得覆盖外层正在使用的帧。 */
-    PeWindowState window = {.load_id = event + 1U, .clock = t->rte.clock, .available_mask = 63};
-    if (raw) {
-        t->input.instance = t->rte.drive.instance;
-        t->input.version = t->rte.active.version;
-        t->input.event = event;
-        window.faults = acquire(t, raw, event, simulation);
+    Struct_Window_State Window = {.Load_ID = Evt + 1U, .Clk = Target->RTE.Clk, .Available_Mask = 63};
+    if (Raw) {
+        Target->In.Inst = Target->RTE.Drive.Inst;
+        Target->In.Ver = Target->RTE.Active.Ver;
+        Target->In.Evt = Evt;
+        Window.Flt = F28335_Sample_Step(Target, Raw, Evt, Simulation);
     } else {
-        if (frame) t->input = *frame;
+        if (Frame) Target->In = *Frame;
         else {
-            static const PeDriveInput missing = {.service_released = true};
-            t->input = missing;
-            t->input.instance = t->rte.drive.instance;
-            t->input.version = t->rte.active.version;
+            static const Struct_Drive_In Missing = {.is_Service_Released = true};
+            Target->In = Missing;
+            Target->In.Inst = Target->RTE.Drive.Inst;
+            Target->In.Ver = Target->RTE.Active.Ver;
         }
-        t->input.event = event;
-        t->input.now_us = now;
+        Target->In.Evt = Evt;
+        Target->In.Now = Now;
     }
-    t->status = Rte_Execute(&t->rte, &t->input, &window, &t->output,
-                            raw ? PE_PATH_ACTIVE : PE_PATH_FRAME);
-    if (t->status == PE_OK) ++t->completed;
-    t->busy = false;
-    return t->status;
+    Target->e_Status = RTE_Path_Step(&Target->RTE, &Target->In, &Window, &Target->Out,
+                            Raw ? PE_PATH_ACTIVE : PE_PATH_FRAME);
+    if (Target->e_Status == PE_OK) ++Target->Completed;
+    Target->is_Busy = false;
+    return Target->e_Status;
 }
 
-PeStatus pe_target_pwm_step(PeTarget *t, uint32_t now_us, const PeDriveInput *frame)
+Enum_Status F28335_Target_PWM_Step(Struct_F28335_Target *Target, uint32_t Now, const Struct_Drive_In *Frame)
 {
-    return dispatch(t, now_us, frame, NULL, NULL);
+    return F28335_Target_Step(Target, Now, Frame, NULL, NULL);
 }
 
-PeStatus pe_target_io_step(PeTarget *t, const PeF28335Raw *raw)
+Enum_Status F28335_Target_IO_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
-    return raw ? dispatch(t, 0, NULL, raw, NULL) : PE_INVALID;
+    return Raw ? F28335_Target_Step(Target, 0, NULL, Raw, NULL) : PE_INVALID;
 }
 
 #if defined(PE_VIRTUAL_IO)
-PeStatus pe_target_virtual_step(PeTarget *t, const PeF28335Raw *raw, const PeDriveCommand *cmd)
+Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
+                                       const Struct_Drive_Cmd *Cmd)
 {
-    return raw && cmd ? dispatch(t, 0, NULL, raw, cmd) : PE_INVALID;
+    return Raw && Cmd ? F28335_Target_Step(Target, 0, NULL, Raw, Cmd) : PE_INVALID;
 }
 #endif
 
-void pe_target_finish(PeTarget *t, uint16_t trips)
+void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
 {
-    t->trip_phases |= trips;
-    if (t->trip_phases) t->rte.drive.trip_bridge |= bridge_mask(t->trip_phases);
-    if (trips) pe_rte_inhibit(&t->rte, &t->output, PE_F_TRIP, t->input.event);
-    PeZero *z = &t->zero;
-    if (!z->ready && t->output.faults && z->count)
-        z->reason |= PE_ZERO_INTERRUPTED;
-    if (z->pending) {
-        z->pending = false;
-        if (z->reason || t->status != PE_OK || t->rte.drive.mode != PE_CALIB ||
-            !t->rte.pwm.inhibited || t->trip_phases) {
-            z->reason |= PE_ZERO_INTERRUPTED;
+    Target->Trip_Phs_Mask |= Trip_Phs_Mask;
+    if (Target->Trip_Phs_Mask) Target->RTE.Drive.Trip_Bridge_Mask |= Bridge_Mask(Target->Trip_Phs_Mask);
+    if (Trip_Phs_Mask) Drive_RTE_Inhibit(&Target->RTE, &Target->Out, PE_F_TRIP, Target->In.Evt);
+    Struct_ADC_Zero *Zero = &Target->Zero;
+    if (!Zero->is_Ready && Target->Out.Flt && Zero->Cnt)
+        Zero->Reason |= PE_ZERO_INTERRUPTED;
+    if (Zero->is_Pending) {
+        Zero->is_Pending = false;
+        if (Zero->Reason || Target->e_Status != PE_OK || Target->RTE.Drive.e_Mode != PE_CALIB ||
+            !Target->RTE.PWM.is_Inhibited || Target->Trip_Phs_Mask) {
+            Zero->Reason |= PE_ZERO_INTERRUPTED;
             return;
         }
-        for (int i = 0; i < 8; ++i) z->offset[i] = z->candidate[i];
-        z->ready = true;
+        for (int i = 0; i < 8; ++i) Zero->Offs[i] = Zero->Cand[i];
+        Zero->is_Ready = true;
     }
 }

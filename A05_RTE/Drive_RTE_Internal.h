@@ -6,14 +6,14 @@
 #include "Drive_Ctrl_Internal.h"
 
 /* 已初始化目标或公开快照入口的同拍执行。路径沿用电机调用来源。 */
-PeStatus Rte_Execute(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                     PeDriveOutput *out, PeMotorPath path);
+Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                          const Struct_Window_State *Window, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path);
 
-/* 独占初始化。传入最终周期计数，interior 表示驱动不允许 0 和 top。 */
-PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
-                           uint32_t now, uint32_t clock, uint16_t top, bool interior);
+/* 独占初始化。传入最终周期计数，is_Interior 表示驱动不允许 0 和 Top。 */
+Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
+                               uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior);
 
 /* 换机和 ADC 重配通过各自的独占检查后重建，沿用首因和首事件。 */
-void Rte_Rebind(PeDriveRte *r, uint32_t now);
+void RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now);
 
 #endif

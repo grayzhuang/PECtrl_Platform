@@ -3,53 +3,53 @@
 #include "PI_Reg.h"
 #include <math.h>
 
-PeStatus pe_asw_init(PeAsw *self, const PeConfig *config)
+Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg)
 {
-    if (!self) return PE_INVALID;
-    const PeConfig c = config ? *config : (PeConfig){0};
-    *self = (PeAsw){0};
-    if (!isfinite(c.kp) || c.kp < 0 || !isfinite(c.ki_ts) || c.ki_ts < 0 ||
-        !isfinite(c.lower) || !isfinite(c.upper) || c.lower >= c.upper) return PE_INVALID;
-    self->config = c;
-    self->initialized = true;
+    if (!State) return PE_INVALID;
+    const Struct_Loop_Cfg Local_Cfg = Cfg ? *Cfg : (Struct_Loop_Cfg){0};
+    *State = (Struct_Loop_Ctrl){0};
+    if (!isfinite(Local_Cfg.Kp) || Local_Cfg.Kp < 0 || !isfinite(Local_Cfg.Ki_Ts) || Local_Cfg.Ki_Ts < 0 ||
+        !isfinite(Local_Cfg.Lower) || !isfinite(Local_Cfg.Upper) || Local_Cfg.Lower >= Local_Cfg.Upper) return PE_INVALID;
+    State->Cfg = Local_Cfg;
+    State->is_Init = true;
     return PE_OK;
 }
 
-PeStatus pe_asw_fast_step(PeAsw *self, const PeSample *input, PeOutput *output)
+Enum_Status Loop_Ctrl_Step(Struct_Loop_Ctrl *State, const Struct_Sample *In, Struct_Loop_Out *Out)
 {
-    if (!output) return PE_INVALID;
-    if (!self || !self->initialized || !input) {
-        *output = (PeOutput){0, PE_DISABLED};
+    if (!Out) return PE_INVALID;
+    if (!State || !State->is_Init || !In) {
+        *Out = (Struct_Loop_Out){0, PE_DISABLED};
         return PE_INVALID;
     }
-    *output = pe_loop_step(&self->loop, &self->config, *input);
+    *Out = Loop_Step(&State->Loop, &State->Cfg, *In);
     return PE_OK;
 }
 
-PeOutput pe_loop_step(PeLoop *loop, const PeConfig *config, PeSample sample)
+Struct_Loop_Out Loop_Step(Struct_Loop_State *Loop, const Struct_Loop_Cfg *Cfg, Struct_Sample Sample)
 {
-    PeOutput output = {0.0f, PE_DISABLED};
-    if (sample.trip || !sample.valid ||
-        !isfinite(sample.reference) || !isfinite(sample.feedback)) {
-        loop->fault_latched = true;
-    } else if (sample.reset && !sample.enable) {
-        loop->fault_latched = false;
+    Struct_Loop_Out Out = {0.0f, PE_DISABLED};
+    if (Sample.is_Trip || !Sample.is_Valid ||
+        !isfinite(Sample.Ref) || !isfinite(Sample.Fbk)) {
+        Loop->is_Flt_Latched = true;
+    } else if (Sample.is_Rst && !Sample.is_Enb) {
+        Loop->is_Flt_Latched = false;
     }
 
-    if (loop->fault_latched || !sample.enable) {
-        loop->integral = 0.0f;
-        output.mode = loop->fault_latched ? PE_FAULT : PE_DISABLED;
-        return output;
+    if (Loop->is_Flt_Latched || !Sample.is_Enb) {
+        Loop->Integral = 0.0f;
+        Out.e_Mode = Loop->is_Flt_Latched ? PE_FAULT : PE_DISABLED;
+        return Out;
     }
 
-    const uint16_t valid = pe_pi_step(sample.reference - sample.feedback,
-        config->kp, config->ki_ts, config->lower, config->upper,
-        loop->integral, &output.command, &loop->integral);
-    if (valid == 0U) {
-        loop->fault_latched = true;
-        output.mode = PE_FAULT;
-        return output;
+    const uint16_t is_Valid = PI_Reg_Step(Sample.Ref - Sample.Fbk,
+        Cfg->Kp, Cfg->Ki_Ts, Cfg->Lower, Cfg->Upper,
+        Loop->Integral, &Out.Cmd, &Loop->Integral);
+    if (is_Valid == 0U) {
+        Loop->is_Flt_Latched = true;
+        Out.e_Mode = PE_FAULT;
+        return Out;
     }
-    output.mode = PE_RUNNING;
-    return output;
+    Out.e_Mode = PE_RUNNING;
+    return Out;
 }

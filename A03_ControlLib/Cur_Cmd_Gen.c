@@ -4,224 +4,228 @@
 #include <float.h>
 #include <stddef.h>
 
-static bool search_valid(const PeSearch *s, float *lowest)
+static bool Search_Table_Valid(const Struct_Cur_Search *Search, float *Lowest)
 {
-    if (!pe_in_range(0, s->torque) || !(s->min_d <= 0) || !isfinite(s->min_d) ||
-        !(s->min_factor > 0) || !isfinite(s->min_factor) ||
-        !s->count || s->count > PE_MAX_POINTS || s->points[0] != 0 ||
-        !s->weakening_start || s->weakening_start > s->count ||
-        s->harmonic_count > PE_MAX_HARMONICS) return false;
-    *lowest = 0;
-    for (int i = 1; i < s->count; ++i) {
-        const float d = s->points[i];
-        if (!(d >= s->min_d && d <= 0)) return false;
-        if (d < *lowest) *lowest = d;
+    if (!In_Range(0, Search->Trq) || !(Search->Min_Dx <= 0) || !isfinite(Search->Min_Dx) ||
+        !(Search->Min_Factor > 0) || !isfinite(Search->Min_Factor) ||
+        !Search->Cnt || Search->Cnt > PE_MAX_POINTS || Search->Points[0] != 0 ||
+        !Search->Weakening_Start || Search->Weakening_Start > Search->Cnt ||
+        Search->Harm_Cnt > PE_MAX_HARMONICS) return false;
+    *Lowest = 0;
+    for (int i = 1; i < Search->Cnt; ++i) {
+        const float Dx = Search->Points[i];
+        if (!(Dx >= Search->Min_Dx && Dx <= 0)) return false;
+        if (Dx < *Lowest) *Lowest = Dx;
     }
-    if (s->harmonic_count && (!(s->harmonic_speed > 0) || !isfinite(s->harmonic_speed)))
+    if (Search->Harm_Cnt && (!(Search->Harm_Spd > 0) || !isfinite(Search->Harm_Spd)))
         return false;
-    for (int i = 0; i < s->harmonic_count; ++i) {
-        const PeHarmonic h = s->harmonics[i];
-        if (!h.order || !(h.amplitude >= 0) || !isfinite(h.amplitude) ||
-            !isfinite(h.phase))
+    for (int i = 0; i < Search->Harm_Cnt; ++i) {
+        const Struct_Harm Harm = Search->Harm[i];
+        if (!Harm.Order || !(Harm.Amplitude >= 0) || !isfinite(Harm.Amplitude) ||
+            !isfinite(Harm.Phs))
             return false;
     }
     return true;
 }
 
-bool pe_search_valid(const PeSearch *s)
+bool Search_Valid(const Struct_Cur_Search *Search)
 {
-    float lowest;
-    return s && search_valid(s, &lowest);
+    float Lowest;
+    return Search && Search_Table_Valid(Search, &Lowest);
 }
 
-static float torque_factor(const PeMachine *m, float d)
+static float Trq_Factor(const Struct_Mtr *Mtr, float Dx)
 {
-    const float *l = m->inductance.x;
-    return 3.0f*m->pairs*(m->flux + (l[PE_MD] - l[PE_MQ])*d);
+    const float *Inductance = Mtr->Inductance.X;
+    return 3.0f*Mtr->Np*(Mtr->Psif + (Inductance[PE_MD] - Inductance[PE_MQ])*Dx);
 }
 
-bool PeSearch_Bind(const PeMachine *m, const PeSearch *s, float *first)
+bool Search_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search, float *First)
 {
-    float k = 0;
-    for (unsigned i = 0; i < s->count; ++i) {
-        const float factor = torque_factor(m, s->points[i]);
-        if (!(factor > s->min_factor) || !isfinite(factor)) return false;
-        if (!i) k = factor;
+    float First_Factor = 0;
+    for (unsigned i = 0; i < Search->Cnt; ++i) {
+        const float Factor = Trq_Factor(Mtr, Search->Points[i]);
+        if (!(Factor > Search->Min_Factor) || !isfinite(Factor)) return false;
+        if (!i) First_Factor = Factor;
     }
-    *first = k;
+    *First = First_Factor;
     return true;
 }
 
-static float estimate_torque(const PeMachine *m, const PeAxes *i, float factor)
+static float Trq_Est_Core(const Struct_Mtr *Mtr, const Struct_Axes *Cur, float Factor)
 {
-    const float *l = m->inductance.x;
-    return factor*i->x[PE_MQ] +
-           3.0f*m->pairs*(l[PE_DD] - l[PE_DQ])*i->x[PE_DD]*i->x[PE_DQ];
+    const float *Inductance = Mtr->Inductance.X;
+    return Factor*Cur->X[PE_MQ] +
+           3.0f*Mtr->Np*(Inductance[PE_DD] - Inductance[PE_DQ])*Cur->X[PE_DD]*Cur->X[PE_DQ];
 }
 
-float pe_torque_estimate(const PeMachine *m, PeAxes i)
+float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur)
 {
-    return pe_machine_valid(m) ? estimate_torque(m, &i, torque_factor(m, i.x[PE_MD])) : NAN;
+    return Mtr_Valid(Mtr) ? Trq_Est_Core(Mtr, &Cur, Trq_Factor(Mtr, Cur.X[PE_MD])) : NAN;
 }
 
 /* 功率桥可用圆内的稳态基波。求交后仍用原模型回代。 */
-static bool feasible(const PeMachine *m, float w, float d, float q, float imax, float umax)
+static bool Cur_Feasible(const Struct_Mtr *Mtr, float Omega, float Dx, float Qx, float Cur_Max,
+                         float Volt_Max)
 {
-    const float ud = m->resistance*d - w*m->inductance.x[PE_MQ]*q;
-    const float uq = m->resistance*q + w*(m->flux + m->inductance.x[PE_MD]*d);
-    return d*d + q*q <= imax*imax && ud*ud + uq*uq <= umax*umax;
+    const float Ud = Mtr->Rs*Dx - Omega*Mtr->Inductance.X[PE_MQ]*Qx;
+    const float Uq = Mtr->Rs*Qx + Omega*(Mtr->Psif + Mtr->Inductance.X[PE_MD]*Dx);
+    return Dx*Dx + Qx*Qx <= Cur_Max*Cur_Max && Ud*Ud + Uq*Uq <= Volt_Max*Volt_Max;
 }
 
-static bool project_q(const PeMachine *m, float w, float d, float demand,
-                      float imax, float umax, float *result)
+static bool Qx_Project(const Struct_Mtr *Mtr, float Omega, float Dx, float Demand, float Cur_Max,
+                       float Volt_Max, float *Result)
 {
-    const float a = -w*m->inductance.x[PE_MQ], b = m->resistance*d;
-    const float c = m->resistance, f = w*(m->flux + m->inductance.x[PE_MD]*d);
-    const float aa = a*a + c*c, ab = a*b + c*f, cc = b*b + f*f - umax*umax;
-    const float disc = ab*ab - aa*cc;
-    if (!isfinite(disc) || disc < 0 || aa < FLT_MIN || fabsf(d) > imax) return false;
-    const float radius = sqrtf(imax*imax - d*d);
-    const float root = sqrtf(disc);
-    const float low = fmaxf(fmaxf(-radius, fminf(0, demand)), (-ab - root)/aa);
-    const float high = fminf(fminf(radius, fmaxf(0, demand)), (-ab + root)/aa);
-    if (low > high) return false;
-    float q = demand >= 0 ? high : low;
+    const float A = -Omega*Mtr->Inductance.X[PE_MQ], B = Mtr->Rs*Dx;
+    const float C = Mtr->Rs, F = Omega*(Mtr->Psif + Mtr->Inductance.X[PE_MD]*Dx);
+    const float Aa = A*A + C*C, Ab = A*B + C*F, Cc = B*B + F*F - Volt_Max*Volt_Max;
+    const float Disc = Ab*Ab - Aa*Cc;
+    if (!isfinite(Disc) || Disc < 0 || Aa < FLT_MIN || fabsf(Dx) > Cur_Max) return false;
+    const float Radius = sqrtf(Cur_Max*Cur_Max - Dx*Dx);
+    const float Root = sqrtf(Disc);
+    const float Low = fmaxf(fmaxf(-Radius, fminf(0, Demand)), (-Ab - Root)/Aa);
+    const float High = fminf(fminf(Radius, fmaxf(0, Demand)), (-Ab + Root)/Aa);
+    if (Low > High) return false;
+    float Qx = Demand >= 0 ? High : Low;
     /* 需求点已不可行。只有不同的点需要回代。 */
-    if (q == demand || !feasible(m, w, d, q, imax, umax)) {
-        if (low == high) return false;
-        q = nextafterf(q, demand >= 0 ? low : high);
-        if (!feasible(m, w, d, q, imax, umax)) return false;
+    if (Qx == Demand || !Cur_Feasible(Mtr, Omega, Dx, Qx, Cur_Max, Volt_Max)) {
+        if (Low == High) return false;
+        Qx = nextafterf(Qx, Demand >= 0 ? Low : High);
+        if (!Cur_Feasible(Mtr, Omega, Dx, Qx, Cur_Max, Volt_Max)) return false;
     }
-    *result = q;
+    *Result = Qx;
     return true;
 }
 
-static bool select_base(const PeMachine *m, const PeSearch *s, float w, float torque,
-                        float imax, float umax, const PeBaseLimits *base, PePoint *point)
+static bool Base_Point_Select(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search, float Omega,
+                              float Trq, float Cur_Max, float Volt_Max, const Struct_Base_Lim *Base,
+                              Struct_Cur_Point *Point)
 {
-    float best_error = FLT_MAX, best_norm = FLT_MAX;
-    bool found = false;
-    for (int n = 0; n < s->count; ++n) {
-        const float d = s->points[n];
-        const float k = !n && base ? base->first_factor : torque_factor(m, d);
-        const float demand = torque/k;
-        if (!isfinite(demand)) return false;
-        float q = demand;
-        if (!feasible(m, w, d, q, imax, umax) &&
-            (!s->derate || !project_q(m, w, d, demand, imax, umax, &q))) continue;
+    float Best_Err = FLT_MAX, Best_Norm = FLT_MAX;
+    bool is_Found = false;
+    for (int N = 0; N < Search->Cnt; ++N) {
+        const float Dx = Search->Points[N];
+        const float Factor = !N && Base ? Base->First_Factor : Trq_Factor(Mtr, Dx);
+        const float Demand = Trq/Factor;
+        if (!isfinite(Demand)) return false;
+        float Qx = Demand;
+        if (!Cur_Feasible(Mtr, Omega, Dx, Qx, Cur_Max, Volt_Max) &&
+            (!Search->is_Derate || !Qx_Project(Mtr, Omega, Dx, Demand, Cur_Max, Volt_Max, &Qx))) continue;
         /* 唯一候选已可行，首点不属于弱磁扩展，无需比较误差与范数。 */
-        if (s->count == 1) {
-            point->current.x[PE_MD] = d;
-            point->current.x[PE_MQ] = q;
-            point->factor = k;
-            point->derated = q != demand;
+        if (Search->Cnt == 1) {
+            Point->Cur.X[PE_MD] = Dx;
+            Point->Cur.X[PE_MQ] = Qx;
+            Point->Factor = Factor;
+            Point->is_Derated = Qx != Demand;
             return true;
         }
-        const float error = q == demand ? 0 : fabsf(torque - k*q);
-        const float norm = d*d + q*q;
-        if (error < best_error || (error == best_error && norm < best_norm)) {
-            point->current.x[PE_MD] = d;
-            point->current.x[PE_MQ] = q;
-            point->factor = k;
-            point->weakening = n >= s->weakening_start;
-            point->derated = q != demand;
-            best_error = error;
-            best_norm = norm;
-            found = true;
+        const float Err = Qx == Demand ? 0 : fabsf(Trq - Factor*Qx);
+        const float Norm = Dx*Dx + Qx*Qx;
+        if (Err < Best_Err || (Err == Best_Err && Norm < Best_Norm)) {
+            Point->Cur.X[PE_MD] = Dx;
+            Point->Cur.X[PE_MQ] = Qx;
+            Point->Factor = Factor;
+            Point->is_Weakening = N >= Search->Weakening_Start;
+            Point->is_Derated = Qx != Demand;
+            Best_Err = Err;
+            Best_Norm = Norm;
+            is_Found = true;
         }
     }
-    return found;
+    return is_Found;
 }
 
-static bool Cur_Cmd_Check(const PeMachine *m, const PeSearch *s, const PeRange *subset,
-                          const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
-                          float w, float angle, float torque, const PeDq *direct, PePoint *out)
+static bool Cur_Cmd_Search_Step(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search,
+                                const Struct_Range *Subset, const Struct_Bridge Bridge[2],
+                                const float Dc_Bus_Volt_Meas[2], float Omega, float Ang, float Trq,
+                                const Struct_Dq *Direct, Struct_Cur_Point *Out)
 {
-    float lowest;
-    if (!out || !s || !bridge || !Dc_Bus_Volt_Meas || !isfinite(w) ||
-        !(fabsf(angle) <= 128.0f*PE_TAU_F) || !pe_machine_valid(m) || !search_valid(s, &lowest)) return false;
-    const PeRange limits = subset ? *subset : s->torque;
-    if (subset && !(limits.low >= s->torque.low && limits.low <= 0 &&
-                    limits.high >= 0 && limits.high <= s->torque.high)) return false;
-    if (!direct) {
-        if (!(torque >= limits.low && torque <= limits.high)) return false;
+    float Lowest;
+    if (!Out || !Search || !Bridge || !Dc_Bus_Volt_Meas || !isfinite(Omega) ||
+        !(fabsf(Ang) <= 128.0f*PE_TAU_F) || !Mtr_Valid(Mtr) || !Search_Table_Valid(Search, &Lowest)) return false;
+    const Struct_Range Trq_Lim = Subset ? *Subset : Search->Trq;
+    if (Subset && !(Trq_Lim.Low >= Search->Trq.Low && Trq_Lim.Low <= 0 &&
+                    Trq_Lim.High >= 0 && Trq_Lim.High <= Search->Trq.High)) return false;
+    if (!Direct) {
+        if (!(Trq >= Trq_Lim.Low && Trq <= Trq_Lim.High)) return false;
         /* 分母为 d 的仿射函数。扫描表域时已有实际最小 d，最大 d 是首点零。 */
-        const float first = torque_factor(m, 0);
-        if (!(first > s->min_factor) || !isfinite(first)) return false;
-        if (lowest < 0) {
-            const float last = torque_factor(m, lowest);
-            if (!(last > s->min_factor) || !isfinite(last)) return false;
+        const float First = Trq_Factor(Mtr, 0);
+        if (!(First > Search->Min_Factor) || !isfinite(First)) return false;
+        if (Lowest < 0) {
+            const float Last = Trq_Factor(Mtr, Lowest);
+            if (!(Last > Search->Min_Factor) || !isfinite(Last)) return false;
         }
     }
     for (int j = 0; j < 2; ++j)
-        if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j]) || bridge[j].peak > 1e18f) return false;
-    return pe_command_prepared(m, s, limits, bridge, NULL, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
+        if (!PWM_Bridge_Valid(&Bridge[j], Dc_Bus_Volt_Meas[j]) || Bridge[j].Peak > 1e18f) return false;
+    return Cur_Cmd_Gen_Prepared_Step(Mtr, Search, Trq_Lim, Bridge, NULL, Dc_Bus_Volt_Meas, Omega, Ang, Trq, Direct, Out);
 }
 
-bool pe_current_command(const PeMachine *m, const PeSearch *s,
-                        const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
-                        float w, float angle, float torque, const PeDq *direct, PePoint *out)
+bool Cur_Cmd_Gen_Step(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search,
+                      const Struct_Bridge Bridge[2], const float Dc_Bus_Volt_Meas[2], float Omega,
+                      float Ang, float Trq, const Struct_Dq *Direct, Struct_Cur_Point *Out)
 {
-    return Cur_Cmd_Check(m, s, NULL, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
+    return Cur_Cmd_Search_Step(Mtr, Search, NULL, Bridge, Dc_Bus_Volt_Meas, Omega, Ang, Trq, Direct, Out);
 }
 
-bool pe_current_command_in_range(const PeMachine *m, const PeSearch *s, PeRange limits,
-                                 const PeBridge bridge[2], const float Dc_Bus_Volt_Meas[2],
-                                 float w, float angle, float torque, const PeDq *direct, PePoint *out)
+bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search, Struct_Range Trq_Lim,
+                            const Struct_Bridge Bridge[2], const float Dc_Bus_Volt_Meas[2], float Omega,
+                            float Ang, float Trq, const Struct_Dq *Direct, Struct_Cur_Point *Out)
 {
-    return Cur_Cmd_Check(m, s, &limits, bridge, Dc_Bus_Volt_Meas, w, angle, torque, direct, out);
+    return Cur_Cmd_Search_Step(Mtr, Search, &Trq_Lim, Bridge, Dc_Bus_Volt_Meas, Omega, Ang, Trq, Direct, Out);
 }
 
-bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
-                         const PeBridge bridge[2], const PeBaseLimits *base, const float Dc_Bus_Volt_Meas[2],
-                         float w, float angle, float torque, const PeDq *direct, PePoint *out)
+bool Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Search *Search,
+                               Struct_Range Trq_Lim, const Struct_Bridge Bridge[2],
+                               const Struct_Base_Lim *Base, const float Dc_Bus_Volt_Meas[2], float Omega,
+                               float Ang, float Trq, const Struct_Dq *Direct, Struct_Cur_Point *Out)
 {
-    const float imax = base ? base->peak :
-        (bridge[0].peak < bridge[1].peak ? bridge[0].peak : bridge[1].peak);
-    float umax = FLT_MAX;
+    const float Cur_Max = Base ? Base->Peak :
+        (Bridge[0].Peak < Bridge[1].Peak ? Bridge[0].Peak : Bridge[1].Peak);
+    float Volt_Max = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
-        const PeBridge *b = &bridge[j];
-        const float width = base ? base->duty[j].width : b->duty.high - b->duty.low;
-        const float u = Dc_Bus_Volt_Meas[j]*width*PE_INV_SQRT3_F - b->reserve;
-        if (!(u > 0 && u <= 1e18f)) return false;
-        if (u < umax) umax = u;
+        const Struct_Bridge *Wdg_Bridge = &Bridge[j];
+        const float Width = Base ? Base->Duty[j].Width : Wdg_Bridge->Duty.High - Wdg_Bridge->Duty.Low;
+        const float U = Dc_Bus_Volt_Meas[j]*Width*PE_INV_SQRT3_F - Wdg_Bridge->Reserve;
+        if (!(U > 0 && U <= 1e18f)) return false;
+        if (U < Volt_Max) Volt_Max = U;
     }
     /* 选点只写主模，差模在叠加谐波前保持零初值。 */
-    PePoint point = {0};
-    if (direct) {
-        if (!(direct->d >= s->min_d) || !feasible(m, w, direct->d, direct->q, imax, umax))
+    Struct_Cur_Point Point = {0};
+    if (Direct) {
+        if (!(Direct->Dx >= Search->Min_Dx) || !Cur_Feasible(Mtr, Omega, Direct->Dx, Direct->Qx, Cur_Max, Volt_Max))
             return false;
-        point.current.x[PE_MD] = direct->d;
-        point.current.x[PE_MQ] = direct->q;
-        point.factor = torque_factor(m, direct->d);
-        if (!(point.factor > s->min_factor) || !isfinite(point.factor)) return false;
-    } else if (!select_base(m, s, w, torque, imax, umax, base, &point)) return false;
+        Point.Cur.X[PE_MD] = Direct->Dx;
+        Point.Cur.X[PE_MQ] = Direct->Qx;
+        Point.Factor = Trq_Factor(Mtr, Direct->Dx);
+        if (!(Point.Factor > Search->Min_Factor) || !isfinite(Point.Factor)) return false;
+    } else if (!Base_Point_Select(Mtr, Search, Omega, Trq, Cur_Max, Volt_Max, Base, &Point)) return false;
 
-    point.estimate = estimate_torque(m, &point.current, point.factor);
-    if (!(point.estimate >= limits.low && point.estimate <= limits.high)) return false;
-    if (s->harmonic_count && !direct) {
-        if (fabsf(w) > s->harmonic_speed) return false;
-        PeAxes sum = point.current;
-        for (int n = 0; n < s->harmonic_count; ++n) {
-            const PeHarmonic h = s->harmonics[n];
-            const float theta = pe_angle_wrap(h.order*angle + h.phase);
-            if (!isfinite(theta)) return false;
-            sum.x[PE_DD] += h.amplitude*cosf(theta);
-            sum.x[PE_DQ] += h.amplitude*sinf(theta);
+    Point.Est = Trq_Est_Core(Mtr, &Point.Cur, Point.Factor);
+    if (!(Point.Est >= Trq_Lim.Low && Point.Est <= Trq_Lim.High)) return false;
+    if (Search->Harm_Cnt && !Direct) {
+        if (fabsf(Omega) > Search->Harm_Spd) return false;
+        Struct_Axes Sum = Point.Cur;
+        for (int N = 0; N < Search->Harm_Cnt; ++N) {
+            const Struct_Harm Harm = Search->Harm[N];
+            const float Theta = Ang_Wrap(Harm.Order*Ang + Harm.Phs);
+            if (!isfinite(Theta)) return false;
+            Sum.X[PE_DD] += Harm.Amplitude*cosf(Theta);
+            Sum.X[PE_DQ] += Harm.Amplitude*sinf(Theta);
         }
-        PeDq pair[2];
-        const float estimate = estimate_torque(m, &sum, point.factor);
-        if (!Axes_Dual_Calc(&sum, pair) || !isfinite(estimate)) return false;
-        bool ok = estimate >= limits.low && estimate <= limits.high;
+        Struct_Dq Pair[2];
+        const float Est = Trq_Est_Core(Mtr, &Sum, Point.Factor);
+        if (!Dual_Dq_iTransCmdm(&Sum, Pair) || !isfinite(Est)) return false;
+        bool is_OK = Est >= Trq_Lim.Low && Est <= Trq_Lim.High;
         for (int j = 0; j < 2; ++j) {
-            const float d = pair[j].d, q = pair[j].q;
-            ok &= d >= s->min_d && d*d + q*q <= bridge[j].peak*bridge[j].peak;
+            const float Dx = Pair[j].Dx, Qx = Pair[j].Qx;
+            is_OK &= Dx >= Search->Min_Dx && Dx*Dx + Qx*Qx <= Bridge[j].Peak*Bridge[j].Peak;
         }
-        if (ok) {
-            point.current = sum;
-            point.estimate = estimate;
-        } else point.injection_removed = true;
+        if (is_OK) {
+            Point.Cur = Sum;
+            Point.Est = Est;
+        } else Point.is_Injection_Removed = true;
     }
-    *out = point;
+    *Out = Point;
     return true;
 }

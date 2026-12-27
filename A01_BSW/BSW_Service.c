@@ -3,28 +3,28 @@
 #include <math.h>
 #include <float.h>
 
-bool pe_command_pair(uint16_t enable, uint16_t reset, bool mapped, PeDriveCommand *cmd)
+bool Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Cmd)
 {
-    if (!cmd) return false;
-    const bool valid = cmd->valid && mapped && (enable == 0 || enable == 3) &&
-        (reset == 0 || reset == 3) && !(enable && reset) &&
-        (cmd->source == PE_TORQUE || cmd->source == PE_SPEED) &&
-        isfinite(cmd->target) && pe_in_range(0, cmd->torque) &&
-        (!enable || cmd->torque.low != cmd->torque.high);
-    cmd->valid = valid;
-    cmd->enable = valid && enable == 3;
-    cmd->reset = valid && reset == 3;
-    return valid;
+    if (!Cmd) return false;
+    const bool is_Valid = Cmd->is_Valid && is_Mapped && (Enb_Mask == 0 || Enb_Mask == 3) &&
+        (Rst_Mask == 0 || Rst_Mask == 3) && !(Enb_Mask && Rst_Mask) &&
+        (Cmd->e_Src == PE_TORQUE || Cmd->e_Src == PE_SPEED) &&
+        isfinite(Cmd->Target) && In_Range(0, Cmd->Trq) &&
+        (!Enb_Mask || Cmd->Trq.Low != Cmd->Trq.High);
+    Cmd->is_Valid = is_Valid;
+    Cmd->is_Enb = is_Valid && Enb_Mask == 3;
+    Cmd->is_Rst = is_Valid && Rst_Mask == 3;
+    return is_Valid;
 }
 
-bool pe_adc_convert(uint16_t code, PeAdc cal, float *value)
+bool ADC_Convert(uint16_t Code, Struct_ADC Calib, float *Value)
 {
-    if (!value || !cal.max_code || code > cal.max_code ||
-        !pe_in_range(cal.zero, (PeRange){0, (float)cal.max_code}) ||
-        !isfinite(cal.scale) || cal.scale == 0) return false;
-    const float result = ((float)code - cal.zero)*cal.scale;
-    if (!isfinite(result)) return false;
-    *value = result;
+    if (!Value || !Calib.Max_Code || Code > Calib.Max_Code ||
+        !In_Range(Calib.Zero, (Struct_Range){0, (float)Calib.Max_Code}) ||
+        !isfinite(Calib.Scale) || Calib.Scale == 0) return false;
+    const float Result = ((float)Code - Calib.Zero)*Calib.Scale;
+    if (!isfinite(Result)) return false;
+    *Value = Result;
     return true;
 }
 
@@ -32,156 +32,158 @@ bool pe_adc_convert(uint16_t code, PeAdc cal, float *value)
 #define ADC_LSB (3.0f / 4095.0f)
 #define ADC_INV_REFERENCE_V (1.0f / 2.048f)
 
-bool pe_adc_prepare(const PeAdcConfig *c, uint32_t version, PeAdcSetup *out)
+bool ADC_Prepare(const Struct_ADC_Cfg *Cfg, uint32_t Ver, Struct_ADC_Setup *Out)
 {
-    if (!c || !out || !version ||
-        (c->zero_source != PE_ADC_AUTO && c->zero_source != PE_ADC_MANUAL) ||
-        (c->gain_source != PE_ADC_AUTO && c->gain_source != PE_ADC_MANUAL) ||
-        !(c->zero_code >= 0 && c->zero_code < 4095.0f) ||
-        !(c->gain > 0)) return false;
-    const float scale = ADC_LSB*c->gain;
+    if (!Cfg || !Out || !Ver ||
+        (Cfg->e_Zero_Src != PE_ADC_AUTO && Cfg->e_Zero_Src != PE_ADC_MANUAL) ||
+        (Cfg->e_Gain_Src != PE_ADC_AUTO && Cfg->e_Gain_Src != PE_ADC_MANUAL) ||
+        !(Cfg->Zero_Code >= 0 && Cfg->Zero_Code < 4095.0f) ||
+        !(Cfg->Gain > 0)) return false;
+    const float Scale = ADC_LSB*Cfg->Gain;
     /* 下游最大倍率小于 100，保证整段码域的工程量可表示。 */
-    if (!(scale > 0 && scale <= FLT_MAX/(4095.0f*100.0f))) return false;
-    *out = (PeAdcSetup){*c, scale, version};
+    if (!(Scale > 0 && Scale <= FLT_MAX/(4095.0f*100.0f))) return false;
+    *Out = (Struct_ADC_Setup){*Cfg, Scale, Ver};
     return true;
 }
 
 /* 码域和统一倍率在上游已校验，正常路径只判电压窗。 */
 /* C28x 在八路循环内展开本函数，保留独立调用的外部符号。 */
 #if defined(__TI_COMPILER_VERSION__)
-#pragma FUNC_ALWAYS_INLINE(pe_adc_current_window)
+#pragma FUNC_ALWAYS_INLINE(ADC_Cur_Window_Step)
 #endif
-bool pe_adc_current_window(const PeAdcBoard *b, float v, uint16_t bit, PeAdcQuality *q)
+bool ADC_Cur_Window_Step(const Struct_ADC_Board *Board, float Volt, uint16_t Bit,
+                         Struct_ADC_Quality *ADC_Quality)
 {
-    if (v <= b->action.low) q->low |= bit;
-    else if (v > b->action.high) q->high |= bit;
-    else if (!(q->saturated & bit)) {
-        if (v >= b->recovery.low && v <= b->recovery.high) q->recovery |= bit;
+    if (Volt <= Board->Action.Low) ADC_Quality->Low_Mask |= Bit;
+    else if (Volt > Board->Action.High) ADC_Quality->High_Mask |= Bit;
+    else if (!(ADC_Quality->Sat_Mask & Bit)) {
+        if (Volt >= Board->Recovery.Low && Volt <= Board->Recovery.High) ADC_Quality->Recovery_Mask |= Bit;
         return true;
     }
     return false;
 }
 
-uint16_t pe_adc_decode(const PeAdcBoard *b, const PeAdcSetup *setup, PeAdcData *f, PeAdcQuality *q)
+uint16_t ADC_Decode(const Struct_ADC_Board *Board, const Struct_ADC_Setup *Setup, Struct_ADC_Data *Frame,
+                    Struct_ADC_Quality *ADC_Quality)
 {
-    const PeAdcConfig *c = &setup->config;
-    const uint16_t gnd = f->raw[10], ref = f->raw[11];
-    f->manual = (uint16_t)((c->zero_source == PE_ADC_MANUAL ? 1U : 0U) |
-                           (c->gain_source == PE_ADC_MANUAL ? 2U : 0U));
-    q->received = 0xffU;
+    const Struct_ADC_Cfg *Cfg = &Setup->Cfg;
+    const uint16_t GND = Frame->Raw[10], Ref = Frame->Raw[11];
+    Frame->Manual_Mask = (uint16_t)((Cfg->e_Zero_Src == PE_ADC_MANUAL ? 1U : 0U) |
+                           (Cfg->e_Gain_Src == PE_ADC_MANUAL ? 2U : 0U));
+    ADC_Quality->Received_Mask = 0xffU;
     /* 即使两项均为手动，参考异常也禁止本组换算。禁止沿用前一拍系数。 */
-    if (ref <= gnd || ref >= 4095U) {
-        q->reason = PE_ADC_REFERENCE;
-        f->scale = f->gain = f->zero_code = 0;
-        q->failed = 0xffU;
-        q->bus_failed = 3U;
+    if (Ref <= GND || Ref >= 4095U) {
+        ADC_Quality->Reason = PE_ADC_REFERENCE;
+        Frame->Scale = Frame->Gain = Frame->Zero_Code = 0;
+        ADC_Quality->Failed_Mask = 0xffU;
+        ADC_Quality->Bus_Failed_Mask = 3U;
         for (unsigned i = 0; i < 10; ++i) {
-            f->volts[i] = 0;
-            if (f->raw[b->pin[i]] != 4095U) continue;
-            if (i < 8) q->saturated |= (uint16_t)(1U << i);
-            else q->bus_saturated |= (uint16_t)(1U << (i-8U));
+            Frame->Volt[i] = 0;
+            if (Frame->Raw[Board->Pin[i]] != 4095U) continue;
+            if (i < 8) ADC_Quality->Sat_Mask |= (uint16_t)(1U << i);
+            else ADC_Quality->Bus_Sat_Mask |= (uint16_t)(1U << (i-8U));
         }
         return 0;
     }
 
-    f->zero_code = c->zero_source == PE_ADC_MANUAL ? c->zero_code : (float)gnd;
-    if (c->gain_source == PE_ADC_MANUAL) {
-        f->gain = c->gain;
-        f->scale = setup->manual_scale;
+    Frame->Zero_Code = Cfg->e_Zero_Src == PE_ADC_MANUAL ? Cfg->Zero_Code : (float)GND;
+    if (Cfg->e_Gain_Src == PE_ADC_MANUAL) {
+        Frame->Gain = Cfg->Gain;
+        Frame->Scale = Setup->Manual_Scale;
     } else {
-        f->gain = ((float)ref - (float)gnd)*ADC_LSB*ADC_INV_REFERENCE_V;
-        f->scale = ADC_LSB*f->gain;
+        Frame->Gain = ((float)Ref - (float)GND)*ADC_LSB*ADC_INV_REFERENCE_V;
+        Frame->Scale = ADC_LSB*Frame->Gain;
     }
-    const float zero = f->zero_code, scale = f->scale;
+    const float Zero = Frame->Zero_Code, Scale = Frame->Scale;
     for (unsigned i = 0; i < 8; ++i) {
-        const uint16_t bit = (uint16_t)(1U << i), code = f->raw[b->pin[i]];
-        if (code > 4095U) {
-            f->volts[i] = 0;
-            q->failed |= bit;
+        const uint16_t Bit = (uint16_t)(1U << i), Code = Frame->Raw[Board->Pin[i]];
+        if (Code > 4095U) {
+            Frame->Volt[i] = 0;
+            ADC_Quality->Failed_Mask |= Bit;
             continue;
         }
-        if (code == 4095U) q->saturated |= bit;
-        const float v = ((float)code - zero)*scale;
-        f->volts[i] = v;
-        pe_adc_current_window(b, v, bit, q);
+        if (Code == 4095U) ADC_Quality->Sat_Mask |= Bit;
+        const float V = ((float)Code - Zero)*Scale;
+        Frame->Volt[i] = V;
+        ADC_Cur_Window_Step(Board, V, Bit, ADC_Quality);
     }
     for (unsigned j = 0; j < 2; ++j) {
-        const uint16_t bit = (uint16_t)(1U << j), code = f->raw[b->pin[8U+j]];
-        f->volts[8U+j] = code <= 4095U ? ((float)code - zero)*scale : 0;
-        if (code == 4095U) q->bus_saturated |= bit;
-        if (code >= 4095U || (float)code < zero) q->bus_failed |= bit;
+        const uint16_t Bit = (uint16_t)(1U << j), Code = Frame->Raw[Board->Pin[8U+j]];
+        Frame->Volt[8U+j] = Code <= 4095U ? ((float)Code - Zero)*Scale : 0;
+        if (Code == 4095U) ADC_Quality->Bus_Sat_Mask |= Bit;
+        if (Code >= 4095U || (float)Code < Zero) ADC_Quality->Bus_Failed_Mask |= Bit;
     }
-    return (uint16_t)(q->received & ~(q->failed | q->saturated | q->low | q->high));
+    return (uint16_t)(ADC_Quality->Received_Mask & ~(ADC_Quality->Failed_Mask | ADC_Quality->Sat_Mask | ADC_Quality->Low_Mask | ADC_Quality->High_Mask));
 }
 
-bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *out)
+bool PWM_Cmp_Lim_Prepare(const Struct_Bridge Bridge[2], uint16_t Top, Struct_PWM_Lim *Out)
 {
-    PePwmBounds bounds;
+    Struct_PWM_Lim Cmp_Lim;
     for (unsigned j = 0; j < 2; ++j) {
-        const PeRange d = bridge[j].duty;
+        const Struct_Range Range = Bridge[j].Duty;
         /* 按本机单精度商找首末计数。乘积取整会误判端点。用宽中点避免 C28x 回绕。 */
-        uint32_t lo = 0, hi = top;
-        while (lo < hi) {
-            const uint32_t mid = (lo + hi) >> 1;
-            if ((float)mid / top < d.low) lo = mid + 1U;
-            else hi = mid;
+        uint32_t Low = 0, High = Top;
+        while (Low < High) {
+            const uint32_t Mid = (Low + High) >> 1;
+            if ((float)Mid / Top < Range.Low) Low = Mid + 1U;
+            else High = Mid;
         }
-        bounds.low[j] = (uint16_t)lo;
-        lo = 0;
-        hi = top;
-        while (lo < hi) {
-            const uint32_t mid = (lo + hi + 1U) >> 1;
-            if ((float)mid / top > d.high) hi = mid - 1U;
-            else lo = mid;
+        Cmp_Lim.Low[j] = (uint16_t)Low;
+        Low = 0;
+        High = Top;
+        while (Low < High) {
+            const uint32_t Mid = (Low + High + 1U) >> 1;
+            if ((float)Mid / Top > Range.High) High = Mid - 1U;
+            else Low = Mid;
         }
-        if (lo < bounds.low[j]) return false;
-        bounds.high[j] = (uint16_t)lo;
+        if (Low < Cmp_Lim.Low[j]) return false;
+        Cmp_Lim.High[j] = (uint16_t)Low;
     }
-    *out = bounds;
+    *Out = Cmp_Lim;
     return true;
 }
 
 #if defined(__TI_COMPILER_VERSION__)
-#pragma FUNC_ALWAYS_INLINE(pwm_quantize)
+#pragma FUNC_ALWAYS_INLINE(PWM_Quantize)
 #endif
-static uint16_t pwm_quantize(float duty, float top, uint16_t low, uint16_t high)
+static uint16_t PWM_Quantize(float Duty, float Top, uint16_t Low, uint16_t High)
 {
     /* 两入口均保证 0 ≤ duty ≤ 1。非负单精度值截断后至多为 top。 */
-    const uint16_t n = (uint16_t)(duty*top + 0.5f);
-    return n < low ? low : n > high ? high : n;
+    const uint16_t N = (uint16_t)(Duty*Top + 0.5f);
+    return N < Low ? Low : N > High ? High : N;
 }
 
-bool pe_pwm_compare(const PeActuation *r, const PeBridge bridge[2],
-                    uint16_t top, uint16_t compare[6])
+bool PWM_Cmp_Step(const Struct_Actuation *Req, const Struct_Bridge Bridge[2], uint16_t Top,
+                  uint16_t Cmp[6])
 {
-    PePwmBounds bounds;
-    if (!r || !compare || !bridge || !top || !r->valid || !r->permit ||
-        r->gate != PE_GATE_PWM || !pe_bridge_valid(&bridge[0]) ||
-        !pe_bridge_valid(&bridge[1]) || !pe_pwm_bounds_prepare(bridge, top, &bounds))
+    Struct_PWM_Lim Cmp_Lim;
+    if (!Req || !Cmp || !Bridge || !Top || !Req->is_Valid || !Req->is_Permit ||
+        Req->e_Gate != PE_GATE_PWM || !Bridge_Valid(&Bridge[0]) ||
+        !Bridge_Valid(&Bridge[1]) || !PWM_Cmp_Lim_Prepare(Bridge, Top, &Cmp_Lim))
         return false;
     /* 独立调用可提供任意浮点值。整组成功才写调用者的数组。 */
-    uint16_t next[6];
+    uint16_t Next[6];
     for (unsigned j = 0; j < 2; ++j) {
-        const PeRange range = bridge[j].duty;
+        const Struct_Range Range = Bridge[j].Duty;
         for (unsigned k = 0; k < 3; ++k) {
             const unsigned i = 3U*j + k;
-            const float d = r->duty.x[i];
-            if (!isfinite(d)) return false;
-            next[i] = d <= range.low ? bounds.low[j] : d >= range.high ? bounds.high[j] :
-                      pwm_quantize(d, top, bounds.low[j], bounds.high[j]);
+            const float Duty = Req->Duty.X[i];
+            if (!isfinite(Duty)) return false;
+            Next[i] = Duty <= Range.Low ? Cmp_Lim.Low[j] : Duty >= Range.High ? Cmp_Lim.High[j] :
+                      PWM_Quantize(Duty, Top, Cmp_Lim.Low[j], Cmp_Lim.High[j]);
         }
     }
-    for (int i = 0; i < 6; ++i) compare[i] = next[i];
+    for (int i = 0; i < 6; ++i) Cmp[i] = Next[i];
     return true;
 }
 
-void pe_pwm_compare_prepared(const PePhases *duty, PePwm *pwm)
+void PWM_Cmp_Prepared_Step(const Struct_Phs *Duty, Struct_PWM *PWM)
 {
-    const float top = pwm->top;
+    const float Top = PWM->Top;
     unsigned i = 0;
     for (unsigned j = 0; j < 2; ++j) {
-        const uint16_t low = pwm->bounds.low[j], high = pwm->bounds.high[j];
+        const uint16_t Low = PWM->Lim.Low[j], High = PWM->Lim.High[j];
         for (unsigned k = 0; k < 3; ++k, ++i)
-            pwm->compare[i] = pwm_quantize(duty->x[i], top, low, high);
+            PWM->Cmp[i] = PWM_Quantize(Duty->X[i], Top, Low, High);
     }
 }

@@ -5,9 +5,9 @@
 #include "BSP_Intf.h"
 
 /* 仅用于 PC 回放。产品端可以提供另一份 BSP_Intf.h 实现。 */
-struct PeBoard {
-    PeSample sample;
-    PeOutput output;
+struct Struct_Board {
+    Struct_Sample Sample;
+    Struct_Loop_Out Out;
 };
 
 #endif

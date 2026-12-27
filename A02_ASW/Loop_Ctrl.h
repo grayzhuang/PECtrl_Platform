@@ -5,20 +5,20 @@
 #include "Loop_IO.h"
 
 typedef struct {
-    float integral;
-    bool fault_latched;
-} PeLoop;
+    float Integral;
+    bool is_Flt_Latched;
+} Struct_Loop_State;
 
-/* 每个回路独占一个零初始化的 PeLoop。 */
-PeOutput pe_loop_step(PeLoop *loop, const PeConfig *config, PeSample sample);
+/* 每个回路独占一个零初始化的 Struct_Loop_State。 */
+Struct_Loop_Out Loop_Step(Struct_Loop_State *Loop, const Struct_Loop_Cfg *Cfg, Struct_Sample Sample);
 
 /* 单回路参考适配器，初始化时按值绑定配置。成功调用也可能返回 PE_FAULT。 */
 typedef struct {
-    PeConfig config;
-    PeLoop loop;
-    bool initialized;
-} PeAsw;
-PeStatus pe_asw_init(PeAsw *self, const PeConfig *config);
-PeStatus pe_asw_fast_step(PeAsw *self, const PeSample *input, PeOutput *output);
+    Struct_Loop_Cfg Cfg;
+    Struct_Loop_State Loop;
+    bool is_Init;
+} Struct_Loop_Ctrl;
+Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg);
+Enum_Status Loop_Ctrl_Step(Struct_Loop_Ctrl *State, const Struct_Sample *In, Struct_Loop_Out *Out);
 
 #endif

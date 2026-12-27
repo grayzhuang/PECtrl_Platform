@@ -6,412 +6,417 @@
 #include <math.h>
 #include <stddef.h>
 
-PeStatus pe_drive_init(PeDriveRte *r, const PeDriveConfig *c,
-                       uint32_t instance, uint32_t now, uint32_t clock)
+Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
+                           uint32_t Now, uint32_t Clk)
 {
-    if (!r) return PE_INVALID;
-    return pe_drive_init_top(r, c, instance, now, clock, 10000U, false);
+    if (!RTE) return PE_INVALID;
+    return Drive_RTE_PWM_Init(RTE, Cfg, Inst, Now, Clk, 10000U, false);
 }
 
-PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
-                           uint32_t now, uint32_t clock, uint16_t top, bool interior)
+Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
+                               uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior)
 {
-    const PeDriveConfig config = c ? *c : (PeDriveConfig){.motor = MTR_NONE};
-    static const PeDriveRte initial = {.initialized = false};
-    *r = initial;
-    r->pwm.inhibited = true;
-    if (!instance || !clock || !AswParam_Build(&config, 1, &r->active) ||
-        !pe_pwm_bounds_prepare(r->active.config.bridge, top, &r->pwm.bounds)) goto invalid;
-    if (interior) {
+    const Struct_Drive_Cfg Local_Cfg = Cfg ? *Cfg : (Struct_Drive_Cfg){.e_Mtr = MTR_NONE};
+    static const Struct_Drive_RTE Initial = {.is_Init = false};
+    *RTE = Initial;
+    RTE->PWM.is_Inhibited = true;
+    if (!Inst || !Clk || !ASW_Param_Build(&Local_Cfg, 1, &RTE->Active) ||
+        !PWM_Cmp_Lim_Prepare(RTE->Active.Cfg.Bridge, Top, &RTE->PWM.Lim)) goto Invalid;
+    if (is_Interior) {
         /* 初始化时与驱动允许的计数取交集，快环直接使用本实例的上下界。 */
-        PePwmBounds *bounds = &r->pwm.bounds;
+        Struct_PWM_Lim *Cmp_Lim = &RTE->PWM.Lim;
         for (int j = 0; j < 2; ++j) {
-            if (bounds->low[j] == 0) bounds->low[j] = 1;
-            if (bounds->high[j] == top) bounds->high[j] = top - 1U;
-            if (bounds->low[j] > bounds->high[j]) goto invalid;
+            if (Cmp_Lim->Low[j] == 0) Cmp_Lim->Low[j] = 1;
+            if (Cmp_Lim->High[j] == Top) Cmp_Lim->High[j] = Top - 1U;
+            if (Cmp_Lim->Low[j] > Cmp_Lim->High[j]) goto Invalid;
         }
     }
-    Mtr_Ctrl_Init(&r->drive, instance, &r->active);
-    r->pwm.top = top;
-    r->cal.pending = r->active;
-    r->start_us = now;
-    r->clock = clock;
-    r->initialized = true;
+    Mtr_Ctrl_Init(&RTE->Drive, Inst, &RTE->Active);
+    RTE->PWM.Top = Top;
+    RTE->Calib.Pending = RTE->Active;
+    RTE->Start_Time = Now;
+    RTE->Clk = Clk;
+    RTE->is_Init = true;
     return PE_OK;
-invalid:
-    r->drive.latched = PE_F_CONFIG;
+Invalid:
+    RTE->Drive.Flt_Latched = PE_F_CONFIG;
     return PE_INVALID;
 }
 
-void Rte_Rebind(PeDriveRte *r, uint32_t now)
+void RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now)
 {
-    const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
-    Mtr_Ctrl_Init(&r->drive, r->drive.instance, &r->active);
-    r->drive.first_cause = cause;
-    r->drive.first_event = event;
-    r->acquired = r->speed_due = false;
-    r->counter = 0;
-    r->start_us = now;
+    const uint32_t Cause = RTE->Drive.First_Cause, Evt = RTE->Drive.First_Evt;
+    Mtr_Ctrl_Init(&RTE->Drive, RTE->Drive.Inst, &RTE->Active);
+    RTE->Drive.First_Cause = Cause;
+    RTE->Drive.First_Evt = Evt;
+    RTE->is_Acquired = RTE->is_Spd_Due = false;
+    RTE->Cnt = 0;
+    RTE->Start_Time = Now;
 }
 
-PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
-                         bool disabled, bool inhibited)
+Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, bool is_Disabled,
+                       bool is_Inhibited)
 {
-    if (!r || !r->initialized || !disabled || !inhibited || r->drive.latched ||
-        r->cal.status == PE_READY || r->cal.status == PE_QUEUED ||
-        r->drive.mode != PE_STANDBY || !r->pwm.inhibited ||
-        r->active.version == UINT32_MAX) return PE_REJECTED;
-    const MtrParam_t *record = MtrParam_Find(motor);
-    PeMachine machine;
-    if (!MtrParam_Convert(record, &machine)) return PE_INVALID;
+    if (!RTE || !RTE->is_Init || !is_Disabled || !is_Inhibited || RTE->Drive.Flt_Latched ||
+        RTE->Calib.e_Status == PE_READY || RTE->Calib.e_Status == PE_QUEUED ||
+        RTE->Drive.e_Mode != PE_STANDBY || !RTE->PWM.is_Inhibited ||
+        RTE->Active.Ver == UINT32_MAX) return PE_REJECTED;
+    const Struct_Mtr_Param *Record = Mtr_Param_Find(e_Mtr);
+    Struct_Mtr Mtr;
+    if (!Mtr_Param_Convert(Record, &Mtr)) return PE_INVALID;
     /* 只重算与新机组合的固定点分母。失败前不改活动组。 */
-    float first_factor;
-    if (!PeSearch_Bind(&machine, &r->active.config.search, &first_factor)) return PE_INVALID;
-    r->active.machine = machine;
-    r->active.base.first_factor = first_factor;
-    r->active.config.motor = motor;
-    r->active.shift = record->shift;
-    ++r->active.version;
-    r->active.derived_version = r->active.version;
-    static const PeCalState empty = {0};
-    r->cal = empty;
-    r->cal.pending = r->active;
-    Rte_Rebind(r, now);
+    float First_Factor;
+    if (!Search_Bind(&Mtr, &RTE->Active.Cfg.Search, &First_Factor)) return PE_INVALID;
+    RTE->Active.Mtr = Mtr;
+    RTE->Active.Base.First_Factor = First_Factor;
+    RTE->Active.Cfg.e_Mtr = e_Mtr;
+    RTE->Active.Shift = Record->Shift;
+    ++RTE->Active.Ver;
+    RTE->Active.Derived_Ver = RTE->Active.Ver;
+    static const Struct_Calib_State Empty = {0};
+    RTE->Calib = Empty;
+    RTE->Calib.Pending = RTE->Active;
+    RTE_Rebind(RTE, Now);
     return PE_OK;
 }
 
-PeCalStatus pe_cal_request(PeDriveRte *r, PeCalibration q)
+Enum_Calib_Status Calib_Req(Struct_Drive_RTE *RTE, Struct_Calib Calib)
 {
-    if (!r || !r->initialized || !q.authorized || !q.id || q.instance != r->drive.instance)
+    if (!RTE || !RTE->is_Init || !Calib.is_Authorized || !Calib.ID || Calib.Inst != RTE->Drive.Inst)
         return PE_DENIED;
-    PeCalState *cal = &r->cal;
-    if (q.id == cal->id)
-        return q.base == cal->base && q.action == cal->request.action ? cal->status : PE_DENIED;
-    if (cal->status == PE_QUEUED || cal->status == PE_READY || q.id < cal->id ||
-        q.base != r->active.version)
+    Struct_Calib_State *Calib_State = &RTE->Calib;
+    if (Calib.ID == Calib_State->ID)
+        return Calib.Base == Calib_State->Base && Calib.e_Action == Calib_State->Req.e_Action ? Calib_State->e_Status : PE_DENIED;
+    if (Calib_State->e_Status == PE_QUEUED || Calib_State->e_Status == PE_READY || Calib.ID < Calib_State->ID ||
+        Calib.Base != RTE->Active.Ver)
         return PE_DENIED;
-    if (q.action == PE_APPLY && (r->drive.mode != PE_STANDBY || r->drive.latched ||
-                                 !r->pwm.inhibited)) return PE_DENIED;
-    cal->id = q.id;
-    cal->base = q.base;
-    cal->request = q;
-    cal->status = PE_QUEUED;
+    if (Calib.e_Action == PE_APPLY && (RTE->Drive.e_Mode != PE_STANDBY || RTE->Drive.Flt_Latched ||
+                                 !RTE->PWM.is_Inhibited)) return PE_DENIED;
+    Calib_State->ID = Calib.ID;
+    Calib_State->Base = Calib.Base;
+    Calib_State->Req = Calib;
+    Calib_State->e_Status = PE_QUEUED;
     return PE_QUEUED;
 }
 
-static bool speed_rate_only(const PeCalibration *q)
+static bool Spd_Rate_Only(const Struct_Calib *Calib)
 {
-    if (q->resistance != 0) return false;
-    for (unsigned i = 0; i < PE_AXES; ++i) if (q->kp.x[i] != 0) return false;
+    if (Calib->Rs != 0) return false;
+    for (unsigned i = 0; i < PE_AXES; ++i) if (Calib->Kp.X[i] != 0) return false;
     return true;
 }
 
 /* 仅后台写未占用区。QUEUED 期间 ISR 继续读旧版，不能换机或覆盖请求。 */
-PeCalStatus pe_cal_idle(PeDriveRte *r)
+Enum_Calib_Status Calib_Idle_Step(Struct_Drive_RTE *RTE)
 {
-    PeCalState *cal = &r->cal;
-    const PeCalibration *q = &cal->request;
-    const PeDriveParam *active = &r->active;
-    PeCalStatus result = PE_DENIED;
+    Struct_Calib_State *Calib_State = &RTE->Calib;
+    const Struct_Calib *Calib = &Calib_State->Req;
+    const Struct_Drive_Param *Active = &RTE->Active;
+    Enum_Calib_Status e_Result = PE_DENIED;
     /* QUEUED 独占请求槽。直到采用或终态，活动基准和请求内容均冻结。 */
-    switch (q->action) {
+    switch (Calib->e_Action) {
     case PE_SAVE:
-        result = PE_UNSUPPORTED;
+        e_Result = PE_UNSUPPORTED;
         break;
     case PE_DISCARD:
-        cal->pending = *active;
-        result = PE_IDLE;
+        Calib_State->Pending = *Active;
+        e_Result = PE_IDLE;
         break;
     case PE_DEFAULTS:
     case PE_EDIT: {
-        cal->pending.derived_version = 0;
-        if (q->action == PE_EDIT) {
-            if (!isfinite(q->resistance) || q->resistance <= 0) break;
+        Calib_State->Pending.Derived_Ver = 0;
+        if (Calib->e_Action == PE_EDIT) {
+            if (!isfinite(Calib->Rs) || Calib->Rs <= 0) break;
             for (unsigned i = 0; i < PE_AXES; ++i)
-                if (!isfinite(q->kp.x[i]) || q->kp.x[i] < 0) goto finish;
-            cal->pending = *active;
-            cal->pending.machine.resistance = q->resistance;
-            cal->pending.config.kp = q->kp;
+                if (!isfinite(Calib->Kp.X[i]) || Calib->Kp.X[i] < 0) goto finish;
+            Calib_State->Pending = *Active;
+            Calib_State->Pending.Mtr.Rs = Calib->Rs;
+            Calib_State->Pending.Cfg.Kp = Calib->Kp;
         } else {
-            cal->pending = *active;
-            cal->pending.machine.resistance = MtrParam_Find(active->config.motor)->resistance;
-            cal->pending.config.kp = ProductConfig_Default().kp;
+            Calib_State->Pending = *Active;
+            Calib_State->Pending.Mtr.Rs = Mtr_Param_Find(Active->Cfg.e_Mtr)->Rs;
+            Calib_State->Pending.Cfg.Kp = Product_Cfg_Default().Kp;
         }
-        cal->pending.gains.kp = cal->pending.config.kp;
-        result = PE_IDLE;
+        Calib_State->Pending.Gain.Kp = Calib_State->Pending.Cfg.Kp;
+        e_Result = PE_IDLE;
         break;
     }
     case PE_APPLY:
-        if (q->base == UINT32_MAX || r->drive.latched || r->drive.mode != PE_STANDBY ||
-            !r->pwm.inhibited || cal->pending.version != q->base ||
-            cal->pending.derived_version != q->base) break;
+        if (Calib->Base == UINT32_MAX || RTE->Drive.Flt_Latched || RTE->Drive.e_Mode != PE_STANDBY ||
+            !RTE->PWM.is_Inhibited || Calib_State->Pending.Ver != Calib->Base ||
+            Calib_State->Pending.Derived_Ver != Calib->Base) break;
         /* 草稿中的电阻与四轴比例增益已完成校验和派生。 */
-        cal->pending.version = cal->pending.derived_version = q->base + 1U;
-        result = PE_READY;
+        Calib_State->Pending.Ver = Calib_State->Pending.Derived_Ver = Calib->Base + 1U;
+        e_Result = PE_READY;
         break;
     case PE_SPEED_RATE: {
-        if (q->base == UINT32_MAX || r->drive.latched || r->drive.mode != PE_RUN ||
-            r->drive.source != PE_SPEED || !speed_rate_only(q) ||
-            !(q->speed_rate > 0 && q->speed_rate <= active->config.speed_rate)) break;
+        if (Calib->Base == UINT32_MAX || RTE->Drive.Flt_Latched || RTE->Drive.e_Mode != PE_RUN ||
+            RTE->Drive.e_Src != PE_SPEED || !Spd_Rate_Only(Calib) ||
+            !(Calib->Spd_Rate > 0 && Calib->Spd_Rate <= Active->Cfg.Spd_Rate)) break;
         /* 旧斜率的步长已有限，收紧只可能下溢。 */
-        const float step = q->speed_rate*active->speed_period;
-        if (step == 0) break;
-        cal->pending = *active;
-        cal->pending.config.speed_rate = q->speed_rate;
-        cal->pending.speed_step = step;
-        cal->pending.version = cal->pending.derived_version = q->base + 1U;
-        result = PE_READY;
+        const float Inc = Calib->Spd_Rate*Active->Spd_Period;
+        if (Inc == 0) break;
+        Calib_State->Pending = *Active;
+        Calib_State->Pending.Cfg.Spd_Rate = Calib->Spd_Rate;
+        Calib_State->Pending.Spd_Inc = Inc;
+        Calib_State->Pending.Ver = Calib_State->Pending.Derived_Ver = Calib->Base + 1U;
+        e_Result = PE_READY;
         break;
     }
     default:
         break;
     }
 finish:
-    cal->status = result;
-    return result;
+    Calib_State->e_Status = e_Result;
+    return e_Result;
 }
 
-PeCalStatus pe_calibrate(PeDriveRte *r, PeCalibration q)
+Enum_Calib_Status Calib_Step(Struct_Drive_RTE *RTE, Struct_Calib Calib)
 {
-    const PeCalStatus result = pe_cal_request(r, q);
-    return result == PE_QUEUED ? pe_cal_idle(r) : result;
+    const Enum_Calib_Status e_Result = Calib_Req(RTE, Calib);
+    return e_Result == PE_QUEUED ? Calib_Idle_Step(RTE) : e_Result;
 }
 
-static bool frame_valid(const PeDrive *s, const PeDriveInput *in)
+static bool Frame_Valid(const Struct_Drive_State *State, const Struct_Drive_In *In)
 {
-    const PeAdcQuality *q = &in->adc;
-    if (!CtrlSw_AdcMatches(s, in) || (s->adc_version &&
-        (q->reason || q->received != 0xffU || q->saturated || q->low || q->high ||
-         q->failed || q->bus_failed || q->bus_saturated))) return false;
-    if (!in->position_valid || in->valid_mask != 63 || in->bus_mask != 3 ||
-        !(in->mechanical >= 0 && in->mechanical < PE_TAU_F) ||
-        !isfinite(in->Dc_Bus_Volt_Meas[0]) || !isfinite(in->Dc_Bus_Volt_Meas[1])) return false;
+    const Struct_ADC_Quality *ADC_Quality = &In->ADC;
+    if (!Drive_Ctrl_ADC_Matches(State, In) || (State->ADC_Ver &&
+        (ADC_Quality->Reason || ADC_Quality->Received_Mask != 0xffU || ADC_Quality->Sat_Mask || ADC_Quality->Low_Mask || ADC_Quality->High_Mask ||
+         ADC_Quality->Failed_Mask || ADC_Quality->Bus_Failed_Mask || ADC_Quality->Bus_Sat_Mask))) return false;
+    if (!In->is_Pos_Valid || In->Valid_Mask != 63 || In->Bus_Mask != 3 ||
+        !(In->Mech_Ang >= 0 && In->Mech_Ang < PE_TAU_F) ||
+        !isfinite(In->Dc_Bus_Volt_Meas[0]) || !isfinite(In->Dc_Bus_Volt_Meas[1])) return false;
     for (int i = 0; i < 6; ++i)
-        if (in->identity[i] != i || !isfinite(in->phase.x[i])) return false;
+        if (In->Identity[i] != i || !isfinite(In->Phs.X[i])) return false;
     return true;
 }
 
-void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t event)
+void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Cause, uint32_t Evt)
 {
-    if (!r || !out) return;
-    r->pwm.inhibited = true;
-    r->drive.edges.low_reset = false;
+    if (!RTE || !Out) return;
+    RTE->PWM.is_Inhibited = true;
+    RTE->Drive.Edges.is_Low_Rst = false;
     /* 撤权接口只有事件号，沿用原时标。入口早退和出口跳闸都在本次返回前复位。 */
-    CtrlSw_LatchFault(&r->drive, cause, event, r->drive.entered_us);
-    out->faults |= r->drive.latched;
-    out->mode = PE_FAILURE;
-    out->waiting = false;
+    Drive_Flt_Latch(&RTE->Drive, Cause, Evt, RTE->Drive.Entered_Time);
+    Out->Flt |= RTE->Drive.Flt_Latched;
+    Out->e_Mode = PE_FAILURE;
+    Out->is_Waiting = false;
 }
 
-static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, uint32_t *version)
+static void Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, uint32_t Flt, uint32_t *Ver)
 {
-    PeCalState *cal = &r->cal;
-    const PeDriveConfig *c = &r->active.config;
-    const PeDriveCommand *cmd = &in->command;
-    const PeCommonFltConfig *flt = &cal->pending.config.common_flt;
-    const bool online = cal->request.action == PE_SPEED_RATE;
+    Struct_Calib_State *Calib_State = &RTE->Calib;
+    const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
+    const Struct_Drive_Cmd *Cmd = &In->Cmd;
+    const Struct_Common_Flt_Cfg *Flt_Cfg = &Calib_State->Pending.Cfg.Common_Flt;
+    const bool is_Online = Calib_State->Req.e_Action == PE_SPEED_RATE;
     /* READY 只由停机采用和在线斜率发布。服务及入口跳闸已在 faults 中。 */
-    if (faults || r->drive.latched || !cmd->valid || !cmd->owner ||
-        in->now_us - cmd->time_us >= c->command_us) goto denied;
-    if (online) {
-        if (r->drive.mode != PE_RUN || r->drive.source != PE_SPEED || cmd->source != PE_SPEED ||
-            cmd->owner != r->drive.owner || !cmd->enable || cmd->reset ||
-            !isfinite(cmd->target) || !pe_in_range(0, cmd->torque)) goto denied;
-    } else if (r->drive.mode != PE_STANDBY || !in->inhibited || cmd->enable) goto denied;
-    if (r->acquired && !frame_valid(&r->drive, in)) goto denied;
+    if (Flt || RTE->Drive.Flt_Latched || !Cmd->is_Valid || !Cmd->Owner ||
+        In->Now - Cmd->Time >= Cfg->Cmd_Time) goto denied;
+    if (is_Online) {
+        if (RTE->Drive.e_Mode != PE_RUN || RTE->Drive.e_Src != PE_SPEED || Cmd->e_Src != PE_SPEED ||
+            Cmd->Owner != RTE->Drive.Owner || !Cmd->is_Enb || Cmd->is_Rst ||
+            !isfinite(Cmd->Target) || !In_Range(0, Cmd->Trq)) goto denied;
+    } else if (RTE->Drive.e_Mode != PE_STANDBY || !In->is_Inhibited || Cmd->is_Enb) goto denied;
+    if (RTE->is_Acquired && !Frame_Valid(&RTE->Drive, In)) goto denied;
     for (int i = 0; i < 6; ++i)
-        if (fabsf(in->phase.x[i]) >= c->release) goto denied;
+        if (fabsf(In->Phs.X[i]) >= Cfg->Release) goto denied;
     /* 只核对候选版的采用条件，不推进活动版的母线保护计时。 */
     for (int j = 0; j < 2; ++j)
-        if (in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt ||
-            in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt) goto denied;
+        if (In->Dc_Bus_Volt_Meas[j] <= Flt_Cfg->Dc_Bus_Under_Volt ||
+            In->Dc_Bus_Volt_Meas[j] >= Flt_Cfg->Dc_Bus_Over_Volt) goto denied;
     /* 只在速度任务本来就要执行时采用新斜率。沿用拍初斜坡和积分，不补调。 */
-    if (online && r->counter != c->speed_phase) return;
-    r->active = cal->pending;
-    r->drive.param.version = r->active.version;
-    *version = r->active.version;
-    cal->applied_event = in->event;
-    cal->status = PE_APPLIED;
+    if (is_Online && RTE->Cnt != Cfg->Spd_Phase) return;
+    RTE->Active = Calib_State->Pending;
+    RTE->Drive.Param.Ver = RTE->Active.Ver;
+    *Ver = RTE->Active.Ver;
+    Calib_State->Applied_Evt = In->Evt;
+    Calib_State->e_Status = PE_APPLIED;
     return;
 denied:
-    cal->status = PE_DENIED;
+    Calib_State->e_Status = PE_DENIED;
 }
 
 /* 准入只产生两项可能覆盖原帧的值。保留来帧的错误版本，不能用活动版本掩盖它。 */
 typedef struct {
-    uint32_t version;
-    bool reset_authorized;
-} PeFrameStamp;
+    uint32_t Ver;
+    bool is_Rst_Authorized;
+} Struct_Frame_Stamp;
 
-static const PeDriveOutput empty_output = {0};
+static const Struct_Drive_Out Empty_Out = {0};
 
-static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                      PeDriveOutput *out, PeFrameStamp *stamp, PeMotorPath path)
+static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                                        const Struct_Window_State *Window, Struct_Drive_Out *Out,
+                                        Struct_Frame_Stamp *Stamp, Enum_Mtr_Path e_Path)
 {
-    const PeDriveConfig *c = &r->active.config;
-    uint32_t faults = in->trip_mask ? PE_F_TRIP : 0;
-    if (path == PE_PATH_FRAME) {
-        if (in->instance != r->drive.instance || in->version != r->active.version)
-            faults |= PE_F_COMMAND;
-        if (!in->service_released) faults |= PE_F_SERVICE;
+    const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
+    uint32_t Flt = In->Trip_Mask ? PE_F_TRIP : 0;
+    if (e_Path == PE_PATH_FRAME) {
+        if (In->Inst != RTE->Drive.Inst || In->Ver != RTE->Active.Ver)
+            Flt |= PE_F_COMMAND;
+        if (!In->is_Service_Released) Flt |= PE_F_SERVICE;
     }
-    const bool duplicate = r->acquired && in->event == r->event;
-    const bool local_late = path == PE_PATH_ACTIVE && c->period_us > c->prediction_us;
-    if (path == PE_PATH_ACTIVE && r->acquired && !duplicate && !local_late) {
+    const bool is_Duplicate = RTE->is_Acquired && In->Evt == RTE->Evt;
+    const bool is_Local_Late = e_Path == PE_PATH_ACTIVE && Cfg->Period > Cfg->Pred_Time;
+    if (e_Path == PE_PATH_ACTIVE && RTE->is_Acquired && !is_Duplicate && !is_Local_Late) {
         /* 本地续拍必进 ASW。先撤销请求，未执行阶段的观测由该阶段清零。 */
-        out->request = empty_output.request;
-        out->command.valid = false;
-        out->speed_feedback = 0;
-        out->speed_called = out->loop_called = out->waiting = out->limited = false;
+        Out->Req = Empty_Out.Req;
+        Out->Cmd.is_Valid = false;
+        Out->Spd_Fbk = 0;
+        Out->is_Spd_Called = Out->is_Loop_Called = Out->is_Waiting = Out->is_Limited = false;
     } else {
-        *out = empty_output;
+        *Out = Empty_Out;
     }
     /* 只把本拍输入的故障交给 ASW，外部窗口原因仍按原顺序锁存。 */
-    out->faults = faults;
-    faults |= w->faults;
-    if (duplicate) {
-        if (faults) {
-            if (r->cal.status == PE_READY) r->cal.status = PE_DENIED;
-            pe_rte_inhibit(r, out, faults, in->event);
+    Out->Flt = Flt;
+    Flt |= Window->Flt;
+    if (is_Duplicate) {
+        if (Flt) {
+            if (RTE->Calib.e_Status == PE_READY) RTE->Calib.e_Status = PE_DENIED;
+            Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
         }
         return PE_DUPLICATE;
     }
-    r->pwm.inhibited = true;
-    if (!r->acquired) {
-        const bool complete = path == PE_PATH_ACTIVE ?
-            in->bus_mask == 3 && in->position_valid &&
-            !in->adc.failed && !in->adc.saturated &&
-            !in->adc.low && !in->adc.high :
-            in->present && in->now_us - in->time.position_us < c->period_us &&
-            in->now_us - in->time.sample_us[0] < c->period_us &&
-            in->now_us - in->time.sample_us[1] < c->period_us && frame_valid(&r->drive, in);
+    RTE->PWM.is_Inhibited = true;
+    if (!RTE->is_Acquired) {
+        const bool is_Done = e_Path == PE_PATH_ACTIVE ?
+            In->Bus_Mask == 3 && In->is_Pos_Valid &&
+            !In->ADC.Failed_Mask && !In->ADC.Sat_Mask &&
+            !In->ADC.Low_Mask && !In->ADC.High_Mask :
+            In->is_Present && In->Now - In->Time.Pos_Time < Cfg->Period &&
+            In->Now - In->Time.Sample_Time[0] < Cfg->Period &&
+            In->Now - In->Time.Sample_Time[1] < Cfg->Period && Frame_Valid(&RTE->Drive, In);
         /* 首帧前尚无 ASW 调用。故障后只接受另一次禁用、健康且授权的新复位沿。 */
-        if (r->drive.latched) {
-            PeEdges *edge = &r->drive.edges;
-            const PeDriveCommand *cmd = &in->command;
-            const bool ok = !faults && !(r->drive.latched & (PE_F_CONFIG | PE_F_SERVICE)) &&
-                in->inhibited && complete && cmd->valid && cmd->owner && !cmd->enable &&
-                in->now_us - cmd->time_us < c->command_us;
-            if (ok && cmd->reset && in->reset_authorized && edge->low_reset &&
-                edge->owner == cmd->owner && cmd->sequence != edge->sequence &&
-                cmd->sequence - edge->sequence <= UINT32_MAX/2U) {
-                r->drive.latched = 0;
-                r->drive.mode = PE_SLEEP;
-                *edge = (PeEdges){0};
-                r->start_us = in->now_us;
-                out->mode = PE_SLEEP;
-                out->waiting = true;
+        if (RTE->Drive.Flt_Latched) {
+            Struct_Cmd_Edge *Edge = &RTE->Drive.Edges;
+            const Struct_Drive_Cmd *Cmd = &In->Cmd;
+            const bool is_OK = !Flt && !(RTE->Drive.Flt_Latched & (PE_F_CONFIG | PE_F_SERVICE)) &&
+                In->is_Inhibited && is_Done && Cmd->is_Valid && Cmd->Owner && !Cmd->is_Enb &&
+                In->Now - Cmd->Time < Cfg->Cmd_Time;
+            if (is_OK && Cmd->is_Rst && In->is_Rst_Authorized && Edge->is_Low_Rst &&
+                Edge->Owner == Cmd->Owner && Cmd->Sequence != Edge->Sequence &&
+                Cmd->Sequence - Edge->Sequence <= UINT32_MAX/2U) {
+                RTE->Drive.Flt_Latched = 0;
+                RTE->Drive.e_Mode = PE_SLEEP;
+                *Edge = (Struct_Cmd_Edge){0};
+                RTE->Start_Time = In->Now;
+                Out->e_Mode = PE_SLEEP;
+                Out->is_Waiting = true;
                 return PE_WAIT;
             }
-            pe_rte_inhibit(r, out, faults, in->event);
-            edge->low_reset = ok && !cmd->reset;
-            edge->owner = cmd->owner;
-            edge->sequence = cmd->sequence;
+            Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
+            Edge->is_Low_Rst = is_OK && !Cmd->is_Rst;
+            Edge->Owner = Cmd->Owner;
+            Edge->Sequence = Cmd->Sequence;
             return PE_REJECTED;
         }
-        if (pe_fault_timeout(in->now_us, r->start_us, c->timeout_us)) faults |= PE_F_FRAME;
-        if (faults) {
-            pe_rte_inhibit(r, out, faults, in->event);
+        if (Flt_Timeout(In->Now, RTE->Start_Time, Cfg->Timeout)) Flt |= PE_F_FRAME;
+        if (Flt) {
+            Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
             return PE_REJECTED;
         }
-        if (!complete || !in->inhibited) {
-            out->mode = PE_SLEEP;
-            out->waiting = true;
+        if (!is_Done || !In->is_Inhibited) {
+            Out->e_Mode = PE_SLEEP;
+            Out->is_Waiting = true;
             return PE_WAIT;
         }
     } else {
-        if (!in->present) faults |= PE_F_FRAME;
-        if (path == PE_PATH_FRAME) {
+        if (!In->is_Present) Flt |= PE_F_FRAME;
+        if (e_Path == PE_PATH_FRAME) {
             /* 只有外帧携带独立采样号。本地原码取数成功后才自增，不能据此识别漏采。 */
-            if (in->sample != r->sample + 1U) faults |= PE_F_FRAME;
+            if (In->Sample != RTE->Sample + 1U) Flt |= PE_F_FRAME;
             for (int j = 0; j < 2; ++j)
-                if (in->now_us - in->time.sample_us[j] >= c->period_us) faults |= PE_F_FRAME;
-            if (in->now_us - in->time.position_us >= c->period_us) faults |= PE_F_MOTION;
+                if (In->Now - In->Time.Sample_Time[j] >= Cfg->Period) Flt |= PE_F_FRAME;
+            if (In->Now - In->Time.Pos_Time >= Cfg->Period) Flt |= PE_F_MOTION;
         }
     }
-    if (path == PE_PATH_ACTIVE ? local_late :
-        (in->time.clock != r->clock || w->clock != r->clock || in->time.load_id != w->load_id ||
-         in->time.load_us == in->now_us || in->time.load_us - in->now_us > c->prediction_us)) {
-        if (faults) pe_rte_inhibit(r, out, faults, in->event);
+    if (e_Path == PE_PATH_ACTIVE ? is_Local_Late :
+        (In->Time.Clk != RTE->Clk || Window->Clk != RTE->Clk || In->Time.Load_ID != Window->Load_ID ||
+         In->Time.Load_Time == In->Now || In->Time.Load_Time - In->Now > Cfg->Pred_Time)) {
+        if (Flt) Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
         return PE_REJECTED;
     }
-    r->sample = in->sample;
-    r->event = in->event;
-    stamp->version = in->version;
-    if (r->cal.status == PE_READY) apply_ready(r, in, faults, &stamp->version);
-    r->acquired = true;
-    stamp->reset_authorized = !faults && in->reset_authorized;
-    r->drive.latched |= faults;
-    r->speed_due = r->counter == c->speed_phase;
-    r->counter = r->counter + 1U == c->speed_div ? 0 : (uint16_t)(r->counter + 1U);
-    ++r->calls;
+    RTE->Sample = In->Sample;
+    RTE->Evt = In->Evt;
+    Stamp->Ver = In->Ver;
+    if (RTE->Calib.e_Status == PE_READY) Calib_Apply(RTE, In, Flt, &Stamp->Ver);
+    RTE->is_Acquired = true;
+    Stamp->is_Rst_Authorized = !Flt && In->is_Rst_Authorized;
+    RTE->Drive.Flt_Latched |= Flt;
+    RTE->is_Spd_Due = RTE->Cnt == Cfg->Spd_Phase;
+    RTE->Cnt = RTE->Cnt + 1U == Cfg->Spd_Div ? 0 : (uint16_t)(RTE->Cnt + 1U);
+    ++RTE->Calls;
     return PE_OK;
 }
 
-static void prepare_frame(PeDriveInput *prepared, const PeDriveInput *in, const PeFrameStamp *stamp)
+static void Frame_Prepare(Struct_Drive_In *Prepared, const Struct_Drive_In *In,
+                          const Struct_Frame_Stamp *Stamp)
 {
-    *prepared = *in;
-    prepared->version = stamp->version;
-    prepared->reset_authorized = stamp->reset_authorized;
+    *Prepared = *In;
+    Prepared->Ver = Stamp->Ver;
+    Prepared->is_Rst_Authorized = Stamp->is_Rst_Authorized;
 }
 
-PeStatus pe_rte_begin(PeDriveRte *r, const PeDriveInput *input, const PeWindowState *w,
-                      PeDriveOutput *out, PeDriveInput *prepared)
+Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                            const Struct_Window_State *Window, Struct_Drive_Out *Out,
+                            Struct_Drive_In *Prepared)
 {
-    PeFrameStamp stamp;
-    if (!r || !r->initialized || !input || !w || !out || !prepared) {
-        if (out) *out = empty_output;
-        if (r && r->initialized) r->pwm.inhibited = true;
+    Struct_Frame_Stamp Stamp;
+    if (!RTE || !RTE->is_Init || !In || !Window || !Out || !Prepared) {
+        if (Out) *Out = Empty_Out;
+        if (RTE && RTE->is_Init) RTE->PWM.is_Inhibited = true;
         return PE_INVALID;
     }
-    const PeStatus ready = admit(r, input, w, out, &stamp, PE_PATH_FRAME);
-    if (ready == PE_OK) {
-        out->faults = 0;
-        prepare_frame(prepared, input, &stamp);
+    const Enum_Status e_Ready = Frame_Admission_Step(RTE, In, Window, Out, &Stamp, PE_PATH_FRAME);
+    if (e_Ready == PE_OK) {
+        Out->Flt = 0;
+        Frame_Prepare(Prepared, In, &Stamp);
     }
-    return ready;
+    return e_Ready;
 }
 
-PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                       PeDriveOutput *out, PeStatus status)
+Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
+                             const Struct_Window_State *Window, Struct_Drive_Out *Out,
+                             Enum_Status e_Status)
 {
-    (void)in;
-    if (status != PE_OK) return status;
-    if (!out->faults && out->request.permit && w->available_mask == 63) {
-        pe_pwm_compare_prepared(&out->request.duty, &r->pwm);
-        r->pwm.inhibited = false;
+    (void)Prepared;
+    if (e_Status != PE_OK) return e_Status;
+    if (!Out->Flt && Out->Req.is_Permit && Window->Available_Mask == 63) {
+        PWM_Cmp_Prepared_Step(&Out->Req.Duty, &RTE->PWM);
+        RTE->PWM.is_Inhibited = false;
     }
     return PE_OK;
 }
 
 /* 仅切版或撤销复位授权时生成私有帧。正常拍不分配副本。 */
-static PeStatus execute_adjusted(PeDriveRte *r, const PeDriveInput *input,
-                                 PeDriveOutput *out, const PeFrameStamp *stamp, PeMotorPath path)
+static Enum_Status RTE_Adjusted_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                                     Struct_Drive_Out *Out, const Struct_Frame_Stamp *Stamp,
+                                     Enum_Mtr_Path e_Path)
 {
-    PeDriveInput in;
-    prepare_frame(&in, input, stamp);
-    return CtrlSw_ExecActive(&r->drive, &r->active, &in, r->speed_due, out, path);
+    Struct_Drive_In Adjusted_In;
+    Frame_Prepare(&Adjusted_In, In, Stamp);
+    return Drive_Ctrl_Active_Step(&RTE->Drive, &RTE->Active, &Adjusted_In, RTE->is_Spd_Due, Out, e_Path);
 }
 
-PeStatus Rte_Execute(PeDriveRte *r, const PeDriveInput *in, const PeWindowState *w,
-                     PeDriveOutput *out, PeMotorPath path)
+Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                          const Struct_Window_State *Window, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path)
 {
-    PeFrameStamp stamp;
-    const PeStatus ready = admit(r, in, w, out, &stamp, path);
-    if (ready != PE_OK) return ready;
-    const PeStatus status = stamp.version != in->version || stamp.reset_authorized != in->reset_authorized ?
-        execute_adjusted(r, in, out, &stamp, path) :
-        CtrlSw_ExecActive(&r->drive, &r->active, in, r->speed_due, out, path);
-    return pe_rte_finish(r, in, w, out, status);
+    Struct_Frame_Stamp Stamp;
+    const Enum_Status e_Ready = Frame_Admission_Step(RTE, In, Window, Out, &Stamp, e_Path);
+    if (e_Ready != PE_OK) return e_Ready;
+    const Enum_Status e_Status = Stamp.Ver != In->Ver || Stamp.is_Rst_Authorized != In->is_Rst_Authorized ?
+        RTE_Adjusted_Step(RTE, In, Out, &Stamp, e_Path) :
+        Drive_Ctrl_Active_Step(&RTE->Drive, &RTE->Active, In, RTE->is_Spd_Due, Out, e_Path);
+    return Drive_RTE_Finish(RTE, In, Window, Out, e_Status);
 }
 
-PeStatus pe_rte_fast_step(PeDriveRte *r, const PeDriveInput *input,
-                          const PeWindowState *w, PeDriveOutput *out)
+Enum_Status Drive_RTE_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
+                           const Struct_Window_State *Window, Struct_Drive_Out *Out)
 {
-    if (!r || !r->initialized || !input || !w || !out) {
-        if (out) *out = empty_output;
-        if (r && r->initialized) r->pwm.inhibited = true;
+    if (!RTE || !RTE->is_Init || !In || !Window || !Out) {
+        if (Out) *Out = Empty_Out;
+        if (RTE && RTE->is_Init) RTE->PWM.is_Inhibited = true;
         return PE_INVALID;
     }
-    return Rte_Execute(r, input, w, out, PE_PATH_FRAME);
+    return RTE_Path_Step(RTE, In, Window, Out, PE_PATH_FRAME);
 }

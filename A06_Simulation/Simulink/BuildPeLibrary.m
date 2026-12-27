@@ -36,10 +36,10 @@ function libraryFile = BuildPeLibrary()
         error('PE:Parse', '无法解析 PI 接口。');
     end
 
-    func = getFunctions(importer.ParseInfo, 'pe_pi_step');
+    func = getFunctions(importer.ParseInfo, 'PI_Reg_Step');
     args = func.PortSpecification.InputArguments;
-    expected = {'error', 'kp', 'ki_ts', 'lower', 'upper', 'integral', ...
-                'command', 'next_integral'};
+    expected = {'Err', 'Kp', 'Ki_Ts', 'Lower', 'Upper', 'Integral', ...
+                'Cmd', 'Next_Integral'};
     if ~isequal({args.Name}, expected)
         error('PE:Signature', 'PI 头文件发生变化，请先核对 C Caller 映射。');
     end
@@ -48,15 +48,15 @@ function libraryFile = BuildPeLibrary()
         args(index).Scope = 'Output';
         args(index).Size = '1';
     end
-    func.PortSpecification.ReturnArgument.Label = 'valid';
-    importer.import('Functions', {'pe_pi_step'});
+    func.PortSpecification.ReturnArgument.Label = 'is_Valid';
+    importer.import('Functions', {'PI_Reg_Step'});
 
     load_system(libraryFile);
     cleanupLibrary = onCleanup(@() close_system(libraryName, 0));
     block = find_system(libraryName, 'LookUnderMasks', 'all', 'BlockType', 'CCaller');
     assert(isscalar(block) && strcmp(get_param(block{1}, 'FunctionName'), ...
-        'pe_pi_step'), 'PE:Function', '未找到预期的 C Caller。');
+        'PI_Reg_Step'), 'PE:Function', '未找到预期的 C Caller。');
     ports = get_param(block{1}, 'Ports');
     assert(isequal(ports(1:2), [6 3]), 'PE:Ports', 'PI 端口数量不符合接口定义。');
-    fprintf('C Caller: pe_pi_step (6 inputs, 3 outputs)\n%s\n', libraryFile);
+    fprintf('C Caller: PI_Reg_Step (6 inputs, 3 outputs)\n%s\n', libraryFile);
 end

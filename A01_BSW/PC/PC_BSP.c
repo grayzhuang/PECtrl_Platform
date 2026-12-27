@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "PC_BSP.h"
 
-PeSample pe_board_read(PeBoard *board)
+Struct_Sample BSP_Read(Struct_Board *Board)
 {
-    return board->sample;
+    return Board->Sample;
 }
 
-void pe_board_write(PeBoard *board, PeOutput output)
+void BSP_Write(Struct_Board *Board, Struct_Loop_Out Out)
 {
-    if (output.mode != PE_RUNNING) {
-        output.command = 0.0f;
+    if (Out.e_Mode != PE_RUNNING) {
+        Out.Cmd = 0.0f;
     }
-    board->output = output;
+    Board->Out = Out;
 }

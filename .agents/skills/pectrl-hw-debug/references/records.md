@@ -39,7 +39,7 @@ python -B "$hw/trace.py" $record --source synthetic --event 2200
 - `first` 定位首次可见的故障、拒绝原因、坏通道、跳闸、旋变诊断、采集未就绪或非零异常累计计数。`last` 给出末条状态。`--event` 仅在唯一命中时生成 `selected`。若只有计数停滞或某个连续量偏离，需按原始记录与该工况判据另查。未识别的位保留十六进制值。
 - 默认期望相邻事件递增 1，支持 32 位事件号自然回绕。已知抽取步长时用 `--event-step`。`discontinuities` 合计事件间隔不符和实测时间不递增的次数，可能包括抽取、重复、时钟回绕、记录重启或丢失，不能直接换算成丢帧数。先确认时基和段落再分析相邻关系。
 - 对照记录版本的[目标声明](../../../../A00_Products/DTP/F28335/F28335_Target.h)和[采集设计](../../../../A08_Doc/Architecture.md#采集和保护)核对通道顺序、拒绝位、位置和整帧资格。没有通道级异常不证明整帧已接收。
-- `count_incomplete` 只说明记录时尚未收满。`rejected_or_interrupted` 需结合拒绝位。`pending_review` 等待出口复核。`commit_unconfirmed` 表示计数已满但没有确认提交。`commit_interrupted` 还要求未就绪且有中断原因。`ready` 只说明软件记录就绪。`check_snapshot_or_version` 提示记录相互矛盾，先核对快照时点和固件。`insufficient_data` 表示字段不足。结合[实现](../../../../A00_Products/DTP/F28335/F28335_Target.c)核对 `pe_target_finish`，不要仅凭计数推断提交。
+- `count_incomplete` 只说明记录时尚未收满。`rejected_or_interrupted` 需结合拒绝位。`pending_review` 等待出口复核。`commit_unconfirmed` 表示计数已满但没有确认提交。`commit_interrupted` 还要求未就绪且有中断原因。`ready` 只说明软件记录就绪。`check_snapshot_or_version` 提示记录相互矛盾，先核对快照时点和固件。`insufficient_data` 表示字段不足。结合[实现](../../../../A00_Products/DTP/F28335/F28335_Target.c)核对 `F28335_Target_Finish`，不要仅凭计数推断提交。
 
 ## 用共同触发点对齐示波记录
 

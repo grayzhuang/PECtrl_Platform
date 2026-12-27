@@ -34,23 +34,23 @@ try {
     if (!($archive -match '来源未登记') -or (Test-Path $trace)) { throw '把历史映像当成了正式构建。' }
     $sourceXml = Get-Content -Raw -LiteralPath $xml
     $badXml = [ordered]@{
-        'FAIL 符号缺失或重复。_Isr_PwmIsr' = {
-            $link.SelectSingleNode("symbol_table/symbol[name='_Isr_PwmIsr']/name").InnerText = '_MissingIsr'
+        'FAIL 符号缺失或重复。_ePWM_ISR' = {
+            $link.SelectSingleNode("symbol_table/symbol[name='_ePWM_ISR']/name").InnerText = '_MissingIsr'
         }
         'FAIL 正式 RAM 意外链接测试访问代码或存储' = {
-            $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Calc']/name").InnerText = '_UT_probe'
+            $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Step']/name").InnerText = '_UT_probe'
         }
-        'REVIEW 内部符号变化.*_PI_Axis_Calc' = {
-            $node = $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Calc']")
+        'REVIEW 内部符号变化.*_PI_Axis_Step' = {
+            $node = $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Step']")
             $null = $node.ParentNode.RemoveChild($node)
         }
         '代码段 .text' = { $link.SelectSingleNode("logical_group_list/logical_group[name='.text']/size").InnerText = '0x6001' }
         '代码段 .TI.ramfunc' = { $link.SelectSingleNode("logical_group_list/logical_group[name='.TI.ramfunc']/load_address").InnerText = '0x380080' }
-        '输入节 .text:_Isr_PwmIsr' = { $link.SelectSingleNode("object_component_list/object_component[name='.text:_Isr_PwmIsr']/size").InnerText = '0x6000' }
-        '代码符号 _Isr_PwmIsr' = { $link.SelectSingleNode("symbol_table/symbol[name='_Isr_PwmIsr']/value").InnerText = '0xe000' }
+        '输入节 .text:_ePWM_ISR' = { $link.SelectSingleNode("object_component_list/object_component[name='.text:_ePWM_ISR']/size").InnerText = '0x6000' }
+        '代码符号 _ePWM_ISR' = { $link.SelectSingleNode("symbol_table/symbol[name='_ePWM_ISR']/value").InnerText = '0xe000' }
         '代码符号 _sinf' = { $link.SelectSingleNode("symbol_table/symbol[name='_sinf']/value").InnerText = '0x380080' }
-        '关键符号未归入 RAM 代码段 _Rte_Execute' = {
-            $link.SelectSingleNode("symbol_table/symbol[name='_Rte_Execute']/object_component_ref").idref =
+        '关键符号未归入 RAM 代码段 _RTE_Path_Step' = {
+            $link.SelectSingleNode("symbol_table/symbol[name='_RTE_Path_Step']/object_component_ref").idref =
                 $link.SelectSingleNode("symbol_table/symbol[name='_ADC_cal']/object_component_ref").idref
         }
     }
@@ -63,8 +63,8 @@ try {
     }
     Copy-Item -LiteralPath "$($original)_linkInfo.xml" -Destination $scratch
     $map = Get-Content -Raw -LiteralPath "$base.map"
-    ($map -replace '(?m)^0[ \t]+\w+([ \t]+_Isr_PwmIsr\b)','0     0000e000$1') | Set-Content -LiteralPath "$base.map"
-    Assert-RamFailure '代码符号 _Isr_PwmIsr' { & $check -RamDir $scratch }
+    ($map -replace '(?m)^0[ \t]+\w+([ \t]+_ePWM_ISR\b)','0     0000e000$1') | Set-Content -LiteralPath "$base.map"
+    Assert-RamFailure '代码符号 _ePWM_ISR' { & $check -RamDir $scratch }
     Copy-Item -LiteralPath "$original.map","$original.build.json" -Destination $scratch
     $archive = & $check -RamDir $scratch
     if (!($archive -match '历史目录，产物与原记录一致')) { throw '未区分归档与正式目录。' }
@@ -81,7 +81,7 @@ try {
     # 独立小向量。两级转移的第二级访问 ADC_CAL 必须报错，不能因启动代码可用而放行。
     $parts = @(@{run_address=0x8200;size=2},@{run_address=0x8202;size=2},@{run_address=0x8204;size=1})
     $sections = @{'.text'=@{run_address=0x8200;size=5}}
-    $lines = @('TEXT Section .text (Little Endian), 0x5 words at 0x00008200','00008200   _Isr_PwmIsr:',
+    $lines = @('TEXT Section .text (Little Endian), 0x5 words at 0x00008200','00008200   _ePWM_ISR:',
                '00008200   7640   LCR  0x008202','00008202   00c0   FFC  XAR7, 0x008204','00008204   3e67   LB  *XAR7')
     $walk = { & "$tools/F28335/CheckCalls.ps1" -Disassembly $lines -Code $parts -Sections $sections -Isr 0x8200 }
     if ((& $walk) -ne 3) { throw '合法的新位置或 FFC 返回处理错误。' }

@@ -2,11 +2,13 @@
 
 文件仍在原目录。按下表更新外部工程的头文件引用、源文件清单和链接资源。文件名区分大小写，旧路径没有兼容副本。
 
+C 符号迁移表按文件列出改名前后的自研函数、类型、结构体成员、形参和文件级变量。查成员时同时核对所属类型，查形参时同时核对函数。旧名没有兼容别名。表中不含单元测试辅助代码和函数体内的局部变量。
+
 ## 接入已有工程
 
 1. 按文件名更新 `#include` 和编译单元，例如将 `#include "pe_pi.h"` 改为 `#include "PI_Reg.h"`，对应实现为 `PI_Reg.c`。头文件保护宏由新文件名转成大写并把点替换为下划线，例如 `PI_REG_H`。
-2. 重新配置 CMake 或刷新 CCS 的链接资源，再重新构建。保留原 CMake 目标名、CTest 用例名、函数、类型和变量。例如 PI 仍链接 `pe_control`，调用 `pe_pi_step`。不要同时编入改名前后的对象文件。
-3. 使用 Simulink 时，重新打开工程并重新生成引用旧源码路径的自定义库。固定顶层仍为 `PeDualHarness.slx`，C Caller 仍调用 `pe_sim_pwm_isr`。仿真主机重新导出参数快照，避免沿用旧的源码版本标识。
+2. 重新配置 CMake 或刷新 CCS 的链接资源，再重新构建。CMake 目标名和 CTest 用例名保持不变。按 [C 符号迁移表](Symbol_Names.csv)更新函数、类型、成员和形参。例如，PI 仍链接 `pe_control`，原 `pe_pi_step` 改为 `PI_Reg_Step`。不要同时编入改名前后的对象文件。
+3. 使用 Simulink 时，重新打开工程并重新生成引用旧源码路径的自定义库。固定顶层仍为 `PeDualHarness.slx`，C Caller 从 `pe_sim_pwm_isr` 改为 `Sim_PWM_ISR`，端口名见 [Sim_PWM_ISR.h](../A06_Simulation/Simulink/Sim_PWM_ISR.h)。仿真主机重新导出参数快照，避免沿用旧的源码版本标识。
 
 ## 文件清单
 
@@ -109,4 +111,6 @@
 
 ## 保留的工程绑定
 
-工程入口 `PECtrl_Platform.prj`、`PECtrl_Platform.code-workspace`、CCS 工程 `PeDtpF28335`、已有 MATLAB 和 PowerShell 入口、Simulink 模型及 Simscape 组件沿用原名。测试替身 `DSP28x_Project.h` 与厂商头文件同名，供 PC 测试替换包含路径。`Ref_SFun.c` 仍生成 `pe_reference_sfun`，离线探针仍输出 `link_dtp.map` 和 `link_dtp.out`。
+工程入口 `PECtrl_Platform.prj`、`PECtrl_Platform.code-workspace`、CCS 工程 `PeDtpF28335`、已有 MATLAB 和 PowerShell 入口、Simulink 模型及 Simscape 组件沿用原名。测试替身 `DSP28x_Project.h` 与厂商头文件同名，供 PC 测试替换包含路径。离线探针仍输出 `link_dtp.map` 和 `link_dtp.out`。
+
+S-Function 的名称已从 `pe_reference_sfun` 改为 `Ref_SFun`。重新运行 [TestPeReferences](../A06_Simulation/Simulink/TestPeReferences.m) 可编译新 MEX 并更新绕组与 Buck 示例的模块绑定。

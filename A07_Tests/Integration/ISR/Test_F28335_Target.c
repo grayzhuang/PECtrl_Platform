@@ -5,218 +5,218 @@
 #include "BSW_Service_Internal.h"
 #include "Test_Intf.h"
 
-static const float test_bus[2] = {48,48};
+static const float Test_Bus[2] = {48,48};
 
-static int clock_limits(void)
+static int Test_Clk_Lim(void)
 {
-    PeTarget t;
-    PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_target_init(&t, &c) == PE_OK && t.tbprd == 7500 && t.rte.pwm.top == t.tbprd);
-    c.period_us = 873;
-    c.command_us = 10000;
-    CHECK(pe_target_init(&t, &c) == PE_OK && t.tbprd == 65475U);
-    CHECK(t.rte.pwm.bounds.low[0]==6548 && t.rte.pwm.bounds.high[0]==58927);
-    c.period_us = 874;
-    CHECK(pe_target_init(&t, &c) == PE_INVALID && !t.rte.initialized && t.tbprd == 0);
-    CHECK(t.rte.pwm.inhibited && t.rte.drive.latched == PE_F_CONFIG);
-    CHECK(pe_target_pwm_step(&t, 0, NULL) == PE_INVALID && !t.entries);
-    c.period_us = UINT32_MAX;
-    CHECK(pe_target_init(&t, &c) == PE_INVALID);
-    c.period_us = 0;
-    CHECK(pe_target_init(&t, &c) == PE_INVALID);
-    CHECK(pe_target_init(NULL,&c)==PE_INVALID);
-    CHECK(pe_target_init(&t,NULL)==PE_INVALID && t.rte.pwm.inhibited);
-    c=ProductConfig_Default(); c.startup_timeout_us=180000;
-    CHECK(pe_target_init(&t,&c)==PE_OK && t.rte.active.config.startup_timeout_us==180000);
-    CHECK(pe_target_pwm_step(NULL,0,NULL)==PE_INVALID);
-    CHECK(pe_target_io_step(&t,NULL)==PE_INVALID);
+    Struct_F28335_Target Target;
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK && Target.TBPRD == 7500 && Target.RTE.PWM.Top == Target.TBPRD);
+    Cfg.Period = 873;
+    Cfg.Cmd_Time = 10000;
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK && Target.TBPRD == 65475U);
+    CHECK(Target.RTE.PWM.Lim.Low[0]==6548 && Target.RTE.PWM.Lim.High[0]==58927);
+    Cfg.Period = 874;
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_INVALID && !Target.RTE.is_Init && Target.TBPRD == 0);
+    CHECK(Target.RTE.PWM.is_Inhibited && Target.RTE.Drive.Flt_Latched == PE_F_CONFIG);
+    CHECK(F28335_Target_PWM_Step(&Target, 0, NULL) == PE_INVALID && !Target.Entries);
+    Cfg.Period = UINT32_MAX;
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_INVALID);
+    Cfg.Period = 0;
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_INVALID);
+    CHECK(F28335_Target_Init(NULL,&Cfg)==PE_INVALID);
+    CHECK(F28335_Target_Init(&Target,NULL)==PE_INVALID && Target.RTE.PWM.is_Inhibited);
+    Cfg=Product_Cfg_Default(); Cfg.Startup_Timeout=180000;
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Target.RTE.Active.Cfg.Startup_Timeout==180000);
+    CHECK(F28335_Target_PWM_Step(NULL,0,NULL)==PE_INVALID);
+    CHECK(F28335_Target_IO_Step(&Target,NULL)==PE_INVALID);
     return 0;
 }
 
 /* 同一窄区间在两种计数周期下恰有一方可用，防止按默认周期提前判空。 */
-static int pwm_periods(void)
+static int Test_PWM_Periods(void)
 {
-    PeTarget t;
-    PeDriveRte r;
-    PeDriveConfig c=ProductConfig_Default();
+    Struct_F28335_Target Target;
+    Struct_Drive_RTE RTE;
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
     for (int j=0; j<2; ++j) {
-        c=ProductConfig_Default();
-        c.bridge[j].duty=(PeRange){0.10013f,0.10014f};
-        CHECK(pe_target_init(&t,&c)==PE_OK && t.tbprd==7500);
-        CHECK(t.rte.pwm.bounds.low[j]==751 && t.rte.pwm.bounds.high[j]==751);
-        CHECK(pe_drive_init(&r,&c,2,0,1)==PE_INVALID && !r.initialized);
-        CHECK(r.drive.latched==PE_F_CONFIG && r.pwm.inhibited && !r.drive.param.valid);
-        c.bridge[j].duty=(PeRange){0.1001f,0.10011f};
-        CHECK(pe_drive_init(&r,&c,2,0,1)==PE_OK && r.pwm.top==10000);
-        CHECK(r.pwm.bounds.low[j]==1001 && r.pwm.bounds.high[j]==1001);
-        CHECK(pe_target_init(&t,&c)==PE_INVALID && !t.rte.initialized && !t.tbprd);
-        CHECK(t.rte.drive.latched==PE_F_CONFIG && t.rte.pwm.inhibited && !t.rte.drive.param.valid);
-        CHECK(r.pwm.bounds.low[j]==1001 && r.pwm.bounds.high[j]==1001);
+        Cfg=Product_Cfg_Default();
+        Cfg.Bridge[j].Duty=(Struct_Range){0.10013f,0.10014f};
+        CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Target.TBPRD==7500);
+        CHECK(Target.RTE.PWM.Lim.Low[j]==751 && Target.RTE.PWM.Lim.High[j]==751);
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,2,0,1)==PE_INVALID && !RTE.is_Init);
+        CHECK(RTE.Drive.Flt_Latched==PE_F_CONFIG && RTE.PWM.is_Inhibited && !RTE.Drive.Param.is_Valid);
+        Cfg.Bridge[j].Duty=(Struct_Range){0.1001f,0.10011f};
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,2,0,1)==PE_OK && RTE.PWM.Top==10000);
+        CHECK(RTE.PWM.Lim.Low[j]==1001 && RTE.PWM.Lim.High[j]==1001);
+        CHECK(F28335_Target_Init(&Target,&Cfg)==PE_INVALID && !Target.RTE.is_Init && !Target.TBPRD);
+        CHECK(Target.RTE.Drive.Flt_Latched==PE_F_CONFIG && Target.RTE.PWM.is_Inhibited && !Target.RTE.Drive.Param.is_Valid);
+        CHECK(RTE.PWM.Lim.Low[j]==1001 && RTE.PWM.Lim.High[j]==1001);
     }
-    c=ProductConfig_Default();
-    c.bridge[0].duty=(PeRange){0.2f,0.8f};
-    CHECK(pe_drive_init(&r,&c,2,0,1)==PE_OK);
-    c.bridge[0].duty=c.bridge[1].duty;
-    c.bridge[1].duty=(PeRange){0.2f,0.8f};
-    CHECK(pe_target_init(&t,&c)==PE_OK);
-    CHECK(t.rte.pwm.bounds.low[0]==750 && t.rte.pwm.bounds.low[1]==1500);
-    CHECK(r.pwm.bounds.low[0]==2000 && r.pwm.bounds.low[1]==1000);
-    PePhases d={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}};
-    pe_pwm_compare_prepared(&d,&t.rte.pwm);
-    pe_pwm_compare_prepared(&d,&r.pwm);
-    CHECK(t.rte.pwm.compare[0]==3750 && r.pwm.compare[0]==5000);
-    d.x[0]=0.2f;
-    pe_pwm_compare_prepared(&d,&r.pwm);
-    d.x[0]=0.125f;
-    pe_pwm_compare_prepared(&d,&t.rte.pwm);
-    CHECK(t.rte.pwm.compare[0]==938 && r.pwm.compare[0]==2000);
-    d.x[0]=0.5f;
-    d.x[5]=0.2f;
-    pe_pwm_compare_prepared(&d,&t.rte.pwm);
-    d.x[5]=0.125f;
-    CHECK(t.rte.pwm.compare[5]==1500);
-    pe_pwm_compare_prepared(&d,&r.pwm);
-    c.period_us=200;
-    CHECK(pe_target_init(&t,&c)==PE_OK && t.tbprd==15000);
-    CHECK(t.rte.pwm.bounds.low[1]==3000 && r.pwm.bounds.low[1]==1000);
-    CHECK(r.pwm.compare[5]==1250 && r.pwm.top==10000);
+    Cfg=Product_Cfg_Default();
+    Cfg.Bridge[0].Duty=(Struct_Range){0.2f,0.8f};
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,2,0,1)==PE_OK);
+    Cfg.Bridge[0].Duty=Cfg.Bridge[1].Duty;
+    Cfg.Bridge[1].Duty=(Struct_Range){0.2f,0.8f};
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK);
+    CHECK(Target.RTE.PWM.Lim.Low[0]==750 && Target.RTE.PWM.Lim.Low[1]==1500);
+    CHECK(RTE.PWM.Lim.Low[0]==2000 && RTE.PWM.Lim.Low[1]==1000);
+    Struct_Phs Phs={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}};
+    PWM_Cmp_Prepared_Step(&Phs,&Target.RTE.PWM);
+    PWM_Cmp_Prepared_Step(&Phs,&RTE.PWM);
+    CHECK(Target.RTE.PWM.Cmp[0]==3750 && RTE.PWM.Cmp[0]==5000);
+    Phs.X[0]=0.2f;
+    PWM_Cmp_Prepared_Step(&Phs,&RTE.PWM);
+    Phs.X[0]=0.125f;
+    PWM_Cmp_Prepared_Step(&Phs,&Target.RTE.PWM);
+    CHECK(Target.RTE.PWM.Cmp[0]==938 && RTE.PWM.Cmp[0]==2000);
+    Phs.X[0]=0.5f;
+    Phs.X[5]=0.2f;
+    PWM_Cmp_Prepared_Step(&Phs,&Target.RTE.PWM);
+    Phs.X[5]=0.125f;
+    CHECK(Target.RTE.PWM.Cmp[5]==1500);
+    PWM_Cmp_Prepared_Step(&Phs,&RTE.PWM);
+    Cfg.Period=200;
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Target.TBPRD==15000);
+    CHECK(Target.RTE.PWM.Lim.Low[1]==3000 && RTE.PWM.Lim.Low[1]==1000);
+    CHECK(RTE.PWM.Cmp[5]==1250 && RTE.PWM.Top==10000);
     /* 板级只允许内部计数。通用实例的完整区间不受影响。 */
-    c=ProductConfig_Default();
-    c.bridge[0].duty=c.bridge[1].duty=(PeRange){0,1};
-    CHECK(pe_target_init(&t,&c)==PE_OK && pe_drive_init(&r,&c,2,0,1)==PE_OK);
-    PeActuation a={.valid=true,.permit=true,.gate=PE_GATE_PWM,.duty={{-1,0,0.5f,0.5f,1,2}}};
-    CHECK(pe_pwm_compare(&a,c.bridge,r.pwm.top,r.pwm.compare));
-    CHECK(r.pwm.compare[0]==0 && r.pwm.compare[5]==10000);
-    d=(PePhases){{0,0,0.5f,0.5f,1,1}};
-    pe_pwm_compare_prepared(&d,&t.rte.pwm);
-    pe_pwm_compare_prepared(&d,&r.pwm);
-    const uint16_t board[6]={1,1,3750,3750,7499,7499};
-    const uint16_t full[6]={0,0,5000,5000,10000,10000};
-    CHECK(!memcmp(board,t.rte.pwm.compare,sizeof board));
-    CHECK(!memcmp(full,r.pwm.compare,sizeof full));
+    Cfg=Product_Cfg_Default();
+    Cfg.Bridge[0].Duty=Cfg.Bridge[1].Duty=(Struct_Range){0,1};
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Drive_RTE_Init(&RTE,&Cfg,2,0,1)==PE_OK);
+    Struct_Actuation Req_A={.is_Valid=true,.is_Permit=true,.e_Gate=PE_GATE_PWM,.Duty={{-1,0,0.5f,0.5f,1,2}}};
+    CHECK(PWM_Cmp_Step(&Req_A,Cfg.Bridge,RTE.PWM.Top,RTE.PWM.Cmp));
+    CHECK(RTE.PWM.Cmp[0]==0 && RTE.PWM.Cmp[5]==10000);
+    Phs=(Struct_Phs){{0,0,0.5f,0.5f,1,1}};
+    PWM_Cmp_Prepared_Step(&Phs,&Target.RTE.PWM);
+    PWM_Cmp_Prepared_Step(&Phs,&RTE.PWM);
+    const uint16_t Board[6]={1,1,3750,3750,7499,7499};
+    const uint16_t Full[6]={0,0,5000,5000,10000,10000};
+    CHECK(!memcmp(Board,Target.RTE.PWM.Cmp,sizeof Board));
+    CHECK(!memcmp(Full,RTE.PWM.Cmp,sizeof Full));
     for (int j=0; j<2; ++j) {
-        c.bridge[j].duty=j ? (PeRange){0.99995f,1} : (PeRange){0,0.00005f};
-        CHECK(pe_target_init(&t,&c)==PE_INVALID && !t.tbprd && !t.rte.initialized);
-        CHECK(t.rte.drive.latched==PE_F_CONFIG && t.rte.pwm.inhibited && !t.rte.drive.param.valid);
-        c.bridge[j].duty=(PeRange){0,1};
+        Cfg.Bridge[j].Duty=j ? (Struct_Range){0.99995f,1} : (Struct_Range){0,0.00005f};
+        CHECK(F28335_Target_Init(&Target,&Cfg)==PE_INVALID && !Target.TBPRD && !Target.RTE.is_Init);
+        CHECK(Target.RTE.Drive.Flt_Latched==PE_F_CONFIG && Target.RTE.PWM.is_Inhibited && !Target.RTE.Drive.Param.is_Valid);
+        Cfg.Bridge[j].Duty=(Struct_Range){0,1};
     }
     return 0;
 }
 
-static int wait_and_trip(void)
+static int Test_Wait_And_Trip(void)
 {
-    PeTarget t;
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    for (uint32_t now = 0; now < 5000; now += 100) {
-        CHECK(pe_target_pwm_step(&t, now, NULL) == PE_WAIT);
-        CHECK(t.output.waiting && t.rte.pwm.inhibited && !t.rte.calls && !t.busy);
+    Struct_F28335_Target Target;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+    for (uint32_t Now = 0; Now < 5000; Now += 100) {
+        CHECK(F28335_Target_PWM_Step(&Target, Now, NULL) == PE_WAIT);
+        CHECK(Target.Out.is_Waiting && Target.RTE.PWM.is_Inhibited && !Target.RTE.Calls && !Target.is_Busy);
     }
-    CHECK(pe_target_pwm_step(&t, 5000, NULL) == PE_REJECTED);
-    CHECK(t.entries == 51 && !t.completed && t.output.faults == PE_F_FRAME);
-    CHECK(t.rte.drive.first_event == 50 && !t.rte.calls && t.rte.pwm.inhibited);
+    CHECK(F28335_Target_PWM_Step(&Target, 5000, NULL) == PE_REJECTED);
+    CHECK(Target.Entries == 51 && !Target.Completed && Target.Out.Flt == PE_F_FRAME);
+    CHECK(Target.RTE.Drive.First_Evt == 50 && !Target.RTE.Calls && Target.RTE.PWM.is_Inhibited);
     /* 同样的完整禁用帧，到达期限当拍先判超时。 */
-    for (uint32_t now = 4999; now <= 5001; ++now) {
-        CHECK(pe_target_init(&t, &c) == PE_OK);
-        PeDriveInput first = pe_pc_frame(&t.rte, 0, now,test_bus,3);
-        const bool early = now < 5000;
-        CHECK(pe_target_pwm_step(&t, now, &first) == (early ? PE_OK : PE_REJECTED));
-        CHECK(t.rte.calls == (early ? 1U : 0U) && t.rte.pwm.inhibited);
-        CHECK(t.output.faults == (early ? 0U : PE_F_FRAME));
+    for (uint32_t Now = 4999; Now <= 5001; ++Now) {
+        CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+        Struct_Drive_In First = PC_Frame_Build(&Target.RTE, 0, Now,Test_Bus,3);
+        const bool is_Early = Now < 5000;
+        CHECK(F28335_Target_PWM_Step(&Target, Now, &First) == (is_Early ? PE_OK : PE_REJECTED));
+        CHECK(Target.RTE.Calls == (is_Early ? 1U : 0U) && Target.RTE.PWM.is_Inhibited);
+        CHECK(Target.Out.Flt == (is_Early ? 0U : PE_F_FRAME));
     }
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    PeDriveInput in = {.instance = 1, .version = 1, .service_released = true, .trip_mask = 2};
-    CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
-    CHECK(t.output.faults == PE_F_TRIP && !t.rte.calls && !t.busy);
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    in = pe_pc_frame(&t.rte, 0, 0,test_bus,3);
-    in.version++;
-    CHECK(pe_target_pwm_step(&t, 0, &in) == PE_REJECTED);
-    CHECK(t.output.faults == PE_F_COMMAND && !t.rte.calls);
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+    Struct_Drive_In In = {.Inst = 1, .Ver = 1, .is_Service_Released = true, .Trip_Mask = 2};
+    CHECK(F28335_Target_PWM_Step(&Target, 0, &In) == PE_REJECTED);
+    CHECK(Target.Out.Flt == PE_F_TRIP && !Target.RTE.Calls && !Target.is_Busy);
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+    In = PC_Frame_Build(&Target.RTE, 0, 0,Test_Bus,3);
+    In.Ver++;
+    CHECK(F28335_Target_PWM_Step(&Target, 0, &In) == PE_REJECTED);
+    CHECK(Target.Out.Flt == PE_F_COMMAND && !Target.RTE.Calls);
     return 0;
 }
 
-static int dispatch(void)
+static int Test_Dispatch(void)
 {
-    PeTarget t;
-    const PeDriveConfig c = ProductConfig_Default();
-    CHECK(pe_target_init(&t, &c) == PE_OK);
-    t.busy = true;
-    t.input.event = 17;
-    t.output.request.event = 17;
-    t.output.request.valid = true;
-    CHECK(pe_target_pwm_step(&t, 0, NULL) == PE_REJECTED);
-    CHECK(t.busy && t.entries == 1 && t.reentries == 1 && !t.rte.calls);
-    CHECK(t.input.event == 17 && t.output.request.event == 17 && t.output.request.valid);
-    CHECK(pe_target_init(&t, &c) == PE_OK);
+    Struct_F28335_Target Target;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+    Target.is_Busy = true;
+    Target.In.Evt = 17;
+    Target.Out.Req.Evt = 17;
+    Target.Out.Req.is_Valid = true;
+    CHECK(F28335_Target_PWM_Step(&Target, 0, NULL) == PE_REJECTED);
+    CHECK(Target.is_Busy && Target.Entries == 1 && Target.Reentries == 1 && !Target.RTE.Calls);
+    CHECK(Target.In.Evt == 17 && Target.Out.Req.Evt == 17 && Target.Out.Req.is_Valid);
+    CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
     for (uint32_t k = 0; k <= 4; ++k) {
-        PeDriveInput in = pe_pc_frame(&t.rte, k, k*100,test_bus,3);
-        in.command.enable = k >= 3;
-        CHECK(pe_target_pwm_step(&t, k*100, &in) == PE_OK);
-        CHECK(t.entries == k+1 && t.completed == k+1 && t.rte.calls == k+1 && !t.busy);
-        CHECK(t.rte.pwm.inhibited==(k<4) && !t.output.faults);
-        CHECK(t.output.request.permit==(k==4));
+        Struct_Drive_In In = PC_Frame_Build(&Target.RTE, k, k*100,Test_Bus,3);
+        In.Cmd.is_Enb = k >= 3;
+        CHECK(F28335_Target_PWM_Step(&Target, k*100, &In) == PE_OK);
+        CHECK(Target.Entries == k+1 && Target.Completed == k+1 && Target.RTE.Calls == k+1 && !Target.is_Busy);
+        CHECK(Target.RTE.PWM.is_Inhibited==(k<4) && !Target.Out.Flt);
+        CHECK(Target.Out.Req.is_Permit==(k==4));
     }
-    CHECK(t.output.mode==PE_RUN && !t.rte.drive.first_cause);
-    const uint16_t expected[6]={3750,4021,3479,3984,3984,3516};
-    CHECK(!memcmp(t.rte.pwm.compare,expected,sizeof expected));
+    CHECK(Target.Out.e_Mode==PE_RUN && !Target.RTE.Drive.First_Cause);
+    const uint16_t Expected[6]={3750,4021,3479,3984,3984,3516};
+    CHECK(!memcmp(Target.RTE.PWM.Cmp,Expected,sizeof Expected));
     /* 外部样本号独立于事件号。新事件重放或跳号时，整拍和分段入口均须锁存。 */
-    for (uint32_t sample = 4; sample <= 6; sample += 2) {
-        PeTarget run = t;
-        PeDriveInput in = pe_pc_frame(&run.rte, 5, 500,test_bus,3);
-        in.command.enable = true;
-        in.sample = sample;
-        CHECK(pe_target_pwm_step(&run, 500, &in) == PE_OK);
-        CHECK(run.output.faults == PE_F_FRAME && run.output.mode == PE_FAILURE);
-        CHECK(run.rte.pwm.inhibited && !run.output.request.valid && !run.rte.drive.control.current.integral.x[1]);
-        PeDriveRte split = t.rte;
-        PeDriveInput prepared;
-        PeDriveOutput out;
-        const PeWindowState w = pe_pc_window(&in);
-        CHECK(pe_rte_begin(&split, &in, &w, &out, &prepared) == PE_OK);
-        CHECK(split.drive.latched == PE_F_FRAME && split.pwm.inhibited);
+    for (uint32_t Sample = 4; Sample <= 6; Sample += 2) {
+        Struct_F28335_Target Run = Target;
+        Struct_Drive_In In = PC_Frame_Build(&Run.RTE, 5, 500,Test_Bus,3);
+        In.Cmd.is_Enb = true;
+        In.Sample = Sample;
+        CHECK(F28335_Target_PWM_Step(&Run, 500, &In) == PE_OK);
+        CHECK(Run.Out.Flt == PE_F_FRAME && Run.Out.e_Mode == PE_FAILURE);
+        CHECK(Run.RTE.PWM.is_Inhibited && !Run.Out.Req.is_Valid && !Run.RTE.Drive.Ctrl.Cur.Integral.X[1]);
+        Struct_Drive_RTE Split = Target.RTE;
+        Struct_Drive_In Prepared;
+        Struct_Drive_Out Out;
+        const Struct_Window_State Window = PC_Window_Build(&In);
+        CHECK(Drive_RTE_Begin(&Split, &In, &Window, &Out, &Prepared) == PE_OK);
+        CHECK(Split.Drive.Flt_Latched == PE_F_FRAME && Split.PWM.is_Inhibited);
     }
     /* 通过外部首帧建立回绕前的历史。电流帧龄达到一个周期时才过期。 */
-    for (uint32_t age = 99; age <= 100; ++age) {
-        CHECK(pe_target_init(&t, &c) == PE_OK);
-        PeDriveInput in = pe_pc_frame(&t.rte, 0, 0,test_bus,3);
-        in.sample = UINT32_MAX;
-        CHECK(pe_target_pwm_step(&t, 0, &in) == PE_OK && !t.output.faults);
-        in = pe_pc_frame(&t.rte, 1, 100,test_bus,3);
-        in.sample = 0;
-        in.time.sample_us[1] -= age;
-        CHECK(pe_target_pwm_step(&t, 100, &in) == PE_OK);
-        CHECK(t.output.faults == (age == 100 ? PE_F_FRAME : 0U));
+    for (uint32_t Age = 99; Age <= 100; ++Age) {
+        CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
+        Struct_Drive_In In = PC_Frame_Build(&Target.RTE, 0, 0,Test_Bus,3);
+        In.Sample = UINT32_MAX;
+        CHECK(F28335_Target_PWM_Step(&Target, 0, &In) == PE_OK && !Target.Out.Flt);
+        In = PC_Frame_Build(&Target.RTE, 1, 100,Test_Bus,3);
+        In.Sample = 0;
+        In.Time.Sample_Time[1] -= Age;
+        CHECK(F28335_Target_PWM_Step(&Target, 100, &In) == PE_OK);
+        CHECK(Target.Out.Flt == (Age == 100 ? PE_F_FRAME : 0U));
     }
     /* 先交入带非零服务和命令字段的外部无效帧，再切到缺测原码。 */
-    CHECK(pe_target_init(&t,&c)==PE_OK);
-    PeDriveInput seed=pe_pc_frame(&t.rte,0,0,test_bus,3);
-    seed.present=false;
-    seed.adc.low=seed.adc.bus_failed=seed.adc.saturated=7;
-    seed.command.reset=seed.command.direct_authorized=seed.reset_authorized=true;
-    seed.command.direct.d=seed.command.direct.q=1;
-    seed.bootstrap_id=seed.charging_mask=seed.exited_mask=7;
-    seed.mechanical=1;
-    CHECK(pe_target_pwm_step(&t,0,&seed)==PE_WAIT);
-    PeF28335Raw raw={.inhibited=true,.irq_us=100,.position_status=PE_RDC_TIMEOUT};
-    CHECK(pe_target_io_step(&t,&raw)==PE_REJECTED);
-    CHECK(!t.input.position_valid && !t.input.mechanical && !t.input.present && !t.input.sample);
-    CHECK(!t.input.adc.low && !t.input.adc.bus_failed && !t.input.adc.saturated);
-    CHECK(!t.input.command.reset && !t.input.command.direct_authorized && !t.input.reset_authorized);
-    CHECK(!t.input.command.direct.d && !t.input.command.direct.q && !t.input.command.target);
-    CHECK(!t.input.bootstrap_id && !t.input.charging_mask && !t.input.exited_mask);
-    CHECK(t.input.service_released && t.input.command.owner==1 && !t.input.command.enable);
-    CHECK(pe_target_pwm_step(&t,200,NULL)==PE_REJECTED);
-    CHECK(t.input.now_us==200 && !t.input.command.valid && !t.input.adc.reason);
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK);
+    Struct_Drive_In Seed=PC_Frame_Build(&Target.RTE,0,0,Test_Bus,3);
+    Seed.is_Present=false;
+    Seed.ADC.Low_Mask=Seed.ADC.Bus_Failed_Mask=Seed.ADC.Sat_Mask=7;
+    Seed.Cmd.is_Rst=Seed.Cmd.is_Direct_Authorized=Seed.is_Rst_Authorized=true;
+    Seed.Cmd.Direct.Dx=Seed.Cmd.Direct.Qx=1;
+    Seed.Bootstrap_ID=Seed.Charging_Mask=Seed.Exited_Mask=7;
+    Seed.Mech_Ang=1;
+    CHECK(F28335_Target_PWM_Step(&Target,0,&Seed)==PE_WAIT);
+    Struct_F28335_Raw Raw={.is_Inhibited=true,.IRQ_Time=100,.e_Pos_Status=PE_RDC_TIMEOUT};
+    CHECK(F28335_Target_IO_Step(&Target,&Raw)==PE_REJECTED);
+    CHECK(!Target.In.is_Pos_Valid && !Target.In.Mech_Ang && !Target.In.is_Present && !Target.In.Sample);
+    CHECK(!Target.In.ADC.Low_Mask && !Target.In.ADC.Bus_Failed_Mask && !Target.In.ADC.Sat_Mask);
+    CHECK(!Target.In.Cmd.is_Rst && !Target.In.Cmd.is_Direct_Authorized && !Target.In.is_Rst_Authorized);
+    CHECK(!Target.In.Cmd.Direct.Dx && !Target.In.Cmd.Direct.Qx && !Target.In.Cmd.Target);
+    CHECK(!Target.In.Bootstrap_ID && !Target.In.Charging_Mask && !Target.In.Exited_Mask);
+    CHECK(Target.In.is_Service_Released && Target.In.Cmd.Owner==1 && !Target.In.Cmd.is_Enb);
+    CHECK(F28335_Target_PWM_Step(&Target,200,NULL)==PE_REJECTED);
+    CHECK(Target.In.Now==200 && !Target.In.Cmd.is_Valid && !Target.In.ADC.Reason);
     return 0;
 }
 
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "f28335_dispatch") != 0) return 2;
-    CHECK(!clock_limits());
-    CHECK(!pwm_periods());
-    CHECK(!wait_and_trip());
-    CHECK(!dispatch());
+    CHECK(!Test_Clk_Lim());
+    CHECK(!Test_PWM_Periods());
+    CHECK(!Test_Wait_And_Trip());
+    CHECK(!Test_Dispatch());
     return 0;
 }

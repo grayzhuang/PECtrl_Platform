@@ -65,8 +65,8 @@ extern TestAdc AdcRegs;
 extern TestSpi SpiaRegs;
 extern TestGpio GpioDataRegs, GpioCtrlRegs;
 extern TestClock SysCtrlRegs;
-TestTimer *test_timer(void);
-#define CpuTimer2Regs (*test_timer())
+TestTimer *Test_Timer_Read(void);
+#define CpuTimer2Regs (*Test_Timer_Read())
 
 #if PE_INTEGRATION_TEST
 #include "F28335_Target.h"
@@ -79,15 +79,15 @@ typedef struct { TestRegister PIEACK, PIEIER3; } TestPie;
 typedef struct { void (*EPWM1_INT)(void); } TestVector;
 extern TestPie PieCtrlRegs;
 extern TestVector PieVectTable;
-extern unsigned IER, IFR, interrupts, watchdog, pll, divider;
-#define DINT (interrupts=0)
-#define EINT (interrupts=1)
-#define DisableDog() (watchdog=0)
-#define InitPll(m,d) ((void)(pll=(m)), (void)(divider=(d)))
+extern unsigned IER, IFR, Interrupts, Watchdog, PLL, Divider;
+#define DINT (Interrupts=0)
+#define EINT (Interrupts=1)
+#define DisableDog() (Watchdog=0)
+#define InitPll(m,d) ((void)(PLL=(m)), (void)(Divider=(d)))
 void InitPieCtrl(void);
 void InitPieVectTable(void);
-void Isr_PwmIsr(void);
-int IT_board_start(void);
-int IT_board_check(PeTarget *t, const volatile uint32_t *idle, void (*background)(void));
+void ePWM_ISR(void);
+int IT_Board_Start(void);
+int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, void (*Background)(void));
 #endif
 #endif

@@ -85,7 +85,7 @@ typedef enum {
     PE_DIAG_ADC_V_BUS2, /* V */
     PE_DIAG_SCALE_UVW, /* 1 */
     PE_DIAG_COUNT
-} PeDiagIndex;
+} Enum_Diag_Index;
 
 typedef enum {
     PE_EVT_INSTANCE,
@@ -169,20 +169,20 @@ typedef enum {
     PE_EVT_ADC_FIRST_REASON,
     PE_EVT_BUS_LATCHED,
     PE_EVT_COUNT
-} PeEventIndex;
+} Enum_Evt_Index;
 
 /* 主机事件输入。跳闸注入作用于控制后的退出复核，-1 表示不注入。 */
 typedef struct {
-    bool speed_mode, board_timing;
-    double exit_trip_at;
-    bool raw_io;
-    double adc_miss_at, rdc_timeout_at, rdc_fault_at, bad_zero_at;
-} PeIsrOptions;
+    bool is_Spd_Mode, is_Board_Timing;
+    double Exit_Trip_At;
+    bool is_Raw_IO;
+    double ADC_Miss_At, RDC_Timeout_At, RDC_Flt_At, Bad_Zero_At;
+} Struct_ISR_Opt;
 
 /* 原始帧启动参数依次为手动零码开关、手动倍率开关、零码、倍率。 */
-bool pe_isr_adc_start(PeTarget *target, const double options[4]);
+bool PC_ADC_Init(Struct_F28335_Target *Target, const double Opt[4]);
 
-bool pe_isr_host_step(PeTarget *target, const PeIsrOptions *options,
-                      const double samples[PE_REPLAY_INPUTS], double control[PE_REPLAY_OUTPUTS],
-                      float Diag[PE_DIAG_COUNT], uint32_t event[PE_EVT_COUNT]);
+bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
+                const double Samples[PE_REPLAY_INPUTS], double Ctrl[PE_REPLAY_OUTPUTS],
+                float Diag[PE_DIAG_COUNT], uint32_t Evt[PE_EVT_COUNT]);
 #endif

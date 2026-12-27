@@ -8,33 +8,33 @@
 #endif
 #if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
 /* 仅 PC 寄存器替身复用启动体。真实 DSP 工程始终核对工具链。 */
-#define main IT_board_start
+#define main IT_Board_Start
 #elif __TI_COMPILER_VERSION__ != 22006001 || defined(__TI_EABI__) || !defined(__TMS320C28XX_FPU32__)
 #error Expected TI C2000 CGT 22.6.1.LTS, COFF and FPU32
 #endif
 
-static PeTarget target;
-static PeF28335Raw raw;
-static volatile uint32_t idle_count;
+static Struct_F28335_Target Target;
+static Struct_F28335_Raw Raw;
+static volatile uint32_t Idle_Cnt;
 
-__interrupt void Isr_PwmIsr(void)
+__interrupt void ePWM_ISR(void)
 {
     /* 先清本次事件。计算期间再次置位的事件保留给下一次入口。 */
     EPwm1Regs.ETCLR.bit.INT = 1;
-    pe_f28335_acquire(&raw);
-    const PeStatus status = pe_target_io_step(&target, &raw);
-    const bool permit = status == PE_OK && !target.rte.pwm.inhibited;
-    if (permit) pe_f28335_write(target.rte.pwm.compare);
-    else pe_f28335_inhibit();
+    F28335_Drv_Acquire(&Raw);
+    const Enum_Status e_Status = F28335_Target_IO_Step(&Target, &Raw);
+    const bool is_Permit = e_Status == PE_OK && !Target.RTE.PWM.is_Inhibited;
+    if (is_Permit) ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
+    else F28335_ePWM_Inhibit();
 
     /* 写入过程中 OST 可异步置位。两条路径共用出口读取，不清锁存。 */
-    const uint16_t trips = pe_f28335_trips();
-    if (permit && trips) pe_f28335_inhibit();
-    pe_target_finish(&target, trips);
+    const uint16_t Trip_Phs_Mask = F28335_TZ_Read();
+    if (is_Permit && Trip_Phs_Mask) F28335_ePWM_Inhibit();
+    F28335_Target_Finish(&Target, Trip_Phs_Mask);
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
 }
 
-static void init_clocks(void)
+static void Clk_Init(void)
 {
     DisableDog();
     InitPll(DSP28_PLLCR, DSP28_DIVSEL);
@@ -52,10 +52,10 @@ static void init_clocks(void)
     CpuTimer2Regs.TCR.bit.TRB = 1;
 }
 
-static void init_pwm_interrupt(void)
+static void ePWM_IRQ_Init(void)
 {
     EALLOW;
-    PieVectTable.EPWM1_INT = &Isr_PwmIsr;
+    PieVectTable.EPWM1_INT = &ePWM_ISR;
     EDIS;
     EPwm1Regs.ETSEL.bit.INTSEL = ET_CTR_ZERO;
     EPwm1Regs.ETPS.bit.INTPRD = ET_1ST;
@@ -66,37 +66,37 @@ static void init_pwm_interrupt(void)
     IER = M_INT3;
 }
 
-static void pe_background_step(void)
+static void Background_Step(void)
 {
     /* 空闲时准备冻结的请求。无输入源时只读状态，不推进控制。 */
-    if (target.rte.cal.status == PE_QUEUED) pe_cal_idle(&target.rte);
-    ++idle_count;
+    if (Target.RTE.Calib.e_Status == PE_QUEUED) Calib_Idle_Step(&Target.RTE);
+    ++Idle_Cnt;
 }
 
 int main(void)
 {
     DINT;
-    init_clocks();
+    Clk_Init();
     InitPieCtrl();
     IER = 0;
     IFR = 0;
     InitPieVectTable();
-    idle_count = 0;
-    const PeDriveConfig config = ProductConfig_Default();
-    if (pe_target_init(&target, &config) == PE_OK && pe_f28335_init(target.tbprd)) {
-        init_pwm_interrupt();
+    Idle_Cnt = 0;
+    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    if (F28335_Target_Init(&Target, &Cfg) == PE_OK && F28335_Drv_Init(Target.TBPRD)) {
+        ePWM_IRQ_Init();
         CpuTimer2Regs.TCR.bit.TSS = 0;
         EALLOW;
         SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 1;
         EDIS;
         EINT;
     } else {
-        target.status = PE_INVALID;
-        pe_rte_inhibit(&target.rte, &target.output, PE_F_CONFIG, 0);
+        Target.e_Status = PE_INVALID;
+        Drive_RTE_Inhibit(&Target.RTE, &Target.Out, PE_F_CONFIG, 0);
     }
 #if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
-    return IT_board_check(&target, &idle_count, pe_background_step);
+    return IT_Board_Valid(&Target, &Idle_Cnt, Background_Step);
 #else
-    for (;;) pe_background_step();
+    for (;;) Background_Step();
 #endif
 }

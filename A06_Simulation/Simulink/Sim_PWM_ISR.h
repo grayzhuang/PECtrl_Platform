@@ -8,8 +8,7 @@
 #define PE_ISR_DIAG 77
 #define PE_ISR_EVENT 80
 
-void pe_sim_pwm_isr(const double samples[14], double motor, const double options[12],
-                    const uint8_t previous[PE_ISR_STATE], double control[19],
-                    float Diag[PE_ISR_DIAG], uint32_t event[PE_ISR_EVENT],
-                    uint8_t next[PE_ISR_STATE], uint16_t *ok);
+void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],
+                 const uint8_t Pre[PE_ISR_STATE], double Ctrl[19], float Diag[PE_ISR_DIAG],
+                 uint32_t Evt[PE_ISR_EVENT], uint8_t Next[PE_ISR_STATE], uint16_t *is_OK);
 #endif

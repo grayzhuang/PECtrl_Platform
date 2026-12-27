@@ -6,30 +6,30 @@
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "adapter") != 0) return 2;
-    PeAsw a;
-    PeOutput o;
-    PeLoop b = {0};
-    PeConfig c = {1,0.25f,-3,3};
-    CHECK(pe_asw_init(&a,&c)==PE_OK);
+    Struct_Loop_Ctrl ASW_A;
+    Struct_Loop_Out Out;
+    Struct_Loop_State Loop_B = {0};
+    Struct_Loop_Cfg Cfg = {1,0.25f,-3,3};
+    CHECK(Loop_Ctrl_Init(&ASW_A,&Cfg)==PE_OK);
     for (int k=0; k<12; ++k) {
-        const PeSample in = {k<5?2.0f:-1.0f,0,true,k!=8,k==6,k==8};
-        const PeOutput direct = pe_loop_step(&b,&c,in);
-        CHECK(pe_asw_fast_step(&a,&in,&o)==PE_OK);
-        CHECK(o.mode==direct.mode && o.command==direct.command);
-        CHECK(a.loop.integral==b.integral && a.loop.fault_latched==b.fault_latched);
+        const Struct_Sample In = {k<5?2.0f:-1.0f,0,true,k!=8,k==6,k==8};
+        const Struct_Loop_Out Direct = Loop_Step(&Loop_B,&Cfg,In);
+        CHECK(Loop_Ctrl_Step(&ASW_A,&In,&Out)==PE_OK);
+        CHECK(Out.e_Mode==Direct.e_Mode && Out.Cmd==Direct.Cmd);
+        CHECK(ASW_A.Loop.Integral==Loop_B.Integral && ASW_A.Loop.is_Flt_Latched==Loop_B.is_Flt_Latched);
     }
-    CHECK(pe_asw_fast_step(NULL,NULL,&o)==PE_INVALID && o.mode==PE_DISABLED);
-    CHECK(pe_asw_fast_step(&a,NULL,NULL)==PE_INVALID);
-    CHECK(pe_asw_fast_step(&a,NULL,&o)==PE_INVALID && o.command==0);
-    PeSample sample = {.valid=true,.enable=true,.reference=FLT_MAX,.feedback=-FLT_MAX};
-    CHECK(pe_asw_fast_step(&a,&sample,&o)==PE_OK && o.mode==PE_FAULT && o.command==0);
-    CHECK(pe_asw_init(NULL,&c)==PE_INVALID && pe_asw_init(&a,NULL)==PE_INVALID);
-    const PeConfig bad[] = {{NAN,1,-1,1},{1,NAN,-1,1},{1,-1,-1,1},
+    CHECK(Loop_Ctrl_Step(NULL,NULL,&Out)==PE_INVALID && Out.e_Mode==PE_DISABLED);
+    CHECK(Loop_Ctrl_Step(&ASW_A,NULL,NULL)==PE_INVALID);
+    CHECK(Loop_Ctrl_Step(&ASW_A,NULL,&Out)==PE_INVALID && Out.Cmd==0);
+    Struct_Sample Sample = {.is_Valid=true,.is_Enb=true,.Ref=FLT_MAX,.Fbk=-FLT_MAX};
+    CHECK(Loop_Ctrl_Step(&ASW_A,&Sample,&Out)==PE_OK && Out.e_Mode==PE_FAULT && Out.Cmd==0);
+    CHECK(Loop_Ctrl_Init(NULL,&Cfg)==PE_INVALID && Loop_Ctrl_Init(&ASW_A,NULL)==PE_INVALID);
+    const Struct_Loop_Cfg Bad[] = {{NAN,1,-1,1},{1,NAN,-1,1},{1,-1,-1,1},
                             {1,1,NAN,1},{1,1,-1,NAN},{1,1,1,1}};
-    for (unsigned i=0;i<sizeof bad/sizeof *bad;++i)
-        CHECK(pe_asw_init(&a,&bad[i])==PE_INVALID && !a.initialized);
-    c.kp = -1;
-    CHECK(pe_asw_init(&a,&c)==PE_INVALID);
-    CHECK(pe_asw_fast_step(&a,NULL,&o)==PE_INVALID && o.mode==PE_DISABLED);
+    for (unsigned i=0;i<sizeof Bad/sizeof *Bad;++i)
+        CHECK(Loop_Ctrl_Init(&ASW_A,&Bad[i])==PE_INVALID && !ASW_A.is_Init);
+    Cfg.Kp = -1;
+    CHECK(Loop_Ctrl_Init(&ASW_A,&Cfg)==PE_INVALID);
+    CHECK(Loop_Ctrl_Step(&ASW_A,NULL,&Out)==PE_INVALID && Out.e_Mode==PE_DISABLED);
     return 0;
 }

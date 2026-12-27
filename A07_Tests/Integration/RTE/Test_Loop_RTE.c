@@ -3,72 +3,72 @@
 #include "PC_BSP.h"
 #include "Loop_RTE.h"
 
-static int lifecycle(void)
+static int Test_Lifecycle(void)
 {
-    PeBoard board = {0};
-    PeLoop loop = {0};
-    const PeConfig config = {1, 0.5f, -5, 5};
-    board.sample.valid = true;
-    board.sample.reference = 2;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.mode == PE_DISABLED && board.output.command == 0);
-    board.sample.enable = true;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.mode == PE_RUNNING && loop.integral == 1);
-    board.sample.trip = true;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.mode == PE_FAULT && board.output.command == 0 && loop.integral == 0);
-    board.sample.reset = true;
-    board.sample.enable = false;
-    pe_tick(&board, &loop, &config);
-    CHECK(loop.fault_latched);
-    board.sample.trip = false;
-    board.sample.enable = true;
-    pe_tick(&board, &loop, &config);
-    CHECK(loop.fault_latched);
-    board.sample.enable = false;
-    pe_tick(&board, &loop, &config);
-    CHECK(!loop.fault_latched && board.output.mode == PE_DISABLED);
-    board.sample.reset = false;
-    board.sample.enable = true;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.command == 2);
-    board.sample.valid = false;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.mode == PE_FAULT && board.output.command == 0);
-    board.sample.valid = true;
-    pe_tick(&board, &loop, &config);
-    CHECK(board.output.mode == PE_FAULT);
-    board.sample.reference = NAN;
-    pe_tick(&board,&loop,&config);
-    CHECK(board.output.mode==PE_FAULT && !loop.integral && !board.output.command);
+    Struct_Board Board = {0};
+    Struct_Loop_State Loop = {0};
+    const Struct_Loop_Cfg Cfg = {1, 0.5f, -5, 5};
+    Board.Sample.is_Valid = true;
+    Board.Sample.Ref = 2;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.e_Mode == PE_DISABLED && Board.Out.Cmd == 0);
+    Board.Sample.is_Enb = true;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.e_Mode == PE_RUNNING && Loop.Integral == 1);
+    Board.Sample.is_Trip = true;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.e_Mode == PE_FAULT && Board.Out.Cmd == 0 && Loop.Integral == 0);
+    Board.Sample.is_Rst = true;
+    Board.Sample.is_Enb = false;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Loop.is_Flt_Latched);
+    Board.Sample.is_Trip = false;
+    Board.Sample.is_Enb = true;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Loop.is_Flt_Latched);
+    Board.Sample.is_Enb = false;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(!Loop.is_Flt_Latched && Board.Out.e_Mode == PE_DISABLED);
+    Board.Sample.is_Rst = false;
+    Board.Sample.is_Enb = true;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.Cmd == 2);
+    Board.Sample.is_Valid = false;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.e_Mode == PE_FAULT && Board.Out.Cmd == 0);
+    Board.Sample.is_Valid = true;
+    Loop_RTE_Step(&Board, &Loop, &Cfg);
+    CHECK(Board.Out.e_Mode == PE_FAULT);
+    Board.Sample.Ref = NAN;
+    Loop_RTE_Step(&Board,&Loop,&Cfg);
+    CHECK(Board.Out.e_Mode==PE_FAULT && !Loop.Integral && !Board.Out.Cmd);
     return 0;
 }
 
-static int two_channels(void)
+static int Test_Two_Ch(void)
 {
-    PeBoard a = {0}, b = {0};
-    PeLoop x = {0}, y = {0};
-    const PeConfig config = {0, 0.5f, -5, 5};
-    a.sample.enable = a.sample.valid = true;
-    b.sample.enable = b.sample.valid = true;
-    a.sample.reference = 1;
-    b.sample.reference = -2;
+    Struct_Board Board_A = {0}, Board_B = {0};
+    Struct_Loop_State Loop_X = {0}, Loop_Y = {0};
+    const Struct_Loop_Cfg Cfg = {0, 0.5f, -5, 5};
+    Board_A.Sample.is_Enb = Board_A.Sample.is_Valid = true;
+    Board_B.Sample.is_Enb = Board_B.Sample.is_Valid = true;
+    Board_A.Sample.Ref = 1;
+    Board_B.Sample.Ref = -2;
     for (int i = 0; i < 3; ++i) {
-        pe_tick(&a, &x, &config);
-        pe_tick(&b, &y, &config);
+        Loop_RTE_Step(&Board_A, &Loop_X, &Cfg);
+        Loop_RTE_Step(&Board_B, &Loop_Y, &Cfg);
     }
-    CHECK(a.output.command == 1 && b.output.command == -2);
-    a.sample.feedback = NAN;
-    pe_tick(&a, &x, &config);
-    pe_tick(&b, &y, &config);
-    CHECK(x.fault_latched && !y.fault_latched && b.output.command == -3);
+    CHECK(Board_A.Out.Cmd == 1 && Board_B.Out.Cmd == -2);
+    Board_A.Sample.Fbk = NAN;
+    Loop_RTE_Step(&Board_A, &Loop_X, &Cfg);
+    Loop_RTE_Step(&Board_B, &Loop_Y, &Cfg);
+    CHECK(Loop_X.is_Flt_Latched && !Loop_Y.is_Flt_Latched && Board_B.Out.Cmd == -3);
     return 0;
 }
 
 int Test_Case_Step(const char *Case_Name)
 {
-    if (strcmp(Case_Name, "lifecycle") == 0) return lifecycle();
-    if (strcmp(Case_Name, "independent") == 0) return two_channels();
+    if (strcmp(Case_Name, "lifecycle") == 0) return Test_Lifecycle();
+    if (strcmp(Case_Name, "independent") == 0) return Test_Two_Ch();
     return 2;
 }

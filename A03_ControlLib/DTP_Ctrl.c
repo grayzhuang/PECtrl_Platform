@@ -8,295 +8,298 @@
 #error "Requires binary32 float"
 #endif
 
-static bool finite_axes(const PeAxes *a)
+static bool Axes_Finite(const Struct_Axes *Axes)
 {
-    return isfinite(a->x[PE_MD]) && isfinite(a->x[PE_MQ]) &&
-           isfinite(a->x[PE_DD]) && isfinite(a->x[PE_DQ]);
+    return isfinite(Axes->X[PE_MD]) && isfinite(Axes->X[PE_MQ]) &&
+           isfinite(Axes->X[PE_DD]) && isfinite(Axes->X[PE_DQ]);
 }
 
-bool pe_machine_valid(const PeMachine *m)
+bool Mtr_Valid(const Struct_Mtr *Mtr)
 {
-    if (!m || !m->pairs || !isfinite(m->flux) || !(m->flux > 0) ||
-        !isfinite(m->resistance) || !(m->resistance > 0))
+    if (!Mtr || !Mtr->Np || !isfinite(Mtr->Psif) || !(Mtr->Psif > 0) ||
+        !isfinite(Mtr->Rs) || !(Mtr->Rs > 0))
         return false;
     for (int i = 0; i < PE_AXES; ++i)
-        if (!(m->inductance.x[i] > 0 && m->inductance.x[i] <= FLT_MAX)) return false;
+        if (!(Mtr->Inductance.X[i] > 0 && Mtr->Inductance.X[i] <= FLT_MAX)) return false;
     return true;
 }
 
-bool pe_bridge_valid(const PeBridge *b)
+bool Bridge_Valid(const Struct_Bridge *Bridge)
 {
-    return b && b->peak > 0 && isfinite(b->peak) && b->reserve >= 0 && isfinite(b->reserve) &&
-           b->duty.low >= 0 && b->duty.low < b->duty.high && b->duty.high <= 1;
+    return Bridge && Bridge->Peak > 0 && isfinite(Bridge->Peak) && Bridge->Reserve >= 0 && isfinite(Bridge->Reserve) &&
+           Bridge->Duty.Low >= 0 && Bridge->Duty.Low < Bridge->Duty.High && Bridge->Duty.High <= 1;
 }
 
-bool PWM_Bridge_Check(const PeBridge *b, float Vdc)
+bool PWM_Bridge_Valid(const Struct_Bridge *Bridge, float Vdc)
 {
-    return pe_bridge_valid(b) && isfinite(Vdc);
+    return Bridge_Valid(Bridge) && isfinite(Vdc);
 }
 
-static bool Dual_Axes_Calc(const PeDq pair[2], PeAxes *axes)
+static bool Dual_Dq_TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes)
 {
-    const PeDq a = pair[0], b = pair[1];
-    const PeAxes result = {{(a.d + b.d) * 0.5f, (a.q + b.q) * 0.5f,
-                            (b.d - a.d) * 0.5f, (b.q - a.q) * 0.5f}};
-    if (!finite_axes(&result)) return false;
-    *axes = result;
+    const Struct_Dq Dq_A = Pair[0], Dq_B = Pair[1];
+    const Struct_Axes Result = {{(Dq_A.Dx + Dq_B.Dx) * 0.5f, (Dq_A.Qx + Dq_B.Qx) * 0.5f,
+                            (Dq_B.Dx - Dq_A.Dx) * 0.5f, (Dq_B.Qx - Dq_A.Qx) * 0.5f}};
+    if (!Axes_Finite(&Result)) return false;
+    *Axes = Result;
     return true;
 }
 
-bool pe_dual_to_cmdm(const PeDq pair[2], PeAxes *axes)
+bool TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes)
 {
-    return pair && axes && Dual_Axes_Calc(pair, axes);
+    return Pair && Axes && Dual_Dq_TransCmdm(Pair, Axes);
 }
 
-bool pe_cmdm_to_dual(const PeAxes *axes, PeDq pair[2])
+bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
 {
-    return axes && pair && Axes_Dual_Calc(axes, pair);
+    return Axes && Pair && Dual_Dq_iTransCmdm(Axes, Pair);
 }
 
-bool Axes_Dual_Calc(const PeAxes *axes, PeDq pair[2])
+bool Dual_Dq_iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
 {
-    const float *x = axes->x;
-    const PeDq a = {x[PE_MD] - x[PE_DD], x[PE_MQ] - x[PE_DQ]};
-    const PeDq b = {x[PE_MD] + x[PE_DD], x[PE_MQ] + x[PE_DQ]};
-    if (!isfinite(a.d) || !isfinite(a.q) || !isfinite(b.d) || !isfinite(b.q)) return false;
-    pair[0] = a;
-    pair[1] = b;
+    const float *X = Axes->X;
+    const Struct_Dq Dq_A = {X[PE_MD] - X[PE_DD], X[PE_MQ] - X[PE_DQ]};
+    const Struct_Dq Dq_B = {X[PE_MD] + X[PE_DD], X[PE_MQ] + X[PE_DQ]};
+    if (!isfinite(Dq_A.Dx) || !isfinite(Dq_A.Qx) || !isfinite(Dq_B.Dx) || !isfinite(Dq_B.Qx)) return false;
+    Pair[0] = Dq_A;
+    Pair[1] = Dq_B;
     return true;
 }
 
-static inline void phase_trig(const float angle[2], bool shared, PeRotation pair[2])
+static inline void Phs_Trig(const float Ang[2], bool is_Shared, Struct_Rotation Pair[2])
 {
-    const float c = cosf(angle[0]), s = sinf(angle[0]);
-    pair[0].c = c;
-    pair[0].s = s;
-    if (shared) {
+    const float Cos = cosf(Ang[0]), Sin = sinf(Ang[0]);
+    Pair[0].Cos = Cos;
+    Pair[0].Sin = Sin;
+    if (is_Shared) {
         /* UVW 相轴超前 30°，其 Park 角等于 ABC 角减去 30°。 */
-        const float cos30 = PE_SQRT3_F*0.5f;
-        pair[1].c = c*cos30 + s*0.5f;
-        pair[1].s = s*cos30 - c*0.5f;
+        const float Cos_30 = PE_SQRT3_F*0.5f;
+        Pair[1].Cos = Cos*Cos_30 + Sin*0.5f;
+        Pair[1].Sin = Sin*Cos_30 - Cos*0.5f;
     } else {
-        pair[1].c = cosf(angle[1]);
-        pair[1].s = sinf(angle[1]);
+        Pair[1].Cos = cosf(Ang[1]);
+        Pair[1].Sin = sinf(Ang[1]);
     }
 }
 
 #if PE_UNIT_TEST
-void UT_phase_trig(const float angle[2], bool shared, PeRotation pair[2])
+void UT_Phs_Trig(const float Ang[2], bool is_Shared, Struct_Rotation Pair[2])
 {
-    phase_trig(angle, shared, pair);
+    Phs_Trig(Ang, is_Shared, Pair);
 }
 #endif
 
-bool pe_phase_to_axes(const PePhases *phase, const float angle[2], PeAxes *axes)
+bool Phs_To_Axes(const Struct_Phs *Phs, const float Ang[2], Struct_Axes *Axes)
 {
-    if (!phase || !angle || !axes) return false;
-    const float sample[2] = {pe_angle_wrap(angle[0]), pe_angle_wrap(angle[1])};
-    return isfinite(sample[0]) && isfinite(sample[1]) && Cur_Fbk_Calc(phase, sample, false, axes);
+    if (!Phs || !Ang || !Axes) return false;
+    const float Sample[2] = {Ang_Wrap(Ang[0]), Ang_Wrap(Ang[1])};
+    return isfinite(Sample[0]) && isfinite(Sample[1]) && Cur_Fbk_Step(Phs, Sample, false, Axes);
 }
 
-bool Cur_Fbk_Calc(const PePhases *phase, const float sample[2], bool shared, PeAxes *axes)
+bool Cur_Fbk_Step(const Struct_Phs *Phs, const float Sample[2], bool is_Shared, Struct_Axes *Axes)
 {
-    PeDq pair[2];
-    PeRotation rotation[2];
-    phase_trig(sample, shared, rotation);
+    Struct_Dq Pair[2];
+    Struct_Rotation Rotation[2];
+    Phs_Trig(Sample, is_Shared, Rotation);
     for (int j = 0; j < 2; ++j) {
-        const float *v = phase->x + 3*j;
-        const float alpha = (2.0f*v[0] - v[1] - v[2]) * PE_INV_3_F;
-        const float beta = (v[1] - v[2]) * PE_INV_SQRT3_F;
-        const float c = rotation[j].c, s = rotation[j].s;
-        pair[j] = (PeDq){alpha*c + beta*s, beta*c - alpha*s};
+        const float *Phs_Value = Phs->X + 3*j;
+        const float Alpha = (2.0f*Phs_Value[0] - Phs_Value[1] - Phs_Value[2]) * PE_INV_3_F;
+        const float Beta = (Phs_Value[1] - Phs_Value[2]) * PE_INV_SQRT3_F;
+        const float Cos = Rotation[j].Cos, Sin = Rotation[j].Sin;
+        Pair[j] = (Struct_Dq){Alpha*Cos + Beta*Sin, Beta*Cos - Alpha*Sin};
     }
-    return Dual_Axes_Calc(pair, axes);
+    return Dual_Dq_TransCmdm(Pair, Axes);
 }
 
-bool pe_axes_to_phase(const PeAxes *axes, const float angle[2], PePhases *phase)
+bool Axes_To_Phs(const Struct_Axes *Axes, const float Ang[2], Struct_Phs *Phs)
 {
-    if (!axes || !angle || !phase) return false;
-    const float center[2] = {pe_angle_wrap(angle[0]), pe_angle_wrap(angle[1])};
-    PePhases result;
-    if (!isfinite(center[0]) || !isfinite(center[1]) || !Cur_Phase_Calc(axes, center, false, &result))
+    if (!Axes || !Ang || !Phs) return false;
+    const float Center[2] = {Ang_Wrap(Ang[0]), Ang_Wrap(Ang[1])};
+    Struct_Phs Result;
+    if (!isfinite(Center[0]) || !isfinite(Center[1]) || !Cur_Phs_Step(Axes, Center, false, &Result))
         return false;
-    for (int i = 0; i < 6; ++i) if (!isfinite(result.x[i])) return false;
-    *phase = result;
+    for (int i = 0; i < 6; ++i) if (!isfinite(Result.X[i])) return false;
+    *Phs = Result;
     return true;
 }
 
-bool Cur_Phase_Calc(const PeAxes *axes, const float center[2], bool shared, PePhases *phase)
+bool Cur_Phs_Step(const Struct_Axes *Axes, const float Center[2], bool is_Shared, Struct_Phs *Phs)
 {
-    PeDq pair[2];
-    if (!Axes_Dual_Calc(axes, pair)) return false;
-    PeRotation rotation[2];
-    phase_trig(center, shared, rotation);
+    Struct_Dq Pair[2];
+    if (!Dual_Dq_iTransCmdm(Axes, Pair)) return false;
+    Struct_Rotation Rotation[2];
+    Phs_Trig(Center, is_Shared, Rotation);
     for (int j = 0; j < 2; ++j) {
-        const float c = rotation[j].c, s = rotation[j].s;
-        const float alpha = pair[j].d*c - pair[j].q*s;
-        const float beta = pair[j].d*s + pair[j].q*c;
-        float *v = phase->x + 3*j;
-        v[0] = alpha;
-        v[1] = (-alpha + PE_SQRT3_F*beta) * 0.5f;
-        v[2] = (-alpha - PE_SQRT3_F*beta) * 0.5f;
+        const float Cos = Rotation[j].Cos, Sin = Rotation[j].Sin;
+        const float Alpha = Pair[j].Dx*Cos - Pair[j].Qx*Sin;
+        const float Beta = Pair[j].Dx*Sin + Pair[j].Qx*Cos;
+        float *Phs_Value = Phs->X + 3*j;
+        Phs_Value[0] = Alpha;
+        Phs_Value[1] = (-Alpha + PE_SQRT3_F*Beta) * 0.5f;
+        Phs_Value[2] = (-Alpha - PE_SQRT3_F*Beta) * 0.5f;
     }
     return true;
 }
 
-bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2],
-                 const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
+bool PWM_Mod_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2], const float Dc_Bus_Volt_Meas[2],
+                  float Vdc_Mod_Min, Struct_Mod *Out)
 {
-    if (!voltage || !bridge || !Dc_Bus_Volt_Meas || !out) return false;
+    if (!Volt || !Bridge || !Dc_Bus_Volt_Meas || !Out) return false;
     if (!(Vdc_Mod_Min > 0 && isfinite(Vdc_Mod_Min))) return false;
     for (int j = 0; j < 2; ++j)
-        if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j])) return false;
-    return pe_modulate_staged(voltage, bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, out);
+        if (!PWM_Bridge_Valid(&Bridge[j], Dc_Bus_Volt_Meas[j])) return false;
+    return PWM_Mod_Staged_Step(Volt, Bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, Out);
 }
 
-bool pe_modulate_staged(const PePhases *voltage, const PeBridge bridge[2],
-                        const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
+bool PWM_Mod_Staged_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
+                         const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, Struct_Mod *Out)
 {
-    PeDutyWindow window[2];
+    Struct_Duty_Window Window[2];
     for (int j = 0; j < 2; ++j) {
-        const PeRange r = bridge[j].duty;
-        window[j].width = r.high - r.low;
-        window[j].mid = (r.high + r.low)*0.5f;
+        const Struct_Range Range = Bridge[j].Duty;
+        Window[j].Width = Range.High - Range.Low;
+        Window[j].Mid = (Range.High + Range.Low)*0.5f;
     }
-    PeModulation result;
-    if (!pe_modulate_prepared(voltage, bridge, window, Dc_Bus_Volt_Meas, Vdc_Mod_Min, &result))
+    Struct_Mod Result;
+    if (!PWM_Mod_Prepared_Step(Volt, Bridge, Window, Dc_Bus_Volt_Meas, Vdc_Mod_Min, &Result))
         return false;
-    *out = result;
+    *Out = Result;
     return true;
 }
 
-static bool PWM_3Ph_Calc(const float v[3], float Vdc, float Vdc_Mod_Min, PeRange duty_range,
-                         const PeDutyWindow *window, float duty[3], float *span, float *scale,
-                         bool *limited, bool *corrected)
+static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min, Struct_Range Duty_Range,
+                          const Struct_Duty_Window *Window, float Duty[3], float *Span, float *Scale,
+                          bool *is_Limited, bool *is_Corrected)
 {
-    float high = v[0], low = v[0];
-    if (!(fabsf(v[0]) <= FLT_MAX * 0.5f)) return false;
+    float High = Phs_Value[0], Low = Phs_Value[0];
+    if (!(fabsf(Phs_Value[0]) <= FLT_MAX * 0.5f)) return false;
     for (int i = 1; i < 3; ++i) {
-        if (!(fabsf(v[i]) <= FLT_MAX * 0.5f)) return false;
-        if (v[i] > high) high = v[i];
-        if (v[i] < low) low = v[i];
+        if (!(fabsf(Phs_Value[i]) <= FLT_MAX * 0.5f)) return false;
+        if (Phs_Value[i] > High) High = Phs_Value[i];
+        if (Phs_Value[i] < Low) Low = Phs_Value[i];
     }
-    const float center = (high + low) * 0.5f;
-    const float mid = window->mid, width = window->width;
-    const float effective = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
-    const float range = high - low;
-    const bool limit = range > effective * width;
-    float gain = 1.0f / (limit ? range : effective);
-    if (limit) {
-        gain = width * gain;
-        *scale = effective * gain;
-        if (!(*scale > 0 && isfinite(*scale))) return false;
-    } else *scale = 1.0f;
-    if (!(gain > 0 && isfinite(gain))) return false;
-    *span = range;
-    *limited = limit;
-    *corrected = false;
+    const float Center = (High + Low) * 0.5f;
+    const float Mid = Window->Mid, Width = Window->Width;
+    const float Effective = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
+    const float Range = High - Low;
+    const bool is_Time_Lim = Range > Effective * Width;
+    float Gain = 1.0f / (is_Time_Lim ? Range : Effective);
+    if (is_Time_Lim) {
+        Gain = Width * Gain;
+        *Scale = Effective * Gain;
+        if (!(*Scale > 0 && isfinite(*Scale))) return false;
+    } else *Scale = 1.0f;
+    if (!(Gain > 0 && isfinite(Gain))) return false;
+    *Span = Range;
+    *is_Limited = is_Time_Lim;
+    *is_Corrected = false;
     for (int i = 0; i < 3; ++i) {
-        float value = mid + (v[i] - center) * gain;
-        if (!isfinite(value)) return false;
-        if (value < duty_range.low) {
-            value = duty_range.low;
-            *corrected = true;
-        } else if (value > duty_range.high) {
-            value = duty_range.high;
-            *corrected = true;
+        float Value = Mid + (Phs_Value[i] - Center) * Gain;
+        if (!isfinite(Value)) return false;
+        if (Value < Duty_Range.Low) {
+            Value = Duty_Range.Low;
+            *is_Corrected = true;
+        } else if (Value > Duty_Range.High) {
+            Value = Duty_Range.High;
+            *is_Corrected = true;
         }
-        duty[i] = value;
+        Duty[i] = Value;
     }
     return true;
 }
 
-bool pe_modulate_prepared(const PePhases *voltage, const PeBridge bridge[2],
-                          const PeDutyWindow window[2], const float Dc_Bus_Volt_Meas[2],
-                          float Vdc_Mod_Min, PeModulation *out)
+bool PWM_Mod_Prepared_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
+                           const Struct_Duty_Window Window[2], const float Dc_Bus_Volt_Meas[2],
+                           float Vdc_Mod_Min, Struct_Mod *Out)
 {
-    out->limiting = 0;
-    out->corrected = false;
+    Out->Lim_Mask = 0;
+    Out->is_Corrected = false;
     for (int j = 0; j < 2; ++j) {
-        bool limited, corrected;
-        if (!PWM_3Ph_Calc(voltage->x + 3*j, Dc_Bus_Volt_Meas[j], Vdc_Mod_Min, bridge[j].duty,
-                          &window[j], out->duty.x + 3*j,
-                          &out->span[j], &out->scale[j], &limited, &corrected))
+        bool is_Limited, is_Corrected;
+        if (!PWM_3Phs_Step(Volt->X + 3*j, Dc_Bus_Volt_Meas[j], Vdc_Mod_Min, Bridge[j].Duty,
+                          &Window[j], Out->Duty.X + 3*j,
+                          &Out->Span[j], &Out->Scale[j], &is_Limited, &is_Corrected))
             return false;
-        if (limited) out->limiting |= (uint16_t)(1U << j);
-        out->corrected |= corrected;
+        if (is_Limited) Out->Lim_Mask |= (uint16_t)(1U << j);
+        Out->is_Corrected |= is_Corrected;
     }
     return true;
 }
 
-static bool decouple(const PeMachine *m, const PeAxes *feedback, float omega, PeAxes *out)
+static bool Decouple_Core(const Struct_Mtr *Mtr, const Struct_Axes *Fbk, float Omega, Struct_Axes *Out)
 {
-    const float *l = m->inductance.x, *i = feedback->x;
-    out->x[PE_MD] = -omega*l[PE_MQ]*i[PE_MQ];
-    out->x[PE_MQ] = omega*(m->flux + l[PE_MD]*i[PE_MD]);
-    out->x[PE_DD] = -omega*l[PE_DQ]*i[PE_DQ];
-    out->x[PE_DQ] = omega*l[PE_DD]*i[PE_DD];
-    return finite_axes(out);
+    const float *Inductance = Mtr->Inductance.X, *Cur = Fbk->X;
+    Out->X[PE_MD] = -Omega*Inductance[PE_MQ]*Cur[PE_MQ];
+    Out->X[PE_MQ] = Omega*(Mtr->Psif + Inductance[PE_MD]*Cur[PE_MD]);
+    Out->X[PE_DD] = -Omega*Inductance[PE_DQ]*Cur[PE_DQ];
+    Out->X[PE_DQ] = Omega*Inductance[PE_DD]*Cur[PE_DD];
+    return Axes_Finite(Out);
 }
 
-bool pe_decouple(const PeMachine *m, PeAxes feedback, float omega, PeAxes *out)
+bool Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega, Struct_Axes *Out)
 {
-    PeAxes ff;
-    if (!out || !pe_machine_valid(m) || !isfinite(omega) || !decouple(m, &feedback, omega, &ff))
+    Struct_Axes Ff;
+    if (!Out || !Mtr_Valid(Mtr) || !isfinite(Omega) || !Decouple_Core(Mtr, &Fbk, Omega, &Ff))
         return false;
-    *out = ff;
+    *Out = Ff;
     return true;
 }
 
-bool pe_current_step_ref(const PeMachine *m, const PeCurrentGains *g, const PeAxes *ref,
-                         const PeAxes *feedback, float omega, const PeAxes *old, PeRegulation *out)
+bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
+                          const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                          Struct_Cur_Reg *Out)
 {
-    if (!g || !ref || !feedback || !old || !out || !pe_machine_valid(m) ||
-        !isfinite(omega) || !Cur_Gains_Check(g, old)) return false;
-    return pe_current_staged(m, g, ref, feedback, omega, old, out);
+    if (!Gain || !Ref || !Fbk || !Old || !Out || !Mtr_Valid(Mtr) ||
+        !isfinite(Omega) || !Cur_Gain_Valid(Gain, Old)) return false;
+    return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega, Old, Out);
 }
 
-bool pe_current_staged(const PeMachine *m, const PeCurrentGains *g, const PeAxes *ref,
-                       const PeAxes *feedback, float omega, const PeAxes *old, PeRegulation *out)
+bool Cur_Ctrl_Staged_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
+                          const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                          Struct_Cur_Reg *Out)
 {
-    PeRegulation result;
-    if (!pe_current_prepared(m, g, ref, feedback, omega, old, &result)) return false;
-    *out = result;
+    Struct_Cur_Reg Result;
+    if (!Cur_Ctrl_Prepared_Step(Mtr, Gain, Ref, Fbk, Omega, Old, &Result)) return false;
+    *Out = Result;
     return true;
 }
 
-bool Cur_Gains_Check(const PeCurrentGains *g, const PeAxes *old)
+bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Old)
 {
     for (int i = 0; i < PE_AXES; ++i) {
-        const PeRange r = g->voltage[i];
-        if (!pe_in_range(0, r) || r.low == r.high || !isfinite(old->x[i]) ||
-            !isfinite(g->kp.x[i]) || g->kp.x[i] < 0 ||
-            !isfinite(g->ki_ts.x[i]) || g->ki_ts.x[i] < 0) return false;
+        const Struct_Range Range = Gain->Volt[i];
+        if (!In_Range(0, Range) || Range.Low == Range.High || !isfinite(Old->X[i]) ||
+            !isfinite(Gain->Kp.X[i]) || Gain->Kp.X[i] < 0 ||
+            !isfinite(Gain->Ki_Ts.X[i]) || Gain->Ki_Ts.X[i] < 0) return false;
     }
     return true;
 }
 
-bool pe_current_prepared(const PeMachine *m, const PeCurrentGains *g, const PeAxes *ref,
-                         const PeAxes *feedback, float omega, const PeAxes *old, PeRegulation *out)
+bool Cur_Ctrl_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
+                            const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                            Struct_Cur_Reg *Out)
 {
-    out->limited = 0;
-    if (g->decouple) {
-        if (!decouple(m, feedback, omega, &out->feedforward)) return false;
+    Out->Lim_Mask = 0;
+    if (Gain->is_Decouple) {
+        if (!Decouple_Core(Mtr, Fbk, Omega, &Out->Ff)) return false;
     } else {
-        static const PeAxes zero = {{0}};
-        out->feedforward = zero;
+        static const Struct_Axes Zero = {{0}};
+        Out->Ff = Zero;
     }
     for (int i = 0; i < PE_AXES; ++i) {
-        const float e = ref->x[i] - feedback->x[i];
-        const PeRange r = g->voltage[i];
-        float u;
-        if (!PI_Axis_Calc(e, g->kp.x[i], g->ki_ts.x[i], r.low, r.high, old->x[i],
-                          &u, &out->next.x[i], &out->raw.x[i])) return false;
-        if (out->raw.x[i] != u) out->limited |= (uint16_t)(1U << i);
-        out->voltage.x[i] = u + out->feedforward.x[i];
+        const float Err = Ref->X[i] - Fbk->X[i];
+        const Struct_Range Range = Gain->Volt[i];
+        float Volt;
+        if (!PI_Axis_Step(Err, Gain->Kp.X[i], Gain->Ki_Ts.X[i], Range.Low, Range.High, Old->X[i],
+                          &Volt, &Out->Next.X[i], &Out->Raw.X[i])) return false;
+        if (Out->Raw.X[i] != Volt) Out->Lim_Mask |= (uint16_t)(1U << i);
+        Out->Volt.X[i] = Volt + Out->Ff.X[i];
     }
-    return !g->decouple || finite_axes(&out->voltage);
+    return !Gain->is_Decouple || Axes_Finite(&Out->Volt);
 }
 
-bool pe_current_step(const PeMachine *m, const PeCurrentGains *g, PeAxes ref,
-                     PeAxes feedback, float omega, PeAxes old, PeRegulation *out)
+bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
+                   float Omega, Struct_Axes Old, Struct_Cur_Reg *Out)
 {
-    return pe_current_step_ref(m, g, &ref, &feedback, omega, &old, out);
+    return Cur_Ctrl_By_Ref_Step(Mtr, Gain, &Ref, &Fbk, Omega, &Old, Out);
 }

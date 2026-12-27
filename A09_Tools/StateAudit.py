@@ -89,12 +89,15 @@ def events(node, data, owner, storage):
             continue
         elif kind == "CallExpr":
             call = source(n, data)
-            if not re.match(r"(?:(?:__builtin_)?mem\w+|.*(?:Reset|Latch\w*|Init|Rebind|Commit)|change_mode|pe_rte_inhibit)\s*\(", call):
+            # --base 也可能来自符号迁移前的版本。
+            if not re.match(r"(?:(?:__builtin_)?mem\w+|.*(?:Rst|Reset|Latch\w*|Init|Rebind|Commit)|"
+                            r"Drive_Mode_Set|Drive_RTE_Inhibit|change_mode|pe_rte_inhibit)\s*\(", call):
                 continue
             key = "transfer"
         elif kind == "CompoundAssignOperator" or op in ("=", "++", "--"):
             lhs = source(n["inner"][0], data)
-            if lhs not in storage and not re.search(r"\.|->|\*|\[", lhs) and not typ.startswith("Pe"):
+            if (lhs not in storage and not re.search(r"\.|->|\*|\[", lhs)
+                    and not typ.startswith(("Struct_", "Enum_", "Union_", "Pe"))):
                 continue
             key = "write"
         else:
@@ -102,8 +105,9 @@ def events(node, data, owner, storage):
         yield key, owner + " " + source(n, data)
 
 
-def collect(nodes, files):
+def collect(nodes, files, *, baseline=False):
     records, audit = {}, {}
+    declarations = {}
     storage = set()
     path = ""
     for i, n in enumerate(nodes):
@@ -113,6 +117,14 @@ def collect(nodes, files):
         if path not in files or "offset" not in loc:
             continue
         kind, name = n["kind"], n.get("name")
+        # Clang 会诊断不兼容的 C 类型，兼容原型的形参名和顶层限定符需另行比对。
+        if not baseline and kind == "FunctionDecl" and not n.get("isImplicit"):
+            params = tuple((arg.get("name"), arg["type"]["qualType"].replace("_Bool", "bool"))
+                           for arg in n.get("inner", []) if arg["kind"] == "ParmVarDecl")
+            signature = (n["type"]["qualType"].replace("_Bool", "bool"), params)
+            origin, expected = declarations.setdefault(name, (path, signature))
+            if any(not key for key, _ in params) or signature != expected:
+                raise ValueError(f"{name} 声明与定义的签名或形参名不一致，请核对 {origin} 和 {path}")
         if kind == "RecordDecl" and n.get("completeDefinition"):
             if not name and nodes[i+1]["kind"] == "TypedefDecl":
                 name = nodes[i+1]["name"]
@@ -159,13 +171,13 @@ def zero_assertions(records, group, access):
 
 def header(records):
     """双三相运行组。新增互斥或特殊语义成员时另审向量，不自动豁免。"""
-    if dict(records["PeDrive"]).get("control") != "PeMotorCtrlState":
-        raise ValueError("PeDrive.control 归属改变，请复审清理入口")
-    before, after = zero_assertions(records, "PeMotorCtrlState", "s->control")
+    if dict(records["Struct_Drive_State"]).get("Ctrl") != "Struct_Mtr_Ctrl_State":
+        raise ValueError("Struct_Drive_State.Ctrl 归属改变，请复审清理入口")
+    before, after = zero_assertions(records, "Struct_Mtr_Ctrl_State", "State->Ctrl")
     return "\n".join(["/* SPDX-License-Identifier: Apache-2.0 */",
                       "/* StateAudit.py 从运行组声明展开。仅用于非零激活和退出断言。 */",
-                      "static int check_running(const PeDrive *s)", "{", *before, "    return 0;", "}", "",
-                      "static bool stopped(const PeDrive *s)", "{", *after, "    return true;", "}", ""])
+                      "static int Test_Run_State(const Struct_Drive_State *State)", "{", *before, "    return 0;", "}", "",
+                      "static bool Test_Stopped(const Struct_Drive_State *State)", "{", *after, "    return true;", "}", ""])
 
 
 def models(root):
@@ -196,7 +208,7 @@ def scan(root, *, baseline=False):
     audit = {"Simulink": {"memory": models(root)}}
     common = None
     for profile in PROFILES:
-        records, audit[profile] = collect(parse(root, files, profile), files)
+        records, audit[profile] = collect(parse(root, files, profile), files, baseline=baseline)
         generated = None if baseline else header(records)
         if profile == "formal":
             common = generated
@@ -204,7 +216,10 @@ def scan(root, *, baseline=False):
             raise ValueError(f"{profile} 改变运行状态布局，请分开审核")
         fields = audit[profile]["fields"]
         print(f"{profile}  struct={len(records)}  fields={len(fields)}  storage={len(audit[profile].get('storage', []))}")
-        audit[profile]["instances"] = [f"{owner}.{k} {t}" for owner in ("PeTarget", "PeBoard", "PeLoop")
+        owners = ("Struct_F28335_Target", "Struct_Board", "Struct_Loop_State")
+        if baseline and "PeTarget" in records:
+            owners = ("PeTarget", "PeBoard", "PeLoop")
+        audit[profile]["instances"] = [f"{owner}.{k} {t}" for owner in owners
                                        for k, t in leaves(records, owner)]
     return audit, common
 

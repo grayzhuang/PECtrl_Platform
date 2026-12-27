@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#define S_FUNCTION_NAME pe_reference_sfun
+#define S_FUNCTION_NAME Ref_SFun
 #define S_FUNCTION_LEVEL 2
 #include "simstruc.h"
 #include "Loop_Ctrl.h"
 #include "Loop_Plant.h"
 
-static int is_buck(SimStruct *S)
+static int Buck_Selected(SimStruct *S)
 {
     return mxGetScalar(ssGetSFcnParam(S,0)) != 0;
 }
@@ -29,7 +29,7 @@ static void mdlInitializeSizes(SimStruct *S)
 
 static void mdlInitializeSampleTimes(SimStruct *S)
 {
-    ssSetSampleTime(S,0,is_buck(S) ? 20e-6 : 100e-6);
+    ssSetSampleTime(S,0,Buck_Selected(S) ? 20e-6 : 100e-6);
     ssSetOffsetTime(S,0,0);
 }
 
@@ -39,52 +39,52 @@ static void mdlInitializeConditions(SimStruct *S)
     for (int i = 0; i < 3; ++i) ssGetRealDiscStates(S)[i] = 0;
 }
 
-static void mdlOutputs(SimStruct *S, int_T tid)
+static void mdlOutputs(SimStruct *S, int_T Tid)
 {
-    const real_T *x = ssGetRealDiscStates(S);
-    real_T *next = ssGetRWork(S);
-    real_T *y = ssGetOutputPortRealSignal(S,0);
-    const float period = (float)ssGetSampleTime(S,0);
-    const float ref = (float)ssGetInputPortRealSignal(S,0)[0];
-    const PeSample in = {ref,(float)x[0],true,true,false,false};
-    const int buck = is_buck(S);
-    const PeConfig cfg = buck ? (PeConfig){0.015f,6.0f*period,0,1} :
-                                (PeConfig){2.4f,480.0f*period,-12,12};
-    PeAsw asw;
-    PeOutput out;
-    (void)tid;
-    if (pe_asw_init(&asw,&cfg) != PE_OK) {
+    const real_T *X = ssGetRealDiscStates(S);
+    real_T *Next = ssGetRWork(S);
+    real_T *Y = ssGetOutputPortRealSignal(S,0);
+    const float Period = (float)ssGetSampleTime(S,0);
+    const float Ref = (float)ssGetInputPortRealSignal(S,0)[0];
+    const Struct_Sample In = {Ref,(float)X[0],true,true,false,false};
+    const int Buck = Buck_Selected(S);
+    const Struct_Loop_Cfg Cfg = Buck ? (Struct_Loop_Cfg){0.015f,6.0f*Period,0,1} :
+                                (Struct_Loop_Cfg){2.4f,480.0f*Period,-12,12};
+    Struct_Loop_Ctrl ASW;
+    Struct_Loop_Out Out;
+    (void)Tid;
+    if (Loop_Ctrl_Init(&ASW,&Cfg) != PE_OK) {
         ssSetErrorStatus(S,"Invalid configuration");
         return;
     }
-    asw.loop.integral = (float)x[2];
-    if (pe_asw_fast_step(&asw,&in,&out) != PE_OK || out.mode != PE_RUNNING) {
+    ASW.Loop.Integral = (float)X[2];
+    if (Loop_Ctrl_Step(&ASW,&In,&Out) != PE_OK || Out.e_Mode != PE_RUNNING) {
         ssSetErrorStatus(S,"Invalid reference loop output");
         return;
     }
-    y[0] = ref;
-    y[1] = x[0];
-    y[2] = out.command;
-    next[2] = asw.loop.integral;
-    if (buck) {
-        PeBuck plant;
-        plant.output_v = (float)x[0];
-        plant.inductor_a = (float)x[1];
-        pe_buck_advance(&plant,out.command,period);
-        next[0] = plant.output_v;
-        next[1] = plant.inductor_a;
+    Y[0] = Ref;
+    Y[1] = X[0];
+    Y[2] = Out.Cmd;
+    Next[2] = ASW.Loop.Integral;
+    if (Buck) {
+        Struct_Buck Plant;
+        Plant.Out_Volt = (float)X[0];
+        Plant.Inductor_Cur = (float)X[1];
+        Buck_Plant_Step(&Plant,Out.Cmd,Period);
+        Next[0] = Plant.Out_Volt;
+        Next[1] = Plant.Inductor_Cur;
     } else {
-        PeWinding plant = {(float)x[0]};
-        pe_winding_advance(&plant,out.command,period);
-        next[0] = plant.current_a;
-        next[1] = 0;
+        Struct_Wdg Plant = {(float)X[0]};
+        Wdg_Plant_Step(&Plant,Out.Cmd,Period);
+        Next[0] = Plant.Cur;
+        Next[1] = 0;
     }
 }
 
 #define MDL_UPDATE
-static void mdlUpdate(SimStruct *S, int_T tid)
+static void mdlUpdate(SimStruct *S, int_T Tid)
 {
-    (void)tid;
+    (void)Tid;
     for (int i = 0; i < 3; ++i) ssGetRealDiscStates(S)[i] = ssGetRWork(S)[i];
 }
 
