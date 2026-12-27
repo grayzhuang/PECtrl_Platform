@@ -417,10 +417,15 @@ function runSpeed(name,bin,folder)
     called = find(E.SPEED_CALLED);
     assert(isequal(double(E.EVENT(called)),[9;19;29]) && isequal(E.SPEED_UPDATED,E.SPEED_CALLED));
     assert(isequal(D.SPEED_FBK(called),D.SPEED_NOW(called-1)) && D.SPEED_FBK(20)~=D.SPEED_NOW(20));
+    % 默认速率每个速度拍最多改变 10 r/min，首拍直接取上次已提交的反馈。
+    first = double(D.SPEED_NOW(9));
+    assert(abs(double(D.SPEED_RAMP(10))-(first+max(-10,min(10,p.target-first)))) < 1e-5);
     assert(~any(E.SPEED_VALID(1:9)) && ~any(E.CMD_VALID(1:9)) && ~any(y(1:9,7)));
     rows = 10:32;
     origins = 10*floor((double(E.EVENT(rows))+1)/10)-1;
-    assert(all(E.SPEED_VALID(rows) & E.CMD_VALID(rows)) && isequal(double(E.TORQUE_ORIGIN(rows)),origins));
+    assert(all(E.CMD_VALID(rows)) && isequal(double(E.TORQUE_ORIGIN(rows)),origins));
+    assert(all(E.SPEED_VALID(10:31)) && ~any(E.SPEED_VALID(32:end)));
+    assert(all(D.SPEED_INTEGRAL(32:end)==0 & D.SPEED_RAMP(32:end)==0 & D.TORQUE_HOLD(32:end)==0));
     assert(isequal(D.TORQUE_READ(rows),D.TORQUE_HOLD(origins+1)) && D.TORQUE_READ(20)~=D.TORQUE_READ(19));
     checkExit(E,y,32);
     save([file '.mat'],'u','y','shaft','p','D','E','err');
@@ -466,11 +471,15 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     candidate = D{:,{'INT_CAND_MD','INT_CAND_MQ','INT_CAND_DD','INT_CAND_DQ'}};
     committed = E.INTEGRATED==1;
     held = E.MOD_LIMITING~=0 & E.REQUEST==1;
-    assert(~any(committed & held) && isequal(state(held,:),old(held,:)));
+    % 出口跳闸保留计算和请求证据，拍末正式状态已供下一拍从零开始。
+    trip = E.TRIP_EXIT~=0;
+    assert(~any(committed & held) && all(state(trip,:)==0,'all'));
+    assert(isequal(state(held & ~trip,:),old(held & ~trip,:)));
+    assert(isequal(committed(trip),E.REQUEST(trip)==1 & E.MOD_LIMITING(trip)==0));
     assert(all(isfinite(D{:,:}),'all') && isequal(double(state),y(:,12:15)));
     assert(all(old(1,:)==0) && isequal(old(2:end,:),state(1:end-1,:)));
     assert((any(committed) || (p.rawIO && ~any(E.LOOP_CALLED) && ~any(y(:,7)))) && ...
-        isequal(state(committed,:),candidate(committed,:)));
+        isequal(state(committed & ~trip,:),candidate(committed & ~trip,:)));
     assert(isequal(double(D{:,{'I_FBK_MD','I_FBK_MQ','I_FBK_DD','I_FBK_DQ'}}),y(:,8:11)));
     period = round(p.T*1e6);
     now = (k+double(p.rawIO))*period;
@@ -493,14 +502,9 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     [status,log] = system(cmd);
     assert(status==0,'PE:Replay','ISR replay failed %s',log);
     ref = readmatrix([file '.isr.csv']);
-    last = size(y,2)+width(D);
     actual = [y double(D{:,:}) double(E{:,:})];
-    assert(isequal(size(ref),size(actual)) && all(isfinite(ref),'all'));
-    delta = abs(ref-actual);
-    exact = [7 16:18 last+1:size(ref,2)];
-    err = max(delta(:,1:last),[],'all');
-    mismatch = delta>=1e-6;
-    mismatch(:,exact) = delta(:,exact)~=0;
+    [delta,mismatch] = PeDriveReplayDiff(actual,ref,width(E),true);
+    err = max(delta(:,1:size(y,2)+width(D)),[],'all');
     first = find(any(mismatch,2),1);
     if ~isempty(first)
         keys = [cellstr(compose('control_%d',1:size(y,2))) D.Properties.VariableNames E.Properties.VariableNames];
@@ -514,10 +518,9 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
     [status,log] = system(cmd);
     assert(status==0,'PE:Replay','PC replay failed %s',log);
     ref = readmatrix([file '.csv']);
-    assert(isequal(size(y),size(ref)));
-    err = max(err,max(abs(ref-y),[],'all'));
-    assert(isequal(y(:,[7 16:18]),ref(:,[7 16:18])) && err<1e-6,...
-        'PE:Mismatch','Replay error %.9g',err);
+    [delta,mismatch] = PeDriveReplayDiff(y,ref,0,true);
+    err = max(err,max(delta,[],'all'));
+    assert(~any(mismatch,'all'),'PE:Mismatch','Replay error %.9g',err);
 end
 
 function checkPermitSequence(folder)

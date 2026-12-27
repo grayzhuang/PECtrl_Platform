@@ -47,6 +47,7 @@ pe_case(f28335_dispatch Integration "ISR;RTE;F28335;FaultInjection" test_target)
 
 pe_test_program(test_isr Integration/ISR/Test_PWM_ISR.c
     ../A06_Simulation/Simulink/Sim_PWM_ISR.c)
+target_compile_definitions(test_isr PRIVATE PE_VIRTUAL_IO=1)
 target_include_directories(test_isr PRIVATE Vectors ../A06_Simulation/Simulink)
 target_link_libraries(test_isr PRIVATE pe_drive_pc)
 pe_case(pwm_isr         Integration "ISR;RTE;F28335;FaultInjection" test_isr)

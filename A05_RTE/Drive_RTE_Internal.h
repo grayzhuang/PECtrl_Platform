@@ -13,4 +13,7 @@ PeStatus Rte_Execute(PeDriveRte *r, const PeDriveInput *in, const PeWindowState 
 PeStatus pe_drive_init_top(PeDriveRte *r, const PeDriveConfig *c, uint32_t instance,
                            uint32_t now, uint32_t clock, uint16_t top, bool interior);
 
+/* 换机和 ADC 重配通过各自的独占检查后重建，沿用首因和首事件。 */
+void Rte_Rebind(PeDriveRte *r, uint32_t now);
+
 #endif

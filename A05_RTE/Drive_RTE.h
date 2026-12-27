@@ -51,7 +51,7 @@ PeStatus pe_rte_begin(PeDriveRte *rte, const PeDriveInput *input, const PeWindow
                       PeDriveOutput *out, PeDriveInput *prepared);
 PeStatus pe_rte_finish(PeDriveRte *rte, const PeDriveInput *prepared, const PeWindowState *window,
                        PeDriveOutput *out, PeStatus status);
-/* ISR 结束前复核故障，不重跑控制，保留当拍请求。 */
+/* 当拍故障撤权。首次进入故障态复位调节器，保留已生成的请求和计算记录。 */
 void pe_rte_inhibit(PeDriveRte *rte, PeDriveOutput *out, uint32_t cause, uint32_t event);
 /* 同一后台写者。request 冻结单个请求，idle 准备整组，只有 ISR 能采用 READY。
  * 无并发调度时可在两拍间直接调用 pe_calibrate 完成入队和准备。

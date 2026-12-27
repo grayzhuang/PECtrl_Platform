@@ -39,6 +39,12 @@ typedef struct {
     PeAxes integral;
     bool previous;
 } PeCurrentState;
+/* 只含随运行结束整体归零的状态。速度斜坡在下一次获准的速度拍取反馈。 */
+typedef struct {
+    PeSpeed speed;
+    PeCurrentState current;
+    bool published;
+} PeMotorCtrlState;
 /* 单写者发布。实例、电机、配置版与派生版必须同时匹配。 */
 typedef struct {
     uint32_t instance, version;
@@ -67,9 +73,7 @@ typedef struct {
     PeConfirm phase[6];
     PeBusFault bus[2]; /* ABC、UVW 分别计时 */
     uint16_t bus_latched; /* 已确认且尚未授权清除的来源位 */
-    PeSpeed speed;
-    PeCurrentState current;
-    bool published;
+    PeMotorCtrlState control;
     PeParamPermit param;
     uint32_t adc_version; /* 原始采集时由产品层在首帧前绑定，工程量入口为零 */
     uint32_t adc_sample;

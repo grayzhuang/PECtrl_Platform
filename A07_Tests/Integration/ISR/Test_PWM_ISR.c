@@ -4,6 +4,7 @@
 #include "Drive_Ctrl_Internal.h"
 #endif
 #include "PC_PWM_ISR.h"
+#include <float.h>
 #include "Test_Common.h"
 #include "F28335_ADC_Vectors.h"
 
@@ -42,6 +43,21 @@ static int raw_startup(void)
         CHECK(host.rte.calls==board.rte.calls && host.rte.speed_due==board.rte.speed_due);
         CHECK(host.rte.pwm.inhibited && !f.y[6] && board.rte.pwm.inhibited && !board.output.request.valid);
     }
+    /* 沿用本次真实校零历史，分别考察低有效掩码和错误启动命令。 */
+    for (int k=0;k<3;++k) {
+        PeTarget trial=host;
+        PeDriveCommand cmd={.source=k==0?PE_DIRECT:PE_TORQUE,.target=k==1?NAN:0,.enable=true};
+        CHECK(pe_target_virtual_step(&trial,&raw,&cmd)==PE_OK);
+        pe_target_finish(&trial,0);
+        CHECK(trial.rte.drive.mode==PE_STANDBY && !trial.output.request.valid);
+        CHECK(pe_target_adc_configure(&trial,&host.adc.active.config,1,0,true,true)==PE_REJECTED);
+    }
+    PeTarget partial=host;
+    u[9]=62; u[13]=1;
+    CHECK(pe_isr_host_step(&partial,&opt,u,f.y,f.diag,f.event));
+    CHECK(f.event[PE_EVT_ADC_READY] && !f.event[PE_EVT_OFFSETS_USED]);
+    CHECK(f.event[PE_EVT_ADC1]==4095 && f.event[PE_EVT_ADC9]==4095 && !f.y[6]);
+    u[9]=63; u[13]=3;
     CHECK(board.output.mode==PE_STANDBY && board.zero.count==1000);
     /* 从同一初态预填旧诊断，逐拍核对等待、调节、停机、再启动与故障。 */
     for (int speed=0; speed<2; ++speed) {
@@ -139,6 +155,79 @@ static int raw_startup(void)
 }
 
 /* 入口分别核对工程量帧、原码校正和 C Caller 的失败交付。 */
+/* 使用同一主机入口和原码时序。只在冷启动时改变配置。 */
+static int host_edges(void)
+{
+    const PeDriveConfig cfg=ProductConfig_Default();
+    PeTarget t={0};
+    Frame f;
+    PeIsrOptions opt={.board_timing=true,.raw_io=true,.adc_miss_at=-1,.rdc_fault_at=-1,
+        .rdc_timeout_at=-1,.bad_zero_at=-1,.exit_trip_at=-1};
+    double u[14]={0,0,0,0,0,0,0,0,0,63,0,48,48,3};
+    const double automatic[]={0,0,0,1};
+    CHECK(!pe_isr_adc_start(NULL,automatic) && !pe_isr_adc_start(&t,automatic));
+    CHECK(!pe_isr_host_step(&t,&opt,u,f.y,NULL,NULL));
+    CHECK(pe_target_init(&t,&cfg)==PE_OK);
+    PeDriveCommand command={0};
+    PeF28335Raw raw={0};
+    CHECK(pe_target_virtual_step(&t,NULL,&command)==PE_INVALID);
+    CHECK(pe_target_virtual_step(&t,&raw,NULL)==PE_INVALID && !t.entries);
+    CHECK(!pe_isr_adc_start(&t,NULL));
+    CHECK(!pe_isr_adc_start(&t,(double[]){0,0,-1,1}));
+    CHECK(!pe_isr_adc_start(&t,(double[]){0,0,0,1e40}));
+    CHECK(pe_isr_adc_start(&t,(double[]){0,0,2,1}) && t.adc.active.version==2);
+    CHECK(pe_isr_adc_start(&t,(double[]){0,0,0,1.01}) && t.adc.active.version==3);
+    CHECK(pe_isr_adc_start(&t,automatic) && t.adc.active.version==4);
+    CHECK(!pe_isr_host_step(NULL,&opt,u,f.y,NULL,NULL));
+    CHECK(!pe_isr_host_step(&t,NULL,u,f.y,NULL,NULL));
+    CHECK(!pe_isr_host_step(&t,&opt,NULL,f.y,NULL,NULL));
+    CHECK(!pe_isr_host_step(&t,&opt,u,NULL,NULL,NULL));
+    opt.board_timing=false;
+    CHECK(!pe_isr_host_step(&t,&opt,u,f.y,NULL,NULL));
+    opt.board_timing=true; u[10]=0.3;
+    CHECK(!pe_isr_host_step(&t,&opt,u,f.y,NULL,NULL));
+    u[10]=0; u[9]=64;
+    CHECK(!pe_isr_host_step(&t,&opt,u,f.y,NULL,NULL));
+    opt.raw_io=false;
+    CHECK(!pe_isr_host_step(&t,&opt,u,f.y,NULL,NULL) && !t.entries);
+    u[9]=63; opt.raw_io=true; opt.adc_miss_at=0;
+    CHECK(pe_isr_host_step(&t,&opt,u,f.y,f.diag,f.event));
+    CHECK(t.status==PE_WAIT && !f.event[PE_EVT_SPEED_DUE]);
+    opt.adc_miss_at=-1;
+    u[0]=NAN; u[1]=-100; u[2]=100; u[6]=NAN;
+    CHECK(pe_isr_host_step(&t,&opt,u,f.y,f.diag,f.event));
+    CHECK(f.event[PE_EVT_ADC1]==4095 && !f.event[PE_EVT_ADC0] && f.event[PE_EVT_ADC4]==4095);
+    CHECK(f.event[PE_EVT_RDC_STATUS]==PE_RDC_TIMEOUT && !f.event[PE_EVT_POSITION_VALID]);
+    u[0]=u[1]=u[2]=u[6]=0;
+    f.diag[0]=123;
+    CHECK(pe_isr_host_step(&t,&opt,u,f.y,f.diag,NULL) && f.diag[0]==123);
+
+    for (int k=0;k<5;++k) {
+        PeDriveConfig c=cfg;
+        if (k==0) c.prediction_us=80;
+        if (k==1) c.prediction_us=120;
+        if (k==2) c.prediction_us=UINT32_MAX;
+        if (k==3) c.speed_kp=FLT_MAX;
+        if (k==4) c.kp.x[PE_MQ]=FLT_MAX;
+        CHECK(pe_target_init(&t,&c)==PE_OK);
+        opt.speed_mode=k==3;
+        for (int j=0;j<2210;++j) {
+            u[6]=k==2 && j>=2202 ? 0.001534 : 0;
+            u[7]=k==3 ? 20 : 1.2;
+            u[8]=j>=2202;
+            CHECK(pe_isr_host_step(&t,&opt,u,f.y,f.diag,f.event));
+            if (k==0 || (k<=2 && j==2202) || t.output.faults) break;
+        }
+        CHECK(!t.output.request.valid && t.rte.pwm.inhibited);
+        if (!k) CHECK(t.status==PE_REJECTED && !t.rte.acquired);
+        if (k==1 || k==2) CHECK(t.output.mode==PE_RUN && !t.output.faults && !t.rte.drive.control.current.previous);
+        if (k==3) CHECK(t.output.faults==PE_F_COMMAND && f.event[PE_EVT_SPEED_CALLED] &&
+                        !f.event[PE_EVT_SPEED_VALID] && !f.event[PE_EVT_LOOP_CALLED]);
+        if (k==4) CHECK(t.output.faults==PE_F_CONTROL && f.event[PE_EVT_LOOP_CALLED] &&
+                        !f.event[PE_EVT_INTEGRATED] && !f.event[PE_EVT_REQUEST]);
+    }
+    return 0;
+}
 static int host_inputs(void)
 {
     const PeDriveConfig c=ProductConfig_Default();
@@ -184,6 +273,17 @@ static int host_inputs(void)
     CHECK(pe_replay_step(&r,3,u,f.y) && f.y[16]==2 && NEAR(f.y[18],0.3));
     u[8]=1;
     CHECK(!pe_replay_step(&r,4,u,f.y) && r.active.version==2);
+    CHECK(!host_edges());
+    pe_sim_pwm_isr(u,3,bad,initial,f.y,f.diag,f.event,f.state,&f.ok);
+    CHECK(!f.ok && !f.y[6] && !f.event[PE_EVT_VERSION]);
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    u[8]=0;
+    CHECK(!pe_replay_step(&r,2147483647U,u,f.y) && !r.cal.id);
+    CHECK(!pe_replay_step(&r,0,u,f.y) && r.cal.status==PE_IDLE && r.cal.id==1 && r.active.version==1);
+    u[10]=-1;
+    CHECK(!pe_replay_step(&r,1,u,f.y) && r.cal.status==PE_DENIED);
+    u[10]=0;
+    CHECK(pe_replay_step(&r,2,u,f.y) && !pe_replay_step(&r,2,u,f.y) && r.calls==1);
     return 0;
 }
 
@@ -230,7 +330,9 @@ int main(int argc, char **argv)
                     CHECK(a.diag[PE_DIAG_INT_OLD_MD+axis]==old);
                     CHECK(NEAR(a.diag[PE_DIAG_U_RAW_MD+axis],raw) && NEAR(a.diag[PE_DIAG_U_CMD_MD+axis],raw));
                     CHECK(NEAR(a.diag[PE_DIAG_INT_CAND_MD+axis],next));
-                    CHECK(NEAR(a.diag[PE_DIAG_INT_STATE_MD+axis],a.event[PE_EVT_MOD_LIMITING] ? old : next));
+                    const bool trip=!i && k==32U;
+                    const double final=trip ? 0 : a.event[PE_EVT_MOD_LIMITING] ? old : next;
+                    CHECK(NEAR(a.diag[PE_DIAG_INT_STATE_MD+axis],final));
                     CHECK(a.y[11+axis]==a.diag[PE_DIAG_INT_STATE_MD+axis]);
                     last[i][axis]=a.diag[PE_DIAG_INT_STATE_MD+axis];
                 }
@@ -244,6 +346,9 @@ int main(int argc, char **argv)
                 CHECK(a.event[PE_EVT_FAULTS] == PE_F_TRIP && y[6] == 0);
                 CHECK(a.event[PE_EVT_TRIP_EXIT] == (uint32_t)(k == 32U));
                 CHECK(a.event[PE_EVT_REQUEST] == (uint32_t)(k == 32U));
+                CHECK(a.event[PE_EVT_INTEGRATED] == (uint32_t)(k == 32U));
+                if (k==32U) CHECK(a.diag[PE_DIAG_INT_CAND_MQ]!=0);
+                if (k==33U) CHECK(a.diag[PE_DIAG_INT_OLD_MQ]==0);
             } else if (i && k >= 10U) {
                 CHECK(!a.event[PE_EVT_FAULTS] && y[6] == 1);
             }

@@ -76,7 +76,7 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     const PeDriveRte *r = &t->rte;
     const PeDriveInput *in = &t->input;
     const PeDriveOutput *out = &t->output;
-    const PeSpeed *speed = &r->drive.speed;
+    const PeSpeed *speed = &r->drive.control.speed;
     d[PE_DIAG_SPEED_FBK] = out->speed_feedback;
     d[PE_DIAG_SPEED_NOW] = out->motion.rpm;
     d[PE_DIAG_OMEGA] = out->motion.omega;
@@ -97,7 +97,7 @@ static void observe(const PeTarget *t, const PeF28335Raw *raw, bool had_offsets,
     axes(d + PE_DIAG_U_CMD_MD, out->control.voltage);
     axes(d + PE_DIAG_INT_OLD_MD, out->old);
     axes(d + PE_DIAG_INT_CAND_MD, out->control.next);
-    axes(d + PE_DIAG_INT_STATE_MD, r->drive.current.integral);
+    axes(d + PE_DIAG_INT_STATE_MD, r->drive.control.current.integral);
 
     e[PE_EVT_INSTANCE] = in->instance;
     e[PE_EVT_EVENT] = in->event;

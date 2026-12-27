@@ -95,7 +95,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     /* 周期达到 18 倍时间常数时，单精度系数已舍入为 1，避免 FastRTS 指数表越界。 */
     p.alpha = c->speed_tau <= p.period*SPEED_FILTER_INV_LIMIT
               ? 1.0f : 1.0f - expf(-p.period/c->speed_tau);
-    if (!positive(p.alpha) || p.alpha > 1 ||
+    if (!positive(p.alpha) ||
         !isfinite(p.speed_ki_ts) || !positive(p.speed_step) ||
         (c->torque_rate > 0 && !positive(p.torque_step))) return false;
     p.gains.decouple = c->decouple;

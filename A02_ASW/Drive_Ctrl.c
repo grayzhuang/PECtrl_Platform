@@ -37,6 +37,20 @@ static void change_mode(PeDrive *s, PeDriveMode mode, uint32_t now)
     s->entered_us = now;
 }
 
+void CtrlSw_LatchFault(PeDrive *s, uint32_t cause, uint32_t event, uint32_t now)
+{
+    if (!s->first_cause) {
+        s->first_cause = cause;
+        s->first_event = event;
+    }
+    s->latched |= cause;
+    if (s->mode != PE_FAILURE) {
+        change_mode(s, PE_FAILURE, now);
+        s->edges.low_reset = false;
+        MtrCtrl_Reset(&s->control);
+    }
+}
+
 bool CtrlSw_AdcMatches(const PeDrive *s, const PeDriveInput *in)
 {
     const PeAdcQuality *q = &in->adc;
@@ -50,7 +64,8 @@ bool CtrlSw_AdcMatches(const PeDrive *s, const PeDriveInput *in)
 /* 只用于本地构造的证据。healthy 已蕴含 NEW、无强制动作、无间断且允许恢复。 */
 static inline bool recovered(const PeConfirm *state)
 {
-    return state->release_ok && state->timer == PE_TIMER_IDLE && !state->confirmed;
+    /* 确认器仅在清故障并结束恢复计时后发布此位。 */
+    return state->release_ok;
 }
 
 static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
@@ -176,7 +191,7 @@ static bool command_edges(PeEdges *e, const PeDriveCommand *cmd, bool fresh,
         return false;
     }
     const bool same_owner = e->owner == cmd->owner;
-    if (same_owner && e->seen) {
+    if (same_owner) {
         const uint32_t delta = cmd->sequence - e->sequence;
         if (!delta) {
             const PeDriveCommand *old = &e->command;
@@ -258,20 +273,17 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
     }
     const bool startup = s->mode == PE_INIT || s->mode == PE_CALIB;
     const uint32_t limit = startup && c->startup_timeout_us ? c->startup_timeout_us : c->timeout_us;
-    if ((startup || (s->mode == PE_RUN && !s->published)) &&
+    if ((startup || (s->mode == PE_RUN && !s->control.published)) &&
         pe_fault_timeout(now, s->entered_us, limit)) out->faults |= PE_F_TIMEOUT;
     if (s->latched || out->faults) {
-        if (s->mode == PE_FAILURE && !out->faults && healthy && link && reset &&
+        if (s->mode == PE_FAILURE && !out->faults && healthy && reset &&
             !cmd->enable && in->reset_authorized && in->inhibited &&
             !(s->latched & (PE_F_CONFIG | PE_F_SERVICE))) {
             s->latched = 0;
             s->bus_latched = 0;
             s->edges = (PeEdges){0};
             change_mode(s, PE_INIT, now);
-        } else {
-            if (s->mode != PE_FAILURE || out->faults) s->edges.low_reset = false;
-            change_mode(s, PE_FAILURE, now);
-        }
+        } else if (out->faults) s->edges.low_reset = false;
         return;
     }
     switch (s->mode) {
@@ -308,20 +320,22 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
         out->faults |= PE_F_CONFIG;
         break;
     }
-    if (out->faults) change_mode(s, PE_FAILURE, now);
 }
 
 PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                            bool speed_due, PeDriveOutput *out, PeMotorPath path)
 {
     const float old_rpm = s->motion.rpm.value;
+    const PeDriveMode previous = s->mode;
     bool healthy = true;
     out->faults |= check_feedback(s, p, in, &out->motion, &healthy, path);
     update_state(s, &p->config, in, healthy, out, path);
     out->faults |= s->latched;
     MtrCtrl_Run(s, p, in, speed_due, old_rpm, out,
                 path == PE_PATH_ACTIVE ? PE_PATH_ACTIVE : PE_PATH_FRAME);
+    /* 等晚到的计算故障归并后再判定正常停机，保留拍初积分供观察。 */
     CtrlSw_Latch(s, in, out);
+    if (s->mode == PE_STANDBY && previous == PE_RUN) MtrCtrl_Reset(&s->control);
     return PE_OK;
 }
 
@@ -368,10 +382,6 @@ void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
             }
         }
     }
-    if (!s->first_cause) {
-        s->first_cause = out->faults;
-        s->first_event = in->event;
-    }
-    s->latched |= out->faults;
+    CtrlSw_LatchFault(s, out->faults, in->event, in->now_us);
     out->mode = PE_FAILURE;
 }

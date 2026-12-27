@@ -39,6 +39,9 @@ static int lifecycle(void)
     board.sample.valid = true;
     pe_tick(&board, &loop, &config);
     CHECK(board.output.mode == PE_FAULT);
+    board.sample.reference = NAN;
+    pe_tick(&board,&loop,&config);
+    CHECK(board.output.mode==PE_FAULT && !loop.integral && !board.output.command);
     return 0;
 }
 

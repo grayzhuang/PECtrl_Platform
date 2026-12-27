@@ -42,7 +42,7 @@ void Sim_Out_Write(const PeDriveRte *r, const PeDriveOutput *out, double *y)
     y[6] = !r->pwm.inhibited;
     for (int i = 0; i < 4; ++i) {
         y[7+i] = out->feedback.x[i];
-        y[11+i] = r->drive.current.integral.x[i];
+        y[11+i] = r->drive.control.current.integral.x[i];
     }
     y[15] = out->faults;
     y[16] = r->active.version;

@@ -24,6 +24,12 @@ static int clock_limits(void)
     CHECK(pe_target_init(&t, &c) == PE_INVALID);
     c.period_us = 0;
     CHECK(pe_target_init(&t, &c) == PE_INVALID);
+    CHECK(pe_target_init(NULL,&c)==PE_INVALID);
+    CHECK(pe_target_init(&t,NULL)==PE_INVALID && t.rte.pwm.inhibited);
+    c=ProductConfig_Default(); c.startup_timeout_us=180000;
+    CHECK(pe_target_init(&t,&c)==PE_OK && t.rte.active.config.startup_timeout_us==180000);
+    CHECK(pe_target_pwm_step(NULL,0,NULL)==PE_INVALID);
+    CHECK(pe_target_io_step(&t,NULL)==PE_INVALID);
     return 0;
 }
 
@@ -162,7 +168,7 @@ static int dispatch(void)
         in.sample = sample;
         CHECK(pe_target_pwm_step(&run, 500, &in) == PE_OK);
         CHECK(run.output.faults == PE_F_FRAME && run.output.mode == PE_FAILURE);
-        CHECK(run.rte.pwm.inhibited && !run.output.request.valid && !run.rte.drive.current.integral.x[1]);
+        CHECK(run.rte.pwm.inhibited && !run.output.request.valid && !run.rte.drive.control.current.integral.x[1]);
         PeDriveRte split = t.rte;
         PeDriveInput prepared;
         PeDriveOutput out;

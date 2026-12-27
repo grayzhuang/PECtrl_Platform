@@ -4,6 +4,7 @@
 #include "Drive_Ctrl_Internal.h"
 #endif
 #include "Test_Common.h"
+#include "StateZero.h"
 #include <float.h>
 
 static const float test_bus[2] = {48,48};
@@ -29,7 +30,7 @@ static int startup(PeDriveRte *r, PeDriveOutput *o, uint32_t instance)
         CHECK(step(r,frame(r,k),o)==PE_OK && !o->faults && !o->loop_called);
         CHECK(!o->request.valid && o->request.gate==PE_GATE_OFF);
     }
-    CHECK(o->mode==PE_RUN && r->drive.current.previous);
+    CHECK(o->mode==PE_RUN && r->drive.control.current.previous);
     return 0;
 }
 
@@ -147,27 +148,27 @@ static int trace(void)
     CHECK(!startup(&r,&o,1));
     CHECK(step(&r,frame(&r,4),&o)==PE_OK && o.loop_called && !o.speed_called && !r.pwm.inhibited);
     CHECK(NEAR(o.command.point.current.x[1],2) && NEAR(o.control.voltage.x[1],2));
-    CHECK(NEAR(r.drive.current.integral.x[1],0.2));
+    CHECK(NEAR(r.drive.control.current.integral.x[1],0.2));
     const double duty[] = {0.5,0.5+sqrt(3.0)/48,0.5-sqrt(3.0)/48,
                            0.5+1.5/48,0.5+1.5/48,0.5-1.5/48};
     for (int i=0; i<6; ++i) CHECK(NEAR(o.request.duty.x[i],duty[i]));
     PeDriveRte copy = r;
     CHECK(step(&r,frame(&r,4),&o)==PE_DUPLICATE && r.calls==5 && !r.pwm.inhibited);
     CHECK(!memcmp(r.pwm.compare,copy.pwm.compare,sizeof r.pwm.compare));
-    CHECK(NEAR(r.drive.current.integral.x[1],0.2));
+    CHECK(NEAR(r.drive.control.current.integral.x[1],0.2));
     CHECK(step(&r,frame(&r,5),&o)==PE_OK && NEAR(o.control.voltage.x[1],2.2));
-    CHECK(NEAR(r.drive.current.integral.x[1],0.4));
+    CHECK(NEAR(r.drive.control.current.integral.x[1],0.4));
     PeDriveInput in = frame(&copy,5);
     in.valid_mask = 31;
     CHECK(step(&copy,in,&o)==PE_OK && o.faults==PE_F_SENSOR && !o.loop_called);
-    CHECK(!o.request.valid && copy.drive.current.integral.x[1]==0 && copy.pwm.inhibited);
-    CHECK(NEAR(r.drive.current.integral.x[1],0.4));
+    CHECK(!o.request.valid && copy.drive.control.current.integral.x[1]==0 && copy.pwm.inhibited);
+    CHECK(NEAR(r.drive.control.current.integral.x[1],0.4));
     in = frame(&r,6);
     in.command.target = 0;
-    r.drive.current.integral = (PeAxes){{0}};
+    r.drive.control.current.integral = (PeAxes){{0}};
     CHECK(step(&r,in,&o)==PE_OK && o.request.valid && o.request.duty.x[5]==0.5f);
     in = frame(&r,7); in.command.source = PE_DIRECT; in.command.direct_authorized = true;
-    CHECK(step(&r,in,&o)==PE_OK && !o.request.valid && !r.drive.current.previous);
+    CHECK(step(&r,in,&o)==PE_OK && !o.request.valid && !r.drive.control.current.previous);
     return 0;
 }
 
@@ -268,9 +269,147 @@ static int timing(void)
     CHECK(MotionFbk_Upd(&s,&standalone,PE_PI_F/180,1000,&m) && fabs(m.rpm-333.333)<0.01);
     CHECK(!MotionFbk_Upd(&s,&standalone,PE_PI_F/180,1000,&m));
     CHECK(!MotionFbk_Upd(&s,&standalone,PE_PI_F+PE_PI_F/180,2000,&m));
+
+    /* 只走独立预测入口。极宽窗口和非量化机械角可令第二套绕组单独越界。 */
+    c=ProductConfig_Default();
+    c.prediction_us=UINT32_MAX;
+    CHECK(AswParam_Build(&c,1,&standalone));
+    PeMotionState fine={0};
+    CHECK(MotionFbk_Upd(&fine,&standalone,4.68e-6f,0,&m));
+    CHECK(MotionFbk_Upd(&fine,&standalone,0,100,&m) && m.ready);
+    PeTiming early={100,{50,50},200,{250,250},1,1};
+    const float sample=m.angle+m.omega*standalone.sample_s;
+    CHECK(isfinite(pe_angle_wrap(sample)) && !isfinite(pe_angle_wrap(sample-standalone.shift)));
+    CHECK(!PhaseAngle_Calc(&standalone,&early,m,&a));
+    c.prediction_us=250;
+    CHECK(AswParam_Build(&c,1,&standalone) && PhaseAngle_Calc(&standalone,&early,m,&a));
     return 0;
 }
 
+static int admission_edges(void)
+{
+    const PeDriveConfig c=ProductConfig_Default();
+    PeDriveRte blank={0}, r;
+    PeDriveOutput o={0};
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    PeDriveInput good=frame(&r,0), prepared;
+    const PeWindowState w=pe_pc_window(&good);
+    for (int i=0;i<5;++i) {
+        PeDriveRte *target=i==0?NULL:i==1?&blank:&r;
+        const PeDriveInput *f=i==2?NULL:&good;
+        const PeWindowState *window=i==3?NULL:&w;
+        PeDriveOutput *out=i==4?NULL:&o;
+        CHECK(pe_rte_begin(target,f,window,out,&prepared)==PE_INVALID);
+        CHECK(pe_rte_fast_step(target,f,window,out)==PE_INVALID);
+        CHECK(!r.calls && r.pwm.inhibited && !o.faults);
+    }
+    pe_rte_inhibit(NULL,&o,PE_F_TRIP,0);
+    pe_rte_inhibit(&r,NULL,PE_F_TRIP,0);
+    CHECK(!r.drive.latched && !o.faults);
+    for (int k=0;k<11;++k) {
+        PeDriveInput in=good;
+        switch (k) {
+        case 0: in.adc.version=1; break;
+        case 1: in.position_valid=false; break;
+        case 2: in.mechanical=-0.1f; break;
+        case 3: in.mechanical=PE_TAU_F; break;
+        case 4: case 5: in.Dc_Bus_Volt_Meas[k-4]=NAN; break;
+        case 6: in.identity[5]=0; break;
+        case 7: in.phase.x[3]=NAN; break;
+        case 8: in.time.position_us-=c.period_us; break;
+        default: in.time.sample_us[k-9]-=c.period_us; break;
+        }
+        CHECK(step(&r,in,&o)==PE_WAIT && !r.acquired && !r.calls && !o.faults);
+    }
+    /* 首帧前的低电平资格与新序复位，逐项只破坏一个外部前提。 */
+    for (int k=0;k<12;++k) {
+        PeDriveRte x=r;
+        PeDriveInput in=good;
+        if (!k) in.service_released=false;
+        else in.trip_mask=1;
+        CHECK(step(&x,in,&o)==PE_REJECTED && x.drive.latched);
+        in=frame(&x,1);
+        if (k==1) in.present=false;
+        if (k==2) in.command.valid=false;
+        if (k==3) in.command.owner=0;
+        if (k==4) in.command.enable=true;
+        if (k==5) in.command.time_us-=c.command_us;
+        if (k!=7) CHECK(step(&x,in,&o)==PE_REJECTED);
+        CHECK(x.drive.edges.low_reset==(k>=6 && k!=7));
+        in=frame(&x,2);
+        in.command.reset=true; in.reset_authorized=k!=6;
+        if (k==8) in.command.owner++;
+        if (k==9) in.command.sequence=1;
+        if (k==10) in.command.sequence=0x80000001U;
+        CHECK(step(&x,in,&o)==(k==11?PE_WAIT:PE_REJECTED));
+        CHECK(!x.calls && !x.drive.edges.low_reset && (x.drive.latched!=0)==(k!=11));
+    }
+    CHECK(step(&r,good,&o)==PE_OK);
+    for (int i=0;i<3;++i) {
+        PeDriveRte x=r;
+        PeDriveInput in=frame(&x,1);
+        in.time.load_us=in.now_us+(i?c.prediction_us+1:0);
+        if (i==2) in.trip_mask=1;
+        CHECK(step(&x,in,&o)==PE_REJECTED && x.calls==1 && x.pwm.inhibited);
+        CHECK(o.faults==(i==2?PE_F_TRIP:0));
+    }
+    good.trip_mask=1;
+    CHECK(step(&r,good,&o)==PE_DUPLICATE && o.faults==PE_F_TRIP && r.calls==1);
+    return 0;
+}
+
+static int feedback_edges(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(!startup(&r,&o,1));
+    PeDrive missing={.param={.valid=true}};
+    CHECK(!CtrlSw_ParamValid(&missing,&r.active));
+    PeDriveInput good=frame(&r,4);
+    CHECK(CtrlSw_Exec(&r.drive,NULL,&good,false,&o)==PE_INVALID);
+    const uint32_t cause[]={PE_F_FRAME|PE_F_BUS|PE_F_SENSOR,PE_F_SERVICE,PE_F_FRAME|PE_F_BUS|PE_F_SENSOR|PE_F_MOTION,
+        PE_F_BUS,PE_F_SENSOR,PE_F_SENSOR,PE_F_SPEED};
+    for (int j=0;j<7;++j) {
+        PeDrive s=r.drive;
+        PeDriveInput in=good;
+        if (j==0) { in.adc.version=1; in.adc.offsets_ready=true; }
+        if (j==1) in.service_released=false;
+        if (j==2) in.present=false;
+        if (j==3) in.Dc_Bus_Volt_Meas[1]=NAN;
+        if (j==4) in.valid_mask=127;
+        if (j==5) in.phase.x[3]=INFINITY;
+        if (j==6) in.mechanical=0.099f;
+        CtrlSw_Check(&s,&r.active,&in,&o);
+        CHECK(o.faults==cause[j]);
+        if (j==5) CHECK(s.bad_phase==8);
+    }
+    PeDriveConfig cfg=ProductConfig_Default();
+    CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<5;++k) {
+        PeDriveInput in=frame(&r,k);
+        in.offsets_ok=k==3;
+        in.command.enable=false;
+        CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,&o)==PE_OK && !o.faults);
+        CHECK(o.mode==(k==0 ? PE_INIT : k<3 ? PE_CALIB : PE_STANDBY));
+    }
+    /* 绑定原始采集版本后，运行、预充及待机都不能再接受未校零的反馈。 */
+    const PeDriveMode mode[]={PE_RUN,PE_BOOTSTRAP,PE_STANDBY};
+    for (int j=0;j<3;++j) {
+        cfg.bootstrap=j==1;
+        CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
+        r.drive.adc_version=1;
+        for (uint32_t k=0;k<=4;++k) {
+            PeDriveInput in=frame(&r,k);
+            in.command.enable=j!=2 && k>=3;
+            in.adc=(PeAdcQuality){.instance=1,.version=1,.event=k,.sample=k,.time_us=in.now_us,
+                .received=255,.recovery=255,.offsets_ready=k<4};
+            CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,&o)==PE_OK);
+            if (k==3) CHECK(o.mode==mode[j] && !o.faults);
+        }
+        CHECK(o.faults==PE_F_CONFIG && !o.request.valid);
+    }
+    return 0;
+}
 static int admission(void)
 {
     PeDriveRte r;
@@ -298,15 +437,83 @@ static int admission(void)
     for (uint32_t k=5; k<8; ++k) {
         in = frame(&r,k);
         in.command.enable = false;
+        if (k==7) {
+            for (int i=0;i<3;++i) {
+                PeDriveRte copy=r;
+                PeDriveInput reset=in;
+                reset.command.reset=reset.reset_authorized=true;
+                if (!i) reset.command.enable=true;
+                if (i==1) reset.inhibited=false;
+                if (i==2) reset.command.owner=0;
+                CHECK(step(&copy,reset,&o)==PE_OK && o.mode==PE_FAILURE && (o.faults&PE_F_TRIP));
+            }
+        }
         in.command.reset = k==7;
         in.reset_authorized = true;
         CHECK(step(&r,in,&o)==PE_OK && !o.request.valid);
     }
     CHECK(o.mode==PE_INIT && !r.drive.latched && r.drive.first_cause==PE_F_TRIP);
     CHECK(step(&r,frame(&r,8),&o)==PE_OK && !o.request.valid);
+    CHECK(!admission_edges());
+    CHECK(!feedback_edges());
     return 0;
 }
 
+
+static int command_edges_test(void)
+{
+    PeDriveConfig cfg=ProductConfig_Default();
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(pe_drive_init(&r,&cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<3;++k) {
+        PeDriveInput in=frame(&r,k);
+        if (k) {
+            PeDriveRte blocked=r;
+            in.inhibited=false;
+            CHECK(step(&blocked,in,&o)==PE_OK && o.mode==r.drive.mode && !o.faults);
+        }
+        CHECK(step(&r,frame(&r,k),&o)==PE_OK && !o.faults);
+    }
+    PeDriveInput launch=frame(&r,3);
+    launch.command.source=PE_DIRECT;
+    launch.command.direct_authorized=true;
+    launch.command.direct=(PeDq){-1,0};
+    for (int j=0;j<10;++j) {
+        PeDriveRte a=r;
+        PeDriveInput in=launch;
+        if (j==1) in.command.direct=(PeDq){0,1};
+        if (j==2) in.command.direct.d=0;
+        if (j==3) in.command.direct_authorized=false;
+        if (j==4) in.command.direct.d=NAN;
+        if (j==5) in.command.direct.q=NAN;
+        if (j==6) in.command.source=(PeSource)99;
+        if (j==7) in.command.reset=true;
+        if (j==8) in.inhibited=false;
+        if (j==9) in.command.owner=0;
+        CHECK(step(&a,in,&o)==PE_OK && !o.faults);
+        CHECK(o.mode==(j<2 ? PE_RUN : PE_STANDBY) && o.command.valid==(j<2));
+    }
+    CHECK(step(&r,launch,&o)==PE_OK && o.mode==PE_RUN);
+    /* 时间戳和序号相同，逐字段检查重发内容。半周序号差单独检查。 */
+    for (int j=0;j<10;++j) {
+        PeDriveRte a=r;
+        PeDriveInput in=frame(&a,4);
+        in.command=launch.command;
+        if (j==1) in.command.enable=false;
+        if (j==2) in.command.reset=true;
+        if (j==3) in.command.source=PE_TORQUE;
+        if (j==4) in.command.torque.low=-2;
+        if (j==5) in.command.torque.high=2;
+        if (j==6) in.command.direct_authorized=false;
+        if (j==7) in.command.direct.d=0;
+        if (j==8) in.command.direct.q=1;
+        if (j==9) in.command.sequence+=UINT32_C(0x80000000);
+        CHECK(step(&a,in,&o)==PE_OK && o.request.valid==(j==0));
+        CHECK(o.faults==(!j ? 0 : j==6 ? (PE_F_LINK|PE_F_COMMAND) : PE_F_LINK));
+    }
+    return 0;
+}
 static int commands(void)
 {
     PeDriveRte r;
@@ -336,6 +543,19 @@ static int commands(void)
     in.command.reset = in.reset_authorized = true;
     in.sample--;
     CHECK(step(&r,in,&o)==PE_OK && (o.faults & PE_F_FRAME) && (o.faults & PE_F_LINK));
+    CHECK(!pe_command_pair(0,0,true,NULL));
+    for (int i=0;i<8;++i) {
+        PeDriveCommand cmd=frame(&r,11).command;
+        if (i==0) cmd.valid=false;
+        if (i==2) cmd.source=PE_SPEED;
+        if (i==3) cmd.source=PE_DIRECT;
+        if (i==4) cmd.target=NAN;
+        if (i==5) cmd.torque.high=-1;
+        if (i==6) cmd.torque=(PeRange){0,0};
+        CHECK(pe_command_pair(i==6?3:0,i==1?1:i==7?3:0,true,&cmd)==(i==2 || i==7));
+        CHECK(!cmd.enable && cmd.reset==(i==7));
+    }
+    CHECK(!command_edges_test());
     return 0;
 }
 
@@ -495,7 +715,7 @@ static int electrical(void)
     CHECK(!memcmp(&generated.request.duty,&o.request.duty,sizeof o.request.duty));
     CHECK(step(&normal,good,&o)==PE_DUPLICATE && !o.loop_called && !o.request.valid);
     CHECK(normal.calls==r.calls+1 && !normal.pwm.inhibited);
-    CHECK(NEAR(normal.drive.current.integral.x[1],0.2));
+    CHECK(NEAR(normal.drive.control.current.integral.x[1],0.2));
     /* 只在外部帧注入错误。命令链路失效与载荷错误分别归因。 */
     for (int j=0;j<4;++j) {
         PeDriveRte bad=r;
@@ -507,7 +727,7 @@ static int electrical(void)
         CHECK(step(&bad,v,&o)==PE_OK);
         CHECK(o.faults==(j==2 ? PE_F_LINK : PE_F_COMMAND) && bad.drive.first_cause==o.faults);
         CHECK(!o.command.valid && !o.loop_called && !o.request.valid && !o.request.permit);
-        CHECK(!bad.drive.current.previous && bad.pwm.inhibited);
+        CHECK(!bad.drive.control.current.previous && bad.pwm.inhibited);
     }
     for (int j=0;j<4;++j) {
         PeDrive s=r.drive;
@@ -540,10 +760,10 @@ static int electrical(void)
     CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && o.faults==PE_F_COMMAND);
     unit=r.drive;
     unit.motion=(PeMotionState){0};
-    unit.published=false;
+    unit.control.published=false;
     unit.source=good.command.source=PE_SPEED;
     CHECK(CtrlSw_Exec(&unit,&r.active,&good,false,&o)==PE_OK && !o.faults && o.waiting);
-    CHECK(!o.request.valid && !unit.current.previous);
+    CHECK(!o.request.valid && !unit.control.current.previous);
     PeDriveConfig c = ProductConfig_Default();
     c.kp.x[1] = NAN;
     CHECK(pe_drive_init(&a,&c,1,0,1)==PE_INVALID && (a.drive.latched&PE_F_CONFIG));
@@ -552,7 +772,9 @@ static int electrical(void)
     CHECK(pe_drive_init(&a,&c,1,0,1)==PE_OK);
     for (uint32_t k=0;k<4;++k) CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults);
     CHECK(step(&a,frame(&a,4),&o)==PE_OK && o.faults==PE_F_CONTROL && !o.request.valid);
-    for (int i=0;i<4;++i) CHECK(a.drive.current.integral.x[i]==0);
+    CHECK(o.loop_called && o.mode==PE_FAILURE && a.drive.mode==PE_FAILURE);
+    CHECK(!a.drive.control.published && !a.drive.control.current.previous && !o.command.valid && !a.drive.edges.low_reset);
+    for (int i=0;i<4;++i) CHECK(a.drive.control.current.integral.x[i]==0);
     /* 受限桥收窄到 20% 占空跨度。小给定先建立积分，再连续两拍饱和。 */
     for (unsigned mask=1; mask<=3; ++mask) {
         c=ProductConfig_Default();
@@ -570,20 +792,62 @@ static int electrical(void)
             }
             CHECK(step(&a,v,&o)==PE_OK && !o.faults && !o.modulation.limiting);
         }
-        PeAxes old=a.drive.current.integral;
+        PeAxes old=a.drive.control.current.integral;
         for (int j=0;j<4;++j) CHECK(old.x[j]!=0);
         for (uint32_t k=5;k<=6;++k) {
             CHECK(step(&a,frame(&a,k),&o)==PE_OK && !o.faults && o.loop_called);
             CHECK(o.request.valid && o.limited && o.modulation.limiting==mask);
-            CHECK(!memcmp(&old,&a.drive.current.integral,sizeof old));
+            CHECK(!memcmp(&old,&a.drive.control.current.integral,sizeof old));
             CHECK(NEAR(o.control.next.x[1],old.x[1]+0.2));
             for (int j=0;j<2;++j) CHECK((o.modulation.scale[j]<1)==!!(mask&(1U<<j)));
         }
         PeDriveInput v=frame(&a,7);
         v.command.target=0.3f;
         CHECK(step(&a,v,&o)==PE_OK && !o.faults && o.request.valid && !o.modulation.limiting);
-        CHECK(NEAR(a.drive.current.integral.x[1],old.x[1]+0.05));
-        CHECK(!memcmp(&o.control.next,&a.drive.current.integral,sizeof old));
+        CHECK(NEAR(a.drive.control.current.integral.x[1],old.x[1]+0.05));
+        CHECK(!memcmp(&o.control.next,&a.drive.control.current.integral,sizeof old));
+    }
+    return 0;
+}
+
+/* 真实角度序列使拍初、拍末、旧给定三者可区分。分别验证短停和位置故障重启。 */
+static int moving_start(float sign, bool fault)
+{
+    PeDriveConfig c=ProductConfig_Default();
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    float angle=2, first=0;
+    for (uint32_t k=0;k<=30;++k) {
+        PeDriveInput in=frame(&r,k);
+        angle+=sign*(k<9 ? 0.0062831853f : k<20 ? 0.004f : 0.002f);
+        in.mechanical=angle;
+        in.command.source=PE_SPEED;
+        in.command.target=(k<20 ? sign : -sign)*1000;
+        in.command.enable=k>=3 && (k<20 || k>=(fault ? 25U : 21U));
+        if (fault) {
+            in.position_valid=k!=20;
+            in.command.reset=in.reset_authorized=k==22;
+        }
+        const float old=r.drive.motion.rpm.value;
+        CHECK(step(&r,in,&o)==PE_OK);
+        const PeSpeed *v=&r.drive.control.speed;
+        CHECK(o.speed_called==(k==9 || k==19 || k==29));
+        if (o.speed_called) CHECK(o.speed_feedback==old && o.request.valid && !o.faults);
+        if (k==9) {
+            CHECK(fabsf(old-sign*600)<0.1f && fabsf(o.motion.rpm-old)>50);
+            first=old+sign*10;
+            CHECK(v->ramp==first && NEAR(v->integral,sign*0.01f));
+        } else if (k<9 || (k>=20 && k<29)) {
+            CHECK(!v->valid && !v->ramp && !v->integral && !r.drive.control.published);
+            CHECK(!o.command.valid && !o.request.valid);
+            if (k==20 && fault) CHECK(o.mode==PE_FAILURE && (o.faults&PE_F_MOTION));
+        } else if (k<19) CHECK(v->ramp==first && v->event==9);
+        else if (k==19) CHECK(v->ramp==first+sign*10 && fabsf(old-first)>100);
+        else if (k==29) {
+            CHECK(fabsf(old)>100 && fabsf(old-first)>250 && v->ramp==old-sign*10);
+            CHECK(NEAR(v->integral,-sign*0.01f));
+        } else CHECK(v->valid && v->event==29 && o.request.valid);
     }
     return 0;
 }
@@ -593,6 +857,8 @@ static int speed(void)
     PeDriveRte r;
     PeDriveOutput o;
     PeDriveConfig c = ProductConfig_Default();
+    CHECK(!moving_start(1,false) && !moving_start(-1,false));
+    CHECK(!moving_start(1,true) && !moving_start(-1,true));
     c.speed_rate = 200000;
     c.torque_rate = 10000;
     CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
@@ -634,9 +900,104 @@ static int bootstrap(void)
         CHECK((o.request.gate==PE_GATE_BOOT)==(k>=3 && k<15));
         CHECK(o.request.valid==(k==18) && r.pwm.inhibited==(k!=18));
     }
+
+    /* 充电总超时、取消后退出超时、错号及缺少禁止确认。 */
+    for (int j=0;j<4;++j) {
+        CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+        const uint32_t last=j==0 ? 19 : j==1 ? 7 : 6;
+        for (uint32_t k=0;k<=last;++k) {
+            PeDriveInput in=frame(&r,k);
+            in.bootstrap_id=(!j || (k==5 && j==2)) ? 2 : 3;
+            in.command.enable=k==3 || (!j && k>3);
+            if (j>=2 && k>=5) in.exited_mask=3;
+            if (k==5 && j==3) in.inhibited=false;
+            CHECK(step(&r,in,&o)==PE_OK && !o.request.valid);
+            if (k>=3 && k<last) CHECK(o.mode==PE_BOOTSTRAP && !o.faults);
+        }
+        CHECK(o.mode==(j<2 ? PE_FAILURE : PE_STANDBY) && o.faults==(j<2 ? PE_F_TIMEOUT : 0));
+    }
     return 0;
 }
 
+static int cal_edges(void)
+{
+    PeDriveRte r={0};
+    PeDriveOutput o;
+    PeDriveConfig c=ProductConfig_Default();
+    const MtrId_t id=MTR_DTPPMSM_02;
+    PeCalibration edit={1,2,1,true,PE_EDIT,0.25f,{{1,1,2,2}},0};
+    CHECK(pe_cal_request(NULL,edit)==PE_DENIED && pe_cal_request(&r,edit)==PE_DENIED);
+    CHECK(pe_motor_select(NULL,id,0,true,true)==PE_REJECTED);
+    CHECK(pe_motor_select(&r,id,0,true,true)==PE_REJECTED);
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    CHECK(pe_motor_select(&r,id,0,true,true)==PE_REJECTED);
+    for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
+    CHECK(pe_motor_select(&r,id,300,true,false)==PE_REJECTED);
+    CHECK(pe_motor_select(&r,MTR_NONE,300,true,true)==PE_INVALID);
+    for (int i=0;i<PE_AXES;++i) {
+        PeDriveRte x=r;
+        PeCalibration bad=edit;
+        bad.kp.x[i]=-1;
+        CHECK(pe_calibrate(&x,bad)==PE_DENIED && x.active.version==1);
+    }
+    PeCalibration rate={.instance=1,.id=3,.base=1,.authorized=true,.action=PE_SPEED_RATE,.speed_rate=5000};
+    for (int i=0;i<3;++i) {
+        PeDriveRte x=r;
+        if (i) {
+            PeDriveInput in=frame(&x,3);
+            if (i==2) in.trip_mask=1;
+            CHECK(step(&x,in,&o)==PE_OK && o.mode==(i==1?PE_RUN:PE_FAILURE));
+        }
+        CHECK(pe_calibrate(&x,rate)==PE_DENIED);
+        if (i==2) CHECK(pe_motor_select(&x,id,400,true,true)==PE_REJECTED);
+    }
+    PeCalibration other=edit;
+    other.action=(PeCalAction)99;
+    CHECK(pe_calibrate(&r,other)==PE_DENIED);
+    --other.id;
+    CHECK(pe_cal_request(&r,other)==PE_DENIED && r.cal.id==2);
+    other=edit; other.base++;
+    CHECK(pe_cal_request(&r,other)==PE_DENIED);
+    edit.id=3;
+    CHECK(pe_calibrate(&r,edit)==PE_IDLE);
+    PeCalibration apply=edit;
+    apply.id++; apply.action=PE_APPLY;
+    CHECK(pe_cal_request(&r,apply)==PE_QUEUED);
+    for (int i=0;i<8;++i) {
+        PeDriveRte x=r;
+        PeDriveInput in=frame(&x,3);
+        if (i<=1) {
+            if (i) in.trip_mask=1;
+            CHECK(step(&x,in,&o)==PE_OK);
+            CHECK(pe_cal_idle(&x)==PE_DENIED && x.active.version==1);
+            continue;
+        }
+        CHECK(pe_cal_idle(&x)==PE_READY);
+        in.command.enable=false;
+        if (i==2) pe_rte_inhibit(&x,&o,PE_F_TRIP,2);
+        if (i==3) in.command.valid=false;
+        if (i==4) in.command.owner=0;
+        if (i==5) { in.event=2; in.trip_mask=1; }
+        if (i==6) in.inhibited=false;
+        if (i==7) in.command.enable=true;
+        CHECK(step(&x,in,&o)==(i==5?PE_DUPLICATE:PE_OK));
+        CHECK(x.cal.status==PE_DENIED && x.active.version==1);
+        if (i==5) CHECK(x.calls==3 && o.faults==PE_F_TRIP);
+        if (i==6) {
+            PeCalibration retry=apply;
+            ++retry.id;
+            CHECK(pe_calibrate(&x,retry)==PE_DENIED && x.cal.id==retry.id);
+        }
+    }
+    /* 两种机器的首点因子相差一个单精度间隔。 */
+    c.motor=MTR_DTPPMSM_01;
+    c.search.min_factor=0.5999999642372131f;
+    CHECK(pe_drive_init(&r,&c,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<3;++k) CHECK(step(&r,frame(&r,k),&o)==PE_OK);
+    CHECK(pe_motor_select(&r,id,300,true,true)==PE_INVALID && r.active.version==1);
+    CHECK(r.active.config.motor==MTR_DTPPMSM_01);
+    return 0;
+}
 static int calibration(void)
 {
     PeDriveConfig c = ProductConfig_Default();
@@ -690,6 +1051,8 @@ static int calibration(void)
     CHECK(pe_calibrate(&last,edit)==PE_IDLE);
     edit.id++; edit.action=PE_APPLY;
     CHECK(pe_calibrate(&last,edit)==PE_DENIED && last.active.version==UINT32_MAX);
+    edit.id++; edit.action=PE_SPEED_RATE; edit.speed_rate=5000;
+    CHECK(pe_calibrate(&last,edit)==PE_DENIED && last.active.version==UINT32_MAX);
     CHECK(pe_motor_select(&last,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
     in.trip_mask = 1;
     CHECK(step(&interrupted,in,&o)==PE_OK && interrupted.cal.status==PE_DENIED);
@@ -703,6 +1066,22 @@ static int calibration(void)
     }
     CHECK(pe_motor_select(&r,MTR_DTPPMSM_01,700,true,true)==PE_OK);
     CHECK(r.active.machine.resistance==0.1f && r.active.version==4);
+    /* 已清锁后换机，保留首因对，清本轮桥别和接管历史。 */
+    for (uint32_t k=7;k<=14;++k) {
+        in=frame(&r,k);
+        in.command.enable=k==10;
+        in.trip_mask=k==10 ? 2 : 0;
+        in.command.reset=in.reset_authorized=k==12;
+        CHECK(step(&r,in,&o)==PE_OK);
+    }
+    CHECK(r.drive.mode==PE_STANDBY && r.drive.trip_bridge==2 && r.counter && r.acquired);
+    const uint32_t calls=r.calls;
+    CHECK(pe_motor_select(&r,MTR_DTPPMSM_02,1500,true,true)==PE_OK);
+    CHECK(!r.counter && !r.acquired && !r.speed_due && r.start_us==1500 && r.calls==calls);
+    CHECK(r.drive.first_event==10 && r.drive.first_cause==PE_F_TRIP && !r.drive.trip_bridge);
+    CHECK(!r.drive.motion.started && CtrlSw_ParamValid(&r.drive,&r.active));
+    CHECK(r.cal.pending.version==r.active.version && r.active.version==5);
+    CHECK(!cal_edges());
     return 0;
 }
 
@@ -751,12 +1130,12 @@ static int snapshot(void)
     CHECK(pe_rte_begin(&bad,&in,&w,&o,&prepared)==PE_OK && !prepared.reset_authorized);
     CHECK(in.reset_authorized && bad.drive.latched==PE_F_TRIP);
     PeDriveRte no_ramp=r;
-    no_ramp.drive.published=false;
-    no_ramp.drive.speed.torque_ramp=2;
+    no_ramp.drive.control.published=false;
+    no_ramp.drive.control.speed.torque_ramp=2;
     PeDriveInput off=frame(&no_ramp,4);
     off.command.enable=false;
     CHECK(step(&no_ramp,off,&o)==PE_OK && !o.faults && o.mode==PE_STANDBY);
-    CHECK(!no_ramp.drive.speed.torque_ramp && !o.request.permit && !o.loop_called);
+    CHECK(!no_ramp.drive.control.speed.torque_ramp && !o.request.permit && !o.loop_called);
     bad = r;
     CHECK(pe_rte_fast_step(&bad,&in,&w,&o)==PE_OK && in.reset_authorized);
     CHECK(o.faults==PE_F_TRIP && !o.request.valid);
@@ -778,7 +1157,7 @@ static int snapshot(void)
     CHECK(pe_rte_finish(&r,&prepared,&w,&o,PE_OK)==PE_OK);
     CHECK(o.mode==PE_RUN && !o.faults && r.pwm.inhibited);
     CHECK(o.request.valid && o.request.event==4 && !r.drive.first_cause);
-    for (int i=0; i<PE_AXES; ++i) CHECK(r.drive.current.integral.x[i]==o.control.next.x[i]);
+    for (int i=0; i<PE_AXES; ++i) CHECK(r.drive.control.current.integral.x[i]==o.control.next.x[i]);
     /* 本拍仅禁止普通 PWM，已提交的积分保留。 */
     CHECK(step(&r,frame(&r,5),&o)==PE_OK && o.request.valid && !r.pwm.inhibited);
     CHECK(NEAR(o.control.voltage.x[1],2.2));
@@ -795,8 +1174,8 @@ static int snapshot(void)
     in = frame(&r,6);
     in.command.enable = false;
     CHECK(step(&r,in,&o)==PE_OK && !o.faults && o.mode==PE_STANDBY);
-    CHECK(!o.loop_called && !o.command.valid && !r.drive.current.previous && r.pwm.inhibited);
-    for (int i=0;i<PE_AXES;++i) CHECK(r.drive.current.integral.x[i]==0);
+    CHECK(!o.loop_called && !o.command.valid && !r.drive.control.current.previous && r.pwm.inhibited);
+    for (int i=0;i<PE_AXES;++i) CHECK(r.drive.control.current.integral.x[i]==0);
     CHECK(o.request.gate==PE_GATE_OFF && !o.request.permit && !o.request.valid);
     return 0;
 }
@@ -827,16 +1206,97 @@ static int isolation(void)
         if (k==7) CHECK(x.mode==PE_INIT && !a.drive.latched && a.drive.first_cause==PE_F_TRIP);
         CHECK(!y.faults && !b.drive.first_cause && y.request.instance==22 && x.request.instance==11);
         CHECK(y.speed_called==(k==9 || k==19) && y.request.valid==(k>=9));
-        if (y.speed_called) CHECK(y.command.origin==k && y.command.torque_read==b.drive.speed.torque);
+        if (y.speed_called) CHECK(y.command.origin==k && y.command.torque_read==b.drive.control.speed.torque);
         CHECK(!memcmp(b.pwm.compare,solo.pwm.compare,sizeof b.pwm.compare));
         CHECK(b.calls==k+1 && b.counter==solo.counter && b.pwm.inhibited==solo.pwm.inhibited);
         for (int i=0; i<6; ++i) CHECK(y.request.duty.x[i]==expected.request.duty.x[i]);
         for (int i=0; i<PE_AXES; ++i)
-            CHECK(b.drive.current.integral.x[i]==solo.drive.current.integral.x[i]);
+            CHECK(b.drive.control.current.integral.x[i]==solo.drive.control.current.integral.x[i]);
     }
     return 0;
 }
 
+/* 每次从同一有效组出发，失败时保留原先发布的派生组。 */
+static int config_edges(void)
+{
+    PeDriveConfig cfg=ProductConfig_Default();
+    PeDriveParam active;
+    PeDriveRte rte;
+    CHECK(AswParam_Build(&cfg,7,&active));
+    CHECK(!AswParam_Build(NULL,8,&active) && !AswParam_Build(&cfg,8,NULL));
+    CHECK(!AswParam_Build(&cfg,0,&active) && active.version==7);
+    CHECK(pe_drive_init(NULL,&cfg,1,0,1)==PE_INVALID);
+    CHECK(pe_drive_init(&rte,&cfg,1,0,0)==PE_INVALID && !rte.initialized && rte.pwm.inhibited);
+    const MtrParam_t *first=MtrParam_Find(MTR_DTPPMSM_01);
+    PeMachine saved=active.machine;
+    CHECK(!MtrParam_Convert(first,NULL));
+    for (int i=0;i<11;++i) {
+        MtrParam_t m=*first;
+        switch (i) {
+        case 0: m.version=0; break;
+        case 1: m.name=NULL; break;
+        case 2: m.id=MTR_NONE; break;
+        case 3: m.shift=0; break;
+        case 4: m.inertia=NAN; break;
+        case 5: m.inertia=0; break;
+        case 6: m.basis=(MtrBasis_t)9; break;
+        case 7: m.self_d=1; break;
+        case 8: m.self_q=1; break;
+        case 9: m.mutual_d=1; break;
+        default: m=*MtrParam_Find(MTR_DTPPMSM_02); m.self_d=m.mutual_d; break;
+        }
+        CHECK(!MtrParam_Convert(&m,&saved) && saved.pairs==active.machine.pairs);
+    }
+    for (int n=0;n<33;++n) {
+        PeDriveConfig bad=cfg;
+        switch (n) {
+        case 0: bad.timeout_us=bad.period_us; break;
+        case 1: bad.speed_div=0; break;
+        case 2: bad.startup_timeout_us=bad.period_us; break;
+        case 3: bad.speed_phase=bad.speed_div; break;
+        case 4: bad.command_us=bad.period_us*bad.speed_div-1; break;
+        case 5: bad.prediction_us=0; break;
+        case 6: bad.skew_us=bad.prediction_us+1; break;
+        case 7: bad.zero=129*PE_TAU_F; break;
+        case 8: bad.max_step=0; break;
+        case 9: bad.max_step=PE_PI_F; break;
+        case 10: bad.speed_rate=0; break;
+        case 11: bad.rpm_max=0; break;
+        case 12: bad.voltage_max=0; break;
+        case 13: case 14: bad.speed_kp=n==13?NAN:-1; break;
+        case 15: case 16: bad.speed_ki=n==15?NAN:-1; break;
+        case 17: case 18: bad.torque_rate=n==17?NAN:-1; break;
+        case 19: bad.release=0; break;
+        case 20: bad.release=bad.sustained; break;
+        case 21: bad.instant=bad.sustained; break;
+        case 22: bad.instant=INFINITY; break;
+        case 23: bad.bootstrap=true; bad.charge_us=0; break;
+        case 24: bad.bootstrap=true; bad.exit_us=0; break;
+        case 25: bad.bootstrap=true; bad.charge_us=bad.total_us; break;
+        case 26: bad.bridge[0].peak=bad.sustained; break;
+        case 27: bad.bridge[1].peak=2e18f; bad.sustained=3e18f; bad.instant=4e18f; break;
+        case 28: bad.search.min_factor=0.7f; break;
+        case 29: bad.speed_tau=FLT_MAX; break;
+        case 30: case 31: case 32:
+            bad.period_us=2000000; bad.command_us=20000000; bad.timeout_us=3000000;
+            if (n==30) bad.speed_ki=FLT_MAX;
+            if (n==31) bad.torque_rate=FLT_MAX;
+            if (n==32) bad.ki.x[1]=FLT_MAX;
+            break;
+        }
+        CHECK(!AswParam_Build(&bad,8,&active) && active.version==7 && active.derived_version==7);
+    }
+    for (int i=0;i<PE_AXES;++i) {
+        PeDriveConfig bad=cfg;
+        bad.kp.x[i]=-1;
+        CHECK(!AswParam_Build(&bad,8,&active));
+        bad=cfg; bad.ki.x[i]=-1;
+        CHECK(!AswParam_Build(&bad,8,&active) && active.version==7);
+    }
+    cfg.bridge[0].peak=2; cfg.period_us=1;
+    CHECK(AswParam_Build(&cfg,9,&active) && active.sample_s==0 && active.base.peak==2);
+    return 0;
+}
 static int qualification(void)
 {
     PeDriveConfig c = ProductConfig_Default();
@@ -932,7 +1392,7 @@ static int qualification(void)
         CHECK(CtrlSw_Exec(&s,&group,&sample,false,&o)==PE_OK && o.mode==PE_FAILURE);
         CHECK(o.faults==(PE_F_CONFIG|(n==5 ? PE_F_TRIP : 0)));
         CHECK(!o.request.valid && !o.request.permit && o.request.gate==PE_GATE_OFF);
-        CHECK(!s.current.previous && s.first_event==5 && s.first_cause==o.faults);
+        CHECK(!s.control.current.previous && s.first_event==5 && s.first_cause==o.faults);
         sample = frame(&r,6);
         sample.command.enable = false;
         sample.command.reset = sample.reset_authorized = true;
@@ -969,7 +1429,7 @@ static int qualification(void)
     CHECK(!o.faults && o.request.valid && !r.pwm.inhibited && r.calls==fast.calls);
     CHECK(!memcmp(r.pwm.compare,fast.pwm.compare,sizeof r.pwm.compare));
     CHECK(!memcmp(&o.request.duty,&reference.request.duty,sizeof o.request.duty));
-    CHECK(!memcmp(&r.drive.current.integral,&fast.drive.current.integral,sizeof r.drive.current.integral));
+    CHECK(!memcmp(&r.drive.control.current.integral,&fast.drive.control.current.integral,sizeof r.drive.control.current.integral));
     /* 错配来自外部帧或窗口。中间的 ASW 请求保持只读。 */
     for (int i=0;i<9;++i) {
         PeDriveRte b = r;
@@ -999,6 +1459,7 @@ static int qualification(void)
         CHECK(o.request.valid==(i==1));
         CHECK(!memcmp(r.pwm.compare,b.pwm.compare,sizeof r.pwm.compare));
     }
+    CHECK(!config_edges());
     return 0;
 }
 
@@ -1097,6 +1558,13 @@ static int rate_update(void)
     CHECK(pe_calibrate(&r,q)==PE_DENIED);
     q = (PeCalibration){.instance=1,.id=4,.base=1,.authorized=true,
                         .action=PE_SPEED_RATE,.speed_rate=20000};
+    for (int i=0;i<PE_AXES;++i) {
+        PeDriveRte test=r;
+        PeCalibration trial=q;
+        trial.speed_rate=5000;
+        trial.kp.x[i]=1;
+        CHECK(pe_calibrate(&test,trial)==PE_DENIED && test.active.version==1);
+    }
     const float rates[]={0,-1,NAN,INFINITY,nextafterf(c.speed_rate,INFINITY),
                          nextafterf(0,1),c.speed_rate};
     for (int j=0;j<7;++j) {
@@ -1125,12 +1593,13 @@ static int rate_update(void)
     pe_rte_inhibit(&after,&o,PE_F_TRIP,9);
     CHECK(after.active.version==2 && after.cal.status==PE_APPLIED && after.pwm.inhibited);
     CHECK(o.faults==PE_F_TRIP && o.mode==PE_FAILURE);
+    CHECK(o.speed_called && o.command.valid && !after.drive.control.speed.valid && !after.drive.control.published);
     CHECK(step(&r,in,&o)==PE_OK && o.speed_called && o.command.origin==9);
     CHECK(r.cal.applied_event==9 && o.command.version==2 && o.request.version==2);
-    CHECK(NEAR(r.drive.speed.ramp,5) && r.calls==10 && r.active.gains.kp.x[0]==1);
+    CHECK(NEAR(r.drive.control.speed.ramp,5) && r.calls==10 && r.active.gains.kp.x[0]==1);
     CHECK(r.active.machine.resistance==0.1f && r.active.config.speed_rate==5000);
     CHECK(r.active.speed_step==5000*r.active.speed_period);
-    CHECK(step(&late,in,&o)==PE_OK && o.speed_called && NEAR(late.drive.speed.ramp,10));
+    CHECK(step(&late,in,&o)==PE_OK && o.speed_called && NEAR(late.drive.control.speed.ramp,10));
     CHECK(pe_cal_idle(&late)==PE_READY);
     for (int i=0;i<11;++i) {
         PeDriveRte wait=late;
@@ -1162,10 +1631,155 @@ static int rate_update(void)
         CHECK(late.calls==k+1 && o.request.version==(k==19 ? 2U : 1U));
     }
     CHECK(late.cal.applied_event==19 && late.cal.status==PE_APPLIED);
-    CHECK(NEAR(late.drive.speed.ramp,15) && o.command.origin==19 && o.command.version==2);
+    CHECK(NEAR(late.drive.control.speed.ramp,15) && o.command.origin==19 && o.command.version==2);
     return 0;
 }
 
+
+static int command_limits(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(!startup(&r,&o,1));
+    const PeMotion m=o.motion;
+    const PeRange unit={-1,1}, bad={1,2};
+    PeDriveInput in=frame(&r,4);
+    const PeDriveParam *p=&r.active;
+    PeSpeed speed={0};
+    float torque=5;
+    CHECK(!SpdCtrl_Exec(NULL,p,&in,unit,0) && !SpdCtrl_Exec(&speed,NULL,&in,unit,0));
+    CHECK(!SpdCtrl_Exec(&speed,p,NULL,unit,0) && !SpdCtrl_Exec(&speed,p,&in,bad,0));
+    in.command.target=NAN;
+    CHECK(!SpdCtrl_Exec(&speed,p,&in,unit,0) && !speed.valid);
+    in.command.target=1;
+    CHECK(SpdCtrl_Exec(&speed,p,&in,(PeRange){-0.01f,0.01f},0));
+    CHECK(speed.limited && speed.torque==0.01f && speed.ramp==1);
+    CHECK(!TrqCmd_Exec(NULL,p,unit,1,&torque) && !TrqCmd_Exec(&speed,NULL,unit,1,&torque));
+    CHECK(!TrqCmd_Exec(&speed,p,unit,1,NULL) && !TrqCmd_Exec(&speed,p,unit,NAN,&torque));
+    CHECK(torque==5 && speed.torque_ramp==0);
+    PeCurrentCommand out;
+    CHECK(!CurCmdGen_Exec(p,NULL,m,&speed,&out) && !CurCmdGen_Exec(p,&in,m,NULL,&out));
+    for (int j=0;j<10;++j) {
+        PeDriveInput v=in;
+        PeSpeed idle={0};
+        if (!j) v.bus_mask=1;
+        if (j==1) v.command.valid=false;
+        if (j==2) v.instance=0;
+        if (j==3) v.command.owner=0;
+        if (j==4) ++v.version;
+        if (j==5) v.command.time_us-=p->config.command_us;
+        if (j==6) v.command.torque=bad;
+        if (j==7) v.command.source=PE_SPEED;
+        if (j==8) v.command.source=(PeSource)99;
+        if (j==9) v.command.target=NAN;
+        CHECK(!CurCmdGen_Exec(p,&v,m,&idle,&out) && !out.valid && !idle.torque_ramp);
+    }
+    PeDriveConfig cfg=ProductConfig_Default();
+    PeDriveParam wide;
+    cfg.torque_rate=1000;
+    speed.torque_ramp=-3;
+    CHECK(AswParam_Build(&cfg,1,&wide) && TrqCmd_Exec(&speed,&wide,unit,0,&torque) && torque==-1);
+    cfg.period_us=1000000;
+    cfg.timeout_us=5000000;
+    cfg.command_us=10000000;
+    cfg.rpm_max=cfg.torque_rate=FLT_MAX;
+    cfg.search.torque=(PeRange){-FLT_MAX,FLT_MAX};
+    CHECK(AswParam_Build(&cfg,1,&wide));
+    speed.torque_ramp=1;
+    CHECK(TrqCmd_Exec(&speed,&wide,(PeRange){0,0.1f},0.1f,&torque) && torque==0.1f);
+    speed.torque_ramp=0x1.8p+104f;
+    CHECK(!TrqCmd_Exec(&speed,&wide,(PeRange){0,FLT_MAX},FLT_MAX,&torque));
+    CHECK(speed.torque_ramp==0x1.8p+104f && torque==0.1f);
+    speed.ramp=speed.torque_ramp=-FLT_MAX;
+    in.command.torque=cfg.search.torque;
+    in.command.target=FLT_MAX;
+    CHECK(!TrqCmd_Exec(&speed,&wide,in.command.torque,FLT_MAX,&torque));
+    CHECK(!SpdCtrl_Exec(&speed,&wide,&in,unit,0) && speed.ramp==-FLT_MAX);
+    CHECK(!CurCmdGen_Exec(&wide,&in,m,&speed,&out) && !out.valid && speed.torque_ramp==-FLT_MAX);
+    return 0;
+}
+
+static int motor_limits(void)
+{
+    PeDriveRte r;
+    PeDriveOutput o;
+    CHECK(!startup(&r,&o,1));
+    const PeMotion m=o.motion;
+    const PeDriveParam *p=&r.active;
+    /* 独立整拍尊重调用者的 40 r/min 起点，反馈 20 仅供 PI 计算。 */
+    PeDrive standalone=r.drive;
+    standalone.control=(PeMotorCtrlState){.speed={.ramp=40}};
+    PeDriveInput first=frame(&r,4);
+    first.command.source=standalone.source=PE_SPEED;
+    first.command.target=80;
+    o=(PeDriveOutput){.motion=m};
+    MtrCtrl_Exec(&standalone,p,&first,true,20,&o);
+    CHECK(!o.faults && o.speed_called && o.command.valid && standalone.control.published);
+    CHECK(standalone.control.speed.ramp==50 && NEAR(standalone.control.speed.integral,0.03));
+    for (int j=0;j<4;++j) {
+        PeDrive unit=r.drive;
+        PeDriveInput in=frame(&r,4);
+        in.command.source=unit.source=PE_SPEED;
+        o=(PeDriveOutput){.motion=m};
+        if (j==1) in.command.torque=(PeRange){1,2};
+        if (j==2) {
+            PeDriveInput prev=frame(&r,3);
+            prev.command.source=PE_SPEED;
+            CHECK(SpdCtrl_Exec(&unit.control.speed,p,&prev,prev.command.torque,0));
+            unit.control.published=false;
+        }
+        if (j==3) in.trip_mask=1;
+        MtrCtrl_Exec(&unit,p,&in,j!=2,0,&o);
+        CHECK(o.faults==(j==1 ? PE_F_COMMAND : j==3 ? PE_F_TRIP : 0));
+        CHECK(o.request.valid==!(j%2) && o.speed_called==(j!=2));
+        if (j==2) CHECK(!o.waiting && o.command.origin==3 && unit.control.speed.event==3);
+    }
+    for (int j=0;j<2;++j) {
+        PeDrive unit=r.drive;
+        PeDriveInput in=frame(&r,4);
+        in.bus_mask=1;
+        o=(PeDriveOutput){.faults=j ? 0 : PE_F_BUS,.waiting=j!=0};
+        MtrCtrl_Command(&unit,p,&in,PE_GATE_PWM,&o);
+        CHECK(o.faults==(j ? 0 : PE_F_BUS) && !o.command.valid);
+    }
+    /* 用独立入口的外部相量、旧积分及配置触发失败，保留对应阶段的输出哨兵。 */
+    for (int j=0;j<5;++j) {
+        PeDriveConfig cfg=ProductConfig_Default();
+        PeDriveParam param;
+        PeDriveInput in=frame(&r,4);
+        PeDrive unit=r.drive;
+        cfg.decouple=false;
+        cfg.voltage_max=FLT_MAX;
+        in.command.target=0;
+        if (!j) in.phase.x[0]=FLT_MAX;
+        if (j==1 || j==2) unit.control.current.integral.x[PE_MD]=0.75f*FLT_MAX;
+        if (j==1) unit.control.current.integral.x[PE_DD]=0.75f*FLT_MAX;
+        if (j==3) {
+            cfg.kp.x[PE_MD]=FLT_MAX;
+            in.command.source=unit.source=PE_DIRECT;
+            in.command.direct_authorized=true;
+            in.command.direct.d=-2;
+        }
+        if (j==4) {
+            cfg.search.harmonic_count=1;
+            cfg.search.harmonic_speed=1;
+            cfg.search.harmonics[0]=(PeHarmonic){1,4,0};
+            in.command.target=1.2f;
+        }
+        CHECK(AswParam_Build(&cfg,1,&param));
+        o=(PeDriveOutput){.motion=m};
+        o.control.next.x[0]=5;
+        o.modulation.span[0]=7;
+        MtrCtrl_Exec(&unit,&param,&in,false,0,&o);
+        CHECK(o.faults==(!j ? PE_F_SENSOR : j<4 ? PE_F_CONTROL : 0));
+        CHECK(o.request.valid==(j==4) && o.loop_called==(j!=0));
+        if (j<4) CHECK(o.modulation.span[0]==7 && !unit.control.current.previous);
+        if (j==3) CHECK(o.control.next.x[0]==5);
+        if (j==4) CHECK(o.limited && o.command.point.injection_removed &&
+            !o.command.point.derated && !o.command.point.current.x[PE_DD]);
+    }
+    return 0;
+}
 static int dynamic_limits(void)
 {
     PeDriveRte r;
@@ -1233,6 +1847,16 @@ static int dynamic_limits(void)
     ramp_cfg.torque_rate=10000;
     PeDriveParam ramp;
     CHECK(AswParam_Build(&ramp_cfg,r.active.version,&ramp));
+    /* 独立分段调用仍由 Finish 处理速度保持和发布资格。 */
+    PeDrive staged=r.drive;
+    PeDriveInput request=frame(&r,4);
+    PeDriveOutput ready={.motion=motion};
+    MtrCtrl_Command(&staged,&ramp,&request,PE_GATE_PWM,&ready);
+    MtrCtrl_Finish(&staged,PE_GATE_PWM,&ready);
+    CHECK(ready.command.valid && staged.control.published && staged.control.speed.torque_ramp==1);
+    PeDriveOutput off={0};
+    MtrCtrl_Finish(&staged,PE_GATE_OFF,&off);
+    CHECK(!off.command.valid && !staged.control.published && !staged.control.speed.torque_ramp);
     for (int j=0;j<2;++j) {
         PeDriveInput v=frame(&r,4);
         v.command.target=2;
@@ -1248,20 +1872,20 @@ static int dynamic_limits(void)
         PeDrive unit=r.drive;
         PeDriveOutput y={.motion=bad};
         MtrCtrl_Command(&unit,&ramp,&v,PE_GATE_PWM,&y);
-        CHECK(y.faults==PE_F_COMMAND && !y.command.valid && unit.speed.torque_ramp==1);
+        CHECK(y.faults==PE_F_COMMAND && !y.command.valid && unit.control.speed.torque_ramp==1);
         MtrCtrl_Finish(&unit,PE_GATE_PWM,&y);
-        CHECK(unit.speed.torque_ramp==0);
+        CHECK(unit.control.speed.torque_ramp==0);
         unit=r.drive;
         y=(PeDriveOutput){.motion=bad};
         MtrCtrl_Exec(&unit,&ramp,&v,false,0,&y);
-        CHECK(y.faults==PE_F_COMMAND && unit.speed.torque_ramp==0);
+        CHECK(y.faults==PE_F_COMMAND && unit.control.speed.torque_ramp==0);
         /* 独立速度拍仍接收外部旧速度和目标。已配置限幅不能掩盖无穷输入。 */
         unit=r.drive;
         unit.source=v.command.source=PE_SPEED;
         v.command.target=j ? INFINITY : 2;
         y=(PeDriveOutput){.motion=motion};
         MtrCtrl_Exec(&unit,&ramp,&v,true,j ? 0 : INFINITY,&y);
-        CHECK(y.speed_called && y.faults==PE_F_COMMAND && !y.command.valid && !unit.speed.valid);
+        CHECK(y.speed_called && y.faults==PE_F_COMMAND && !y.command.valid && !unit.control.speed.valid);
         v.command.source=PE_TORQUE;
         v.command.target=2;
         sp=(PeSpeed){0};
@@ -1280,7 +1904,7 @@ static int dynamic_limits(void)
         else CHECK(!given.valid);
         PeDriveRte held=r;
         held.drive.source=PE_SPEED;
-        held.drive.speed=source;
+        held.drive.control.speed=source;
         CHECK(step(&held,v,&o)==PE_OK && !o.speed_called);
         CHECK(o.faults==(j ? PE_F_COMMAND : 0) && o.command.valid==(j==0));
         held=r;
@@ -1292,6 +1916,7 @@ static int dynamic_limits(void)
     PeDriveInput in = frame(&r,4);
     CHECK(SpdCtrl_Exec(&speed,&r.active,&in,(PeRange){0,0},0));
     CHECK(speed.torque==0 && speed.limited && speed.integral==0.5f);
+    CHECK(!command_limits() && !motor_limits());
     return 0;
 }
 
@@ -1346,8 +1971,8 @@ static int pwm_permission(void)
     CHECK(!memcmp(r.pwm.compare,expected,sizeof expected));
     CHECK(CtrlSw_Exec(NULL,&r.active,&in,false,&o)==PE_INVALID && !o.request.valid);
     CHECK(CtrlSw_Exec(&r.drive,&r.active,&in,false,NULL)==PE_INVALID);
-    CHECK(!CurCmdGen_Exec(NULL,&in,o.motion,&r.drive.speed,&o.command) && !o.command.valid);
-    CHECK(!CurCmdGen_Exec(&r.active,&in,o.motion,&r.drive.speed,NULL));
+    CHECK(!CurCmdGen_Exec(NULL,&in,o.motion,&r.drive.control.speed,&o.command) && !o.command.valid);
+    CHECK(!CurCmdGen_Exec(&r.active,&in,o.motion,&r.drive.control.speed,NULL));
     return 0;
 }
 
@@ -1371,6 +1996,128 @@ static int motion_division(void)
         CHECK(!MotionFbk_Upd(&history,&p,end,50,&m));
         CHECK(MotionFbk_Upd(&history,&p,end,150,&m) && m.ready && m.omega==0);
     }
+
+    PeMotionState h={0};
+    PeMotion m={0};
+    CHECK(!MotionFbk_Upd(&h,&p,-0.001f,0,&m) && !MotionFbk_Upd(&h,&p,PE_TAU_F,0,&m));
+    PeDriveConfig cfg=c;
+    cfg.zero=128*PE_TAU_F;
+    CHECK(AswParam_Build(&cfg,1,&p) && !MotionFbk_Upd(&h,&p,1,0,&m) && !h.started);
+    cfg.zero=0;
+    cfg.speed_tau=1e-7f;
+    CHECK(AswParam_Build(&cfg,1,&p) && p.alpha==1);
+    CHECK(MotionFbk_Upd(&h,&p,0,0,&m) && MotionFbk_Upd(&h,&p,0.01f,100,&m));
+    CHECK(MotionFbk_Upd(&h,&p,0.01f,200,&m) && m.ready && m.rpm==0);
+    const PeTiming t={50,{50,60},200,{250,260},1,1};
+    PeAngles a;
+    m=(PeMotion){0,0,100,true};
+    CHECK(!PhaseAngle_Calc(NULL,&t,m,&a) && !PhaseAngle_Calc(&p,NULL,m,&a));
+    CHECK(!PhaseAngle_Calc(&p,&t,m,NULL) && !PhaseAngle_Calc(&p,&t,(PeMotion){0},&a));
+    for (int j=0;j<9;++j) {
+        PeTiming v=t;
+        PeMotion input=m;
+        if (j==0) v.sample_us[1]+=11;
+        if (j==1) v.sample_us[1]=29;
+        if (j==2) v.center_us[1]=451;
+        if (j==3) v.sample_us[0]=v.sample_us[1]=50U-251U;
+        if (j==4) v.load_us=v.center_us[0]=v.center_us[1]=50U-251U;
+        if (j==5 || j==6) input.omega=1e7f;
+        if (j==5) v.sample_us[0]=v.sample_us[1]=150;
+        if (j==7) v.sample_us[1]=49;
+        if (j==8) v.load_us=v.center_us[0]=v.center_us[1]=49;
+        a.sample[0]=a.center[0]=9;
+        CHECK(PhaseAngle_Calc(&p,&v,input,&a)==(j>=7));
+        if (j<7) CHECK(a.sample[0]==9 && a.center[0]==9);
+        if (j==7) CHECK(NEAR(a.sample[1],pe_angle_wrap(-1e-4f-p.shift)));
+        if (j==8) CHECK(NEAR(a.center[0],pe_angle_wrap(-1e-4f)));
+    }
+    return 0;
+}
+
+/* 从速度到期拍的真实提交值分叉，分别验证准入、调节后故障和出口跳闸。 */
+static int regulator_reset(void)
+{
+    PeDriveConfig c=ProductConfig_Default();
+    c.torque_rate=10000;
+    PeDriveRte run;
+    PeDriveOutput o;
+    CHECK(pe_drive_init(&run,&c,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<=9;++k) {
+        PeDriveInput in=frame(&run,k);
+        in.command.source=PE_SPEED;
+        in.command.target=120;
+        in.phase=(PePhases){{0.3f,-0.1f,-0.2f,0,0,0}};
+        CHECK(step(&run,in,&o)==PE_OK && !o.faults);
+    }
+    CHECK(o.request.permit && !check_running(&run.drive));
+    const PeDriveOutput issued=o;
+    PeDriveInput in=frame(&run,10);
+    in.command.source=PE_SPEED;
+    in.command.target=120;
+    PeWindowState w=pe_pc_window(&in);
+    ++w.load_id;
+    PeDriveRte r=run;
+    CHECK(pe_rte_fast_step(&r,&in,&w,&o)==PE_REJECTED && r.pwm.inhibited);
+    CHECK(!o.faults && r.drive.mode==PE_RUN && r.calls==run.calls);
+    CHECK(r.drive.control.current.integral.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && r.drive.control.speed.valid);
+    for (int split=0;split<2;++split) {
+        r=run;
+        PeDriveInput missing=in, prepared;
+        missing.present=false;
+        const PeStatus result=split ? pe_rte_begin(&r,&missing,&w,&o,&prepared) :
+                                      pe_rte_fast_step(&r,&missing,&w,&o);
+        CHECK(result==PE_REJECTED && r.calls==run.calls && r.sample==run.sample);
+        CHECK(r.pwm.inhibited && !o.request.permit && !o.command.valid && o.faults==PE_F_FRAME);
+        CHECK(r.drive.mode==PE_FAILURE && r.drive.first_event==10 && stopped(&r.drive));
+        CHECK(r.drive.motion.time_us==run.drive.motion.time_us && r.drive.motion.rpm.valid);
+        CHECK(CtrlSw_ParamValid(&r.drive,&r.active));
+        pe_rte_inhibit(&r,&o,PE_F_TRIP,11);
+        CHECK(o.faults==(PE_F_FRAME|PE_F_TRIP) && r.drive.first_cause==PE_F_FRAME);
+        CHECK(r.drive.first_event==10 && stopped(&r.drive));
+    }
+    r=run;
+    PeDriveInput dup=frame(&r,9);
+    CHECK(step(&r,dup,&o)==PE_DUPLICATE && !r.pwm.inhibited && r.drive.control.speed.valid);
+    dup.trip_mask=1;
+    CHECK(step(&r,dup,&o)==PE_DUPLICATE && r.pwm.inhibited && stopped(&r.drive));
+    CHECK(o.faults==PE_F_TRIP && r.calls==run.calls);
+
+    r=run;
+    PeDriveInput off=in;
+    off.command.enable=false;
+    CHECK(step(&r,off,&o)==PE_OK && o.mode==PE_STANDBY && !o.faults && stopped(&r.drive));
+    CHECK(o.old.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ]);
+    r=run;
+    PeDriveInput late=in;
+    late.time.center_us[0]+=c.prediction_us;
+    CHECK(step(&r,late,&o)==PE_OK && !o.faults && !o.request.permit && !r.drive.control.current.previous);
+    CHECK(r.drive.control.current.integral.x[PE_MQ]==0 && r.drive.control.speed.valid && r.drive.control.published);
+
+    r=run;
+    PeDriveInput trip=in;
+    trip.trip_mask=2;
+    CHECK(step(&r,trip,&o)==PE_OK && o.faults==PE_F_TRIP && r.drive.trip_bridge==2);
+    CHECK(o.old.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && stopped(&r.drive));
+    CHECK(step(&r,frame(&r,11),&o)==PE_OK && o.mode==PE_FAILURE && stopped(&r.drive));
+    CHECK(r.drive.entered_us==trip.now_us && r.drive.motion.time_us==1100);
+
+    r=run;
+    o=issued;
+    pe_rte_inhibit(&r,&o,PE_F_TRIP,9);
+    CHECK(o.request.permit && o.request.valid && o.command.valid && o.loop_called && r.pwm.inhibited);
+    CHECK(o.control.next.x[PE_MQ]==run.drive.control.current.integral.x[PE_MQ] && stopped(&r.drive));
+    CHECK(r.drive.mode==PE_FAILURE && !r.drive.edges.low_reset && r.drive.first_event==9);
+    for (uint32_t k=10;k<=15;++k) {
+        PeDriveInput x=frame(&r,k);
+        x.command.enable=k>=14;
+        x.command.reset=x.reset_authorized=k==11;
+        CHECK(step(&r,x,&o)==PE_OK && r.drive.first_cause==PE_F_TRIP);
+        CHECK(o.old.x[PE_MQ]==0 && o.request.permit==(k==15));
+        if (k<14) CHECK(stopped(&r.drive));
+        if (k==10) CHECK(o.mode==PE_FAILURE && r.drive.edges.low_reset);
+        if (k==11) CHECK(o.mode==PE_INIT && !r.drive.latched);
+        if (k==14) CHECK(o.mode==PE_RUN && r.drive.control.current.previous && !o.loop_called);
+    }
     return 0;
 }
 
@@ -1382,7 +2129,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1],"timing")) return timing();
     if (!strcmp(argv[1],"motion_division")) return motion_division();
     if (!strcmp(argv[1],"pwm_permission")) return pwm_permission();
-    if (!strcmp(argv[1],"admission")) return admission();
+    if (!strcmp(argv[1],"admission")) return admission() || regulator_reset();
     if (!strcmp(argv[1],"commands")) return commands();
     if (!strcmp(argv[1],"electrical")) return electrical();
     if (!strcmp(argv[1],"speed")) return speed();

@@ -4,6 +4,7 @@
 #include "Drive_PC.h"
 #include "Test_Common.h"
 #include "F28335_ADC_Vectors.h"
+#include <float.h>
 
 static const float test_bus[2] = {48,48};
 
@@ -235,6 +236,10 @@ static int acquisition(void)
     r.adc[2] = 4095;
     r.irq_us += 100;
     CHECK(pe_target_io_step(&t, &r) == PE_WAIT && t.input.valid_mask == 55 && !t.rte.calls);
+    EPwm5Regs.DBCTL.bit.POLSEL=DB_ACTV_HIC;
+    r=sample();
+    CHECK(!r.inhibited && EPwm5Regs.AQCSFRC.all==5);
+    pe_f28335_inhibit();
     EPwm5Regs.AQCSFRC.all = 0;
     r = sample();
     r.irq_us = 300;
@@ -353,6 +358,15 @@ static int zero(void)
     PeTarget t;
     PeF28335Raw r;
     CHECK(!begin_zero(&t, &r));
+    PeTarget drift=t;
+    PeF28335Raw falling=r;
+    for (int k=0;k<2;++k) {
+        falling.irq_us+=100;
+        falling.adc[1]=(uint16_t)(2201-k);
+        CHECK(pe_target_io_step(&drift,&falling)==PE_OK && !drift.output.faults);
+        pe_target_finish(&drift,0);
+    }
+    CHECK(drift.zero.low[0]<drift.zero.high[0] && !drift.zero.ready);
     const double scale = 3.0/4095.0 * (2796.0*3.0/4095.0/2.048);
     for (int i = 0; i < 1000; ++i) {
         r.irq_us += 100;
@@ -388,7 +402,7 @@ static int zero_fail(void)
     r.irq_us += 100;
     CHECK(pe_target_io_step(&start, &r) == PE_OK && start.zero.count == 1);
     pe_target_finish(&start, 0);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         t = start;
         PeF28335Raw bad = r;
         bad.irq_us += 100;
@@ -400,6 +414,7 @@ static int zero_fail(void)
         case 4: bad.adc_ready = false; break;
         case 5: bad.inhibited = false; break;
         case 6: bad.rdc_fault = PE_RDC_DOS_RANGE; break;
+        case 7: bad.position_word -= 3U << 4; break;
         }
         CHECK(pe_target_io_step(&t, &bad) == PE_OK && t.output.mode == PE_FAILURE);
         pe_target_finish(&t, 0);
@@ -408,7 +423,7 @@ static int zero_fail(void)
         if (i == 0) CHECK(t.zero.bad_channels == 128 && (t.zero.reason & PE_ZERO_INPUT));
         if (i == 1) CHECK(t.zero.bad_channels == 2 && (t.zero.reason & PE_ZERO_RANGE));
         if (i == 2) CHECK(t.zero.bad_channels == 64 && (t.zero.reason & PE_ZERO_SPREAD));
-        if (i == 3) CHECK(t.zero.reason & PE_ZERO_MOVING);
+        if (i == 3 || i == 7) CHECK(t.zero.reason & PE_ZERO_MOVING);
         for (int j = 0; j < 8; ++j) CHECK(t.zero.offset[j] == 1.65f);
     }
     t = start;
@@ -540,6 +555,13 @@ static int pwm(void)
     }
     GpioCtrlRegs.GPAMUX1.all = 0;
     /* 与 ISR 相同的出口协议。外部调试器可在此调用内注入异步事件。 */
+    GpioCtrlRegs.GPADIR.all |= 1;
+    pe_f28335_write(t.rte.pwm.compare);
+    GpioCtrlRegs.GPADIR.all &= ~1UL;
+    EPwm3Regs.TZFLG.bit.OST=1;
+    pe_f28335_write(t.rte.pwm.compare);
+    for (int i=0;i<6;++i) CHECK(phases[i]->CMPA.half.CMPA==11*(i+1));
+    EPwm3Regs.TZFLG.bit.OST=0;
     pe_f28335_write(t.rte.pwm.compare);
     const uint16_t trips = pe_f28335_trips();
     if (trips) pe_f28335_inhibit();
@@ -619,6 +641,19 @@ static int adc_sources(void)
             CHECK((bad.output.faults&(PE_F_SENSOR|PE_F_BUS))==(PE_F_SENSOR|PE_F_BUS));
         }
     }
+    PeAdcSetup setup={0};
+    PeAdcConfig a={PE_ADC_AUTO,PE_ADC_MANUAL,0,0.55f};
+    CHECK(!pe_adc_prepare(NULL,1,&setup) && !pe_adc_prepare(&a,1,NULL));
+    CHECK(!pe_adc_prepare(&a,0,&setup));
+    PeTarget board;
+    CHECK(pe_target_init(&board,&c)==PE_OK && pe_target_adc_configure(&board,&a,1,0,true,true)==PE_OK);
+    PeF28335Raw sat=sample(); sat.adc[1]=4095;
+    CHECK(pe_target_io_step(&board,&sat)==PE_WAIT && board.input.adc.saturated==1);
+    CHECK(!board.input.adc.high && !(board.input.adc.recovery&1));
+    a.gain=nextafterf(0,1);
+    CHECK(!pe_adc_prepare(&a,2,&setup));
+    a.gain=FLT_MAX;
+    CHECK(!pe_adc_prepare(&a,2,&setup) && !setup.version);
     return 0;
 }
 
@@ -641,6 +676,19 @@ static int adc_switch(void)
     PeF28335Raw r;
     CHECK(!standby_adc(&t,&r));
     const PeAdcConfig request={PE_ADC_MANUAL,PE_ADC_MANUAL,5,1};
+    PeTarget blank={0};
+    CHECK(pe_target_adc_configure(NULL,&request,1,0,true,true)==PE_INVALID);
+    CHECK(pe_target_adc_configure(&blank,&request,1,0,true,true)==PE_INVALID);
+    CHECK(pe_target_adc_configure(&t,NULL,1,0,true,true)==PE_INVALID);
+    PeTarget busy=t;
+    PeCalibration edit={1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
+    CHECK(pe_cal_request(&busy.rte,edit)==PE_QUEUED);
+    CHECK(pe_target_adc_configure(&busy,&request,1,0,true,true)==PE_REJECTED);
+    CHECK(pe_cal_idle(&busy.rte)==PE_IDLE);
+    edit.action=PE_APPLY; ++edit.id;
+    CHECK(pe_calibrate(&busy.rte,edit)==PE_READY);
+    CHECK(pe_target_adc_configure(&busy,&request,1,0,true,true)==PE_REJECTED);
+    CHECK(busy.rte.cal.status==PE_READY && busy.adc.active.version==1);
     const uint32_t now=r.irq_us+20000;
     for (int n=0;n<7;++n) {
         PeAdcConfig bad=request;
@@ -669,7 +717,20 @@ static int adc_switch(void)
     running.rte.drive.mode=PE_RUN;
     CHECK(pe_target_adc_configure(&running,&request,1,now,true,true)==PE_REJECTED);
     CHECK(running.zero.ready && running.adc.active.version==1);
+    /* 停机后已有的历史记录只作重建输入，不参与控制或校零。 */
+    t.rte.drive.first_cause=PE_F_TRIP;
+    t.rte.drive.first_event=7;
+    t.rte.drive.trip_bridge=1;
+    t.adc.recorded=true;
+    t.adc.first.event=9;
+    t.adc.first_data.raw[3]=4095;
+    t.rdc.failed=2;
+    const uint32_t entries=t.entries, samples=t.samples;
     CHECK(pe_target_adc_configure(&t,&request,1,now,true,true)==PE_OK);
+    CHECK(!t.rte.counter && !t.rte.speed_due && t.rte.start_us==now && t.rte.drive.adc_version==2);
+    CHECK(t.rte.drive.first_cause==PE_F_TRIP && t.rte.drive.first_event==7 && !t.rte.drive.trip_bridge);
+    CHECK(t.entries==entries && t.samples==samples && t.rdc.failed==2 && !t.rdc.history);
+    CHECK(t.adc.recorded && t.adc.first.event==9 && t.adc.first_data.raw[3]==4095);
     CHECK(!t.zero.ready && !t.zero.count && !t.rte.acquired && !t.input.present);
     CHECK(t.rte.drive.mode==PE_SLEEP && t.rte.pwm.inhibited && t.adc.active.version==2);
     CHECK(t.rte.active.version==control_version && t.rte.drive.param.version==control_version);
@@ -689,6 +750,25 @@ static int adc_switch(void)
         CHECK(t.zero.ready==(k>=2200));
     }
     CHECK(t.output.mode==PE_STANDBY && t.zero.count==1000);
+
+    /* 两种入口共用 RTE 时，未经过板级分派也可能已经离开 SLEEP。 */
+    const PeDriveConfig cfg=ProductConfig_Default();
+    PeTarget shared;
+    CHECK(pe_target_init(&shared,&cfg)==PE_OK);
+    PeDriveInput ext=pe_pc_frame(&shared.rte,0,0,test_bus,3);
+    PeWindowState window=pe_pc_window(&ext);
+    CHECK(pe_rte_fast_step(&shared.rte,&ext,&window,&shared.output)==PE_OK);
+    CHECK(!shared.entries && shared.rte.drive.mode==PE_INIT);
+    CHECK(pe_target_adc_configure(&shared,&request,1,0,true,true)==PE_REJECTED);
+    CHECK(shared.adc.active.version==1 && shared.rte.drive.mode==PE_INIT);
+
+    /* 冷启动时按版本构建整组系数，实际切换到末版，再申请一次。 */
+    CHECK(pe_target_init(&shared,&cfg)==PE_OK);
+    CHECK(pe_adc_prepare(&request,UINT32_MAX-1U,&shared.adc.active));
+    shared.rte.drive.adc_version=shared.adc.active.version;
+    CHECK(pe_target_adc_configure(&shared,&request,UINT32_MAX-1U,0,true,true)==PE_OK);
+    CHECK(pe_target_adc_configure(&shared,&request,UINT32_MAX,0,true,true)==PE_REJECTED);
+    CHECK(shared.rte.drive.adc_version==UINT32_MAX && shared.adc.active.version==UINT32_MAX);
     return 0;
 }
 
@@ -732,6 +812,21 @@ static int adc_evidence(void)
     CHECK(t.output.mode==PE_FAILURE && !t.output.request.valid && t.rte.pwm.inhibited);
     CHECK(!t.rte.drive.phase[3].release_ok && !t.rte.drive.phase[3].confirmed);
     CHECK(t.adc.first.event==t.input.event && t.adc.first_data.raw[2]==4095);
+    /* 正常就绪帧只改变一个通道，区分坏参考、超量程和负压。 */
+    for (int i=0;i<5;++i) {
+        PeF28335Raw x=sample();
+        CHECK(pe_target_init(&t,&c)==PE_OK);
+        if (i==0) { x.adc[11]=x.adc[10]; x.adc[6]=4095; }
+        if (i==1) x.adc[6]=4096;
+        if (i==2) x.adc[6]=4;
+        if (i==3) x.adc[1]=20;
+        if (i==4) x.adc[1]=4000;
+        CHECK(pe_target_io_step(&t,&x)==PE_WAIT && !t.rte.acquired);
+        if (i<=2) CHECK(t.input.adc.bus_failed && t.input.adc.bus_saturated==(i==0));
+        if (i==3) CHECK(t.input.adc.low==1);
+        if (i==4) CHECK(t.input.adc.high==1);
+        pe_target_finish(&t,0);
+    }
     return 0;
 }
 
@@ -742,6 +837,28 @@ static int adc_concurrent(void)
     CHECK(!standby_adc(&start,&r));
     PeTarget t=start;
     /* 原码值不变也可完成下一次转换。只在实际取得并消费新样本时更新历史。 */
+    /* 从已校零的待机快照准备切版，质量门只读取本拍原码。 */
+    PeCalibration q={1,1,1,true,PE_EDIT,0.25f,{{1,1,2,2}},0};
+    CHECK(pe_calibrate(&t.rte,q)==PE_IDLE);
+    q.action=PE_APPLY; ++q.id;
+    CHECK(pe_calibrate(&t.rte,q)==PE_READY);
+    for (int k=0;k<7;++k) {
+        PeTarget trial=t;
+        PeF28335Raw x=r;
+        x.irq_us+=100;
+        if (k==1) x.adc[11]=x.adc[10];
+        if (k==2) x.adc[1]=4095;
+        if (k==3) x.adc[1]=40;
+        if (k==4) x.adc[1]=4000;
+        if (k==5) x.adc[1]=4096;
+        if (k==6) x.adc[6]=4;
+        CHECK(pe_target_io_step(&trial,&x)==PE_OK);
+        pe_target_finish(&trial,0);
+        CHECK(trial.rte.cal.status==(k?PE_DENIED:PE_APPLIED));
+        CHECK(trial.rte.active.version==(k?1U:2U) && trial.rte.pwm.inhibited);
+        if (!k) CHECK(trial.rte.cal.applied_event==trial.input.event && !trial.output.faults);
+    }
+    t=start;
     PeF28335Raw same=r;
     same.irq_us+=100;
     CHECK(pe_target_io_step(&t,&same)==PE_OK && !t.output.faults);
@@ -820,6 +937,45 @@ static int adc_concurrent(void)
     bad.adc[8]=4095;
     CHECK(pe_target_io_step(&t,&bad)==PE_OK && t.dc_current_valid==1);
     CHECK(t.input.adc.saturated==128 && !t.output.faults && t.input.valid_mask==63);
+    for (int k=0;k<3;++k) {
+        PeDrive copy=start.rte.drive;
+        in=start.input;
+        ++in.event; ++in.sample; in.adc.event=in.event; in.adc.sample=in.sample;
+        in.time.position_us+=100;
+        if (k==0) in.instance++;
+        if (k==1) in.time.sample_us[1]++;
+        if (k==2) in.adc.reason=PE_ADC_REFERENCE;
+        out=(PeDriveOutput){0};
+        CHECK(!CtrlSw_Check(&copy,&start.rte.active,&in,&out));
+        CHECK(out.faults&PE_F_SENSOR);
+        if (k<2) CHECK((out.faults&PE_F_FRAME) && copy.adc_sample==start.rte.drive.adc_sample);
+        else CHECK(out.faults&PE_F_BUS);
+    }
+
+    /* 工程帧已接纳后首次切原始采样，未绑定的版本不能直接沿用。 */
+    const PeDriveConfig cfg=ProductConfig_Default();
+    PeTarget mixed;
+    CHECK(pe_target_init(&mixed,&cfg)==PE_OK);
+    PeDriveInput ext=pe_pc_frame(&mixed.rte,0,0,test_bus,3);
+    CHECK(pe_target_pwm_step(&mixed,0,&ext)==PE_OK && !mixed.output.faults);
+    PeF28335Raw raw=r;
+    raw.irq_us=100;
+    CHECK(pe_target_io_step(&mixed,&raw)==PE_OK && (mixed.output.faults&PE_F_FRAME));
+    CHECK(!mixed.output.request.valid && mixed.rte.drive.adc_version==0);
+    /* 原始流中插入同版本、下一样本的帧。回到板级流时计数器会给出相同样本号。 */
+    mixed=start;
+    raw=r;
+    raw.irq_us+=100;
+    ext=pe_pc_frame(&mixed.rte,mixed.entries,raw.irq_us,test_bus,3);
+    ext.sample=mixed.samples+1;
+    ext.adc=(PeAdcQuality){.instance=ext.instance,.version=mixed.rte.drive.adc_version,
+        .event=ext.event,.sample=ext.sample,.time_us=raw.irq_us,.received=255,
+        .recovery=255,.offsets_ready=true};
+    ext.mechanical=mixed.input.mechanical;
+    CHECK(pe_target_pwm_step(&mixed,raw.irq_us,&ext)==PE_OK && !mixed.output.faults);
+    CHECK(mixed.rte.drive.adc_sample==ext.sample);
+    CHECK(pe_target_io_step(&mixed,&raw)==PE_OK && (mixed.output.faults&PE_F_FRAME));
+    CHECK(mixed.samples==ext.sample && !mixed.output.request.valid);
     return 0;
 }
 
@@ -885,6 +1041,13 @@ int IT_board_check(PeTarget *t, const volatile uint32_t *idle, void (*background
     CHECK(transfers==2 && EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
     CHECK(t->input.now_us==200 && t->entries==2 && t->trip_phases==32 && t->rte.drive.trip_bridge==2);
     CHECK((t->output.faults&PE_F_TRIP) && t->rte.pwm.inhibited && EPwm6Regs.TZFLG.bit.OST);
+    const PeDriveConfig reset=ProductConfig_Default();
+    CHECK(pe_target_init(t,&reset)==PE_OK);
+    EPwm6Regs.TZFLG.bit.OST=0;
+    setup_sample();
+    AdcRegs.ADCST.bit.INT_SEQ1=0;
+    PieVectTable.EPWM1_INT();
+    CHECK(t->status==PE_WAIT && t->rte.pwm.inhibited && !t->completed);
     return 0;
 }
 #endif

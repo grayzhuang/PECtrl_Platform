@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Test_Common.h"
 #include "Loop_Ctrl.h"
+#include <float.h>
 
 int main(void)
 {
@@ -16,6 +17,16 @@ int main(void)
         CHECK(o.mode==direct.mode && o.command==direct.command);
         CHECK(a.loop.integral==b.integral && a.loop.fault_latched==b.fault_latched);
     }
+    CHECK(pe_asw_fast_step(NULL,NULL,&o)==PE_INVALID && o.mode==PE_DISABLED);
+    CHECK(pe_asw_fast_step(&a,NULL,NULL)==PE_INVALID);
+    CHECK(pe_asw_fast_step(&a,NULL,&o)==PE_INVALID && o.command==0);
+    PeSample sample = {.valid=true,.enable=true,.reference=FLT_MAX,.feedback=-FLT_MAX};
+    CHECK(pe_asw_fast_step(&a,&sample,&o)==PE_OK && o.mode==PE_FAULT && o.command==0);
+    CHECK(pe_asw_init(NULL,&c)==PE_INVALID && pe_asw_init(&a,NULL)==PE_INVALID);
+    const PeConfig bad[] = {{NAN,1,-1,1},{1,NAN,-1,1},{1,-1,-1,1},
+                            {1,1,NAN,1},{1,1,-1,NAN},{1,1,1,1}};
+    for (unsigned i=0;i<sizeof bad/sizeof *bad;++i)
+        CHECK(pe_asw_init(&a,&bad[i])==PE_INVALID && !a.initialized);
     c.kp = -1;
     CHECK(pe_asw_init(&a,&c)==PE_INVALID);
     CHECK(pe_asw_fast_step(&a,NULL,&o)==PE_INVALID && o.mode==PE_DISABLED);

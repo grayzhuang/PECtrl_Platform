@@ -13,6 +13,10 @@ static int adc(void)
     CHECK(pe_adc_convert(4095, cal, &value) && value == 255.875f);
     CHECK(!pe_adc_convert(4096, cal, &value) && value == 255.875f);
     CHECK(!pe_adc_convert(0, (PeAdc){4095, 0, NAN}, &value) && value == 255.875f);
+    CHECK(!pe_adc_convert(0,cal,NULL));
+    const PeAdc invalid[]={{0,0,1},{10,11,1},{10,0,0},{10,0,FLT_MAX}};
+    for (unsigned i=0;i<sizeof invalid/sizeof *invalid;++i)
+        CHECK(!pe_adc_convert(2,invalid[i],&value) && value==255.875f);
     return 0;
 }
 
@@ -26,6 +30,8 @@ static int pwm(void)
                            .duty = {{0.125f, 0.375f, 0.875f, 0.25f, 0.5f, 0.75f}}};
     const uint16_t expected[6] = {13, 38, 88, 25, 50, 75};
     uint16_t compare[6] = {0};
+    const PeBridge reversed[2]={{3,0,{0.9f,0.1f}},bridges[1]};
+    CHECK(!pe_pwm_compare(&request,reversed,100,compare) && !compare[0] && !compare[5]);
     CHECK(pe_pwm_compare(&request, bridges, 100, compare));
     CHECK(!memcmp(compare, expected, sizeof expected));
     request.duty.x[0] = 0.5f;

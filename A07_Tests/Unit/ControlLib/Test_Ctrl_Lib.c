@@ -100,6 +100,28 @@ static int diagnostic(void)
     CHECK(!pe_fault_confirm(&s,e,200,200) && s.timer==PE_TIMER_IDLE);
     e.force_trip = true;
     CHECK(!pe_fault_confirm(&s,e,200,200) && s.confirmed && !s.release_ok);
+    CHECK(!pe_fault_high(0,NAN,0).valid && !pe_fault_high(0,1,NAN).valid);
+    CHECK(!pe_fault_window(0,NULL).judge.valid);
+    const PeWindow bad[]={{NAN,1,2,3,false,false},{0,1,2,NAN,false,false},
+                          {1,1,2,3,false,false},{0,1,2,2,false,false}};
+    for (unsigned i=0;i<sizeof bad/sizeof *bad;++i)
+        CHECK(!pe_fault_window(1,&bad[i]).judge.valid);
+    w=(PeWindow){0,1,2,3,false,true};
+    CHECK(!pe_fault_window(0,&w).low && pe_fault_window(3,&w).high);
+    /* 启动两种计时，撤掉相应许可，再给新证据。 */
+    for (int trip=0;trip<=1;++trip) {
+        PeConfirm state={0};
+        PeEvidence e={PE_NEW,1,trip!=0,!trip,true,true,false,false};
+        CHECK(pe_fault_confirm(&state,e,10,10));
+        CHECK(state.timer==(trip?PE_TIMER_ON:PE_TIMER_OFF));
+        e.kind=PE_HOLD; e.detect=!trip; e.recover=trip!=0;
+        CHECK(pe_fault_confirm(&state,e,10,10) && state.timer==PE_TIMER_IDLE);
+        e.kind=PE_NEW; e.tick=11;
+        CHECK(pe_fault_confirm(&state,e,10,10) && state.timer==PE_TIMER_IDLE);
+        CHECK(!state.confirmed && !state.release_ok);
+        e.trip=e.healthy=true;
+        CHECK(!pe_fault_confirm(&state,e,10,10) && !state.release_ok);
+    }
     return 0;
 }
 
@@ -145,6 +167,24 @@ static int signal(void)
     float u, next;
     CHECK(pe_pi_step(2,1,0.5f,-3,3,0.5f,&u,&next) && u==2.5f && next==1);
     CHECK(pe_pi_step(2,1,0.5f,-3,3,next,&u,&next) && u==3 && next==1);
+    const PeRange unit={-1,1};
+    CHECK(!pe_in_range(2,unit) && !pe_limit(0,(PeRange){NAN,1}).valid);
+    CHECK(!pe_limit(0,(PeRange){-1,NAN}).valid);
+    ramp=0;
+    CHECK(!pe_ramp_step(0,unit,1,1,1,NULL).valid);
+    CHECK(!pe_ramp_step(0,(PeRange){1,0},1,1,1,&ramp).valid);
+    CHECK(!pe_ramp_step(0,unit,1,1,0,&ramp).valid && !pe_ramp_step(0,unit,1,-1,1,&ramp).valid);
+    CHECK(!pe_ramp_step(1,unit,FLT_MAX,1,2,&ramp).valid && !ramp);
+    CHECK(pe_ramp_step(2,unit,2,1,1,&ramp).limited && ramp==1);
+    CHECK(pe_ramp_step(0.1f,(PeRange){0,0.1f},1,1,1,&ramp).limited && ramp==0.1f);
+    ramp=-2;
+    CHECK(pe_ramp_step(0,unit,0.1f,1,1,&ramp).value==-1);
+    ramp=0x1.8p+104f;
+    CHECK(!pe_ramp_step(FLT_MAX,(PeRange){0,FLT_MAX},FLT_MAX,1,1,&ramp).valid);
+    CHECK(ramp==0x1.8p+104f && !pe_lpf_step(1,1,NULL).valid);
+    CHECK(!pe_lpf_step(1,1.1f,&f).valid);
+    CHECK(pe_lpf_step(FLT_MAX,1,&f).value==FLT_MAX);
+    CHECK(!pe_lpf_step(-FLT_MAX,0.5f,&f).valid && f.value==FLT_MAX);
     return 0;
 }
 
@@ -380,6 +420,26 @@ static int modulation(void)
         v.x[0]=edge12[i]; v.x[2]=-edge12[i];
         CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==(i==2));
     }
+    /* 比例下溢、限幅与非限幅倒数溢出，失败不发布。 */
+    b[0].duty=(PeRange){0,FLT_MIN};
+    v=(PePhases){{FLT_MAX/2,0,0,0,0,0}};
+    CHECK(!pe_modulate(&v,b,volts,24,&m));
+    const float tiny=nextafterf(0,1);
+    b[0]=standard; volts[0]=tiny;
+    v.x[0]=tiny*2;
+    CHECK(!pe_modulate(&v,b,volts,tiny,&m));
+    v.x[0]=0;
+    CHECK(!pe_modulate(&v,b,volts,tiny,&m));
+
+    /* 极大母线对应次正规倒数。分别检查未限幅及限幅路径的有限输出。 */
+    volts[0]=FLT_MAX;
+    v=(PePhases){{FLT_MAX/4,0,-FLT_MAX/4,0,0,0}};
+    CHECK(pe_modulate(&v,b,volts,24,&m) && !m.limiting && m.scale[0]==1);
+    CHECK(NEAR(m.duty.x[0],0.75f) && NEAR(m.duty.x[2],0.25f));
+    v.x[0]=edge;
+    v.x[2]=-edge;
+    CHECK(pe_modulate(&v,b,volts,24,&m) && m.limiting==1 && m.scale[0]>0);
+    CHECK(NEAR(m.duty.x[0],standard.duty.high) && NEAR(m.duty.x[2],standard.duty.low));
     return 0;
 }
 
@@ -507,6 +567,121 @@ static int current(void)
     return 0;
 }
 
+static int allocation_edges(void)
+{
+    const PeSearch valid={.torque={-3,3},.min_d=-3,.min_factor=0.01f,
+        .count=1,.weakening_start=1,.derate=true};
+    PeSearch s=valid;
+    PeMachine m=machine;
+    PeBridge b[2]={standard,standard};
+    float u[2]={48,48}, factor=7;
+    PePoint p={.estimate=7};
+    CHECK(!pe_search_valid(NULL));
+    const PeHarmonic h={1,1,0};
+    for (int k=0;k<14;++k) {
+        PeSearch invalid=valid;
+        if (k>=9) {
+            invalid.harmonic_count=1;
+            invalid.harmonic_speed=1;
+            invalid.harmonics[0]=h;
+        }
+        switch (k) {
+        case 0: invalid.torque.low=1; break;
+        case 1: invalid.min_d=1; break;
+        case 2: invalid.min_d=-INFINITY; break;
+        case 3: invalid.min_factor=0; break;
+        case 4: invalid.min_factor=INFINITY; break;
+        case 5: invalid.count=0; break;
+        case 6: invalid.weakening_start=0; break;
+        case 7: invalid.weakening_start=2; break;
+        case 8: invalid.count=2; invalid.points[1]=1; break;
+        case 9: invalid.harmonic_speed=0; break;
+        case 10: invalid.harmonic_speed=INFINITY; break;
+        case 11: invalid.harmonics[0].order=0; break;
+        case 12: invalid.harmonics[0].amplitude=INFINITY; break;
+        default: invalid.harmonics[0].phase=NAN; break;
+        }
+        CHECK(!pe_search_valid(&invalid));
+    }
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,NULL));
+    CHECK(!pe_current_command(&m,NULL,b,u,0,0,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,NULL,u,0,0,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,NULL,0,0,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,u,NAN,0,0,NULL,&p));
+    CHECK(!pe_current_command(NULL,&s,b,u,0,0,0,NULL,&p));
+    const PeRange limits[]={{-1,-0.1f},{-1,4},{-1,1}};
+    for (int k=0;k<3;++k)
+        CHECK(!pe_current_command_in_range(&m,&s,limits[k],b,u,0,0,-2,NULL,&p));
+    m.flux=FLT_MAX;
+    CHECK(!PeSearch_Bind(&m,&s,&factor) && factor==7);
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    m.flux=0.0001f;
+    PeDq direct={0,-2};
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,&direct,&p));
+    m=machine;
+    CHECK(!pe_current_command_in_range(&m,&s,limits[2],b,u,0,0,0,&direct,&p));
+    direct.d=-4;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,&direct,&p));
+    s.count=2; s.points[1]=direct.d=-2;
+    m.inductance.x[PE_MQ]=FLT_MAX;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,&direct,&p));
+    m=machine; s=valid;
+    b[1].peak=0;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    b[1].peak=1e19f;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    b[1]=standard; u[1]=1e19f;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    u[1]=48; s.torque.high=FLT_MAX;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,FLT_MAX,NULL,&p) && p.estimate==7);
+
+    /* 电压圆无交点、退化阻抗及仅有反向交点。 */
+    s=valid; b[0].peak=1;
+    CHECK(!pe_current_command(&m,&s,b,u,FLT_MAX,0,1,NULL,&p));
+    CHECK(!pe_current_command(&m,&s,b,u,2000,0,1,NULL,&p));
+    m.resistance=1e-22f;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,1,NULL,&p));
+    m.resistance=1; m.inductance.x[PE_MQ]=0.00001f;
+    CHECK(!pe_current_command(&m,&s,b,u,1000,0,1,NULL,&p));
+    m=machine; s.count=2; s.points[1]=-2;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0.3f,NULL,&p) && !p.derated);
+    s.points[1]=-1;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0.3f,NULL,&p) && p.current.x[PE_MD]==0);
+    s=valid; b[0]=b[1]=(PeBridge){4,0,{0,1}};
+    u[0]=u[1]=1.732050895690918f;
+    m.resistance=1.05f;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,-1.2f,NULL,&p) && p.derated);
+    CHECK(p.current.x[PE_MQ]==-0.9523810148239136f);
+    /* 解析解在端点、相邻浮点数及区间退化时分别复核。 */
+    m.pairs=1; m.flux=1.0f/3; m.inductance.x[PE_MQ]=m.inductance.x[PE_MD];
+    m.resistance=0.359f;
+    const float edge=2.785515546798706f;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,edge,NULL,&p) && p.derated);
+    CHECK(p.current.x[PE_MQ]==nextafterf(edge,0));
+    m.resistance=1.179f; u[0]=u[1]=0.1f;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,1,NULL,&p));
+    s.count=2; s.points[1]=-1;
+    m.resistance=1e-18f; u[0]=u[1]=1e-20f;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0.5f,NULL,&p) && p.derated && !p.current.x[PE_MD]);
+
+    s=valid; m=machine; u[0]=u[1]=48;
+    s.harmonic_count=1; s.harmonics[0]=h; s.harmonic_speed=1;
+    direct=(PeDq){0,1};
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0,&direct,&p) && !p.current.x[PE_DD]);
+    CHECK(!pe_current_command(&m,&s,b,u,2,0,0,NULL,&p));
+    s.min_d=-0.5f;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0,NULL,&p) && p.injection_removed);
+    s.min_d=-3; s.torque.low=0; s.harmonics[0].phase=PE_PI_F/4;
+    CHECK(pe_current_command(&m,&s,b,u,0,0,0,NULL,&p) && p.injection_removed);
+    s.harmonics[0].amplitude=1e22f;
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    s.harmonic_count=2;
+    s.harmonics[0]=s.harmonics[1]=(PeHarmonic){1,FLT_MAX,0};
+    CHECK(!pe_current_command(&m,&s,b,u,0,0,0,NULL,&p));
+    return 0;
+}
 static int allocation(void)
 {
     PeMachine m = machine;
@@ -634,6 +809,7 @@ static int allocation(void)
     CHECK(pe_current_command(&m,&s,b,volts,0,PE_PI_F/4,1.2f,NULL,&p) && NEAR(p.current.x[3],0.2));
     b[1].peak = 2.1f;
     CHECK(pe_current_command(&m,&s,b,volts,0,PE_PI_F/4,1.2f,NULL,&p) && p.injection_removed);
+    CHECK(!allocation_edges());
     return 0;
 }
 

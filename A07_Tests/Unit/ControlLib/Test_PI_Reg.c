@@ -51,6 +51,10 @@ static int bad_inputs(void)
     CHECK(u == 7 && next == 8);
     CHECK(pe_pi_step(1, 1, 1, 2, -2, 0, &u, &next) == 0U && u == 0 && next == 0);
     CHECK(pe_pi_step(2, 1, FLT_MAX, -2, 2, 0, &u, &next) == 0U && u == 0 && next == 0);
+    /* 余量先舍入，再加旧值仍可能溢出。 */
+    u=7; next=8;
+    CHECK(!pe_pi_step(1,0,FLT_MAX,0,FLT_MAX,0x1.8p+104f,&u,&next));
+    CHECK(!u && !next);
     return 0;
 }
 

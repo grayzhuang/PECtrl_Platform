@@ -43,6 +43,17 @@ invalid:
     return PE_INVALID;
 }
 
+void Rte_Rebind(PeDriveRte *r, uint32_t now)
+{
+    const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
+    Mtr_Ctrl_Init(&r->drive, r->drive.instance, &r->active);
+    r->drive.first_cause = cause;
+    r->drive.first_event = event;
+    r->acquired = r->speed_due = false;
+    r->counter = 0;
+    r->start_us = now;
+}
+
 PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
                          bool disabled, bool inhibited)
 {
@@ -56,8 +67,6 @@ PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
     /* 只重算与新机组合的固定点分母。失败前不改活动组。 */
     float first_factor;
     if (!PeSearch_Bind(&machine, &r->active.config.search, &first_factor)) return PE_INVALID;
-    const uint32_t instance = r->drive.instance;
-    const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
     r->active.machine = machine;
     r->active.base.first_factor = first_factor;
     r->active.config.motor = motor;
@@ -67,12 +76,7 @@ PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
     static const PeCalState empty = {0};
     r->cal = empty;
     r->cal.pending = r->active;
-    r->acquired = r->speed_due = false;
-    r->counter = 0;
-    r->start_us = now;
-    Mtr_Ctrl_Init(&r->drive, instance, &r->active);
-    r->drive.first_cause = cause;
-    r->drive.first_event = event;
+    Rte_Rebind(r, now);
     return PE_OK;
 }
 
@@ -187,22 +191,13 @@ static bool frame_valid(const PeDrive *s, const PeDriveInput *in)
     return true;
 }
 
-static void latch_fault(PeDriveRte *r, uint32_t cause, uint32_t event)
-{
-    if (!r->drive.first_cause) {
-        r->drive.first_cause = cause;
-        r->drive.first_event = event;
-    }
-    r->drive.latched |= cause;
-    r->drive.mode = PE_FAILURE;
-    r->drive.edges.low_reset = false;
-    r->pwm.inhibited = true;
-}
-
 void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t event)
 {
     if (!r || !out) return;
-    latch_fault(r, cause, event);
+    r->pwm.inhibited = true;
+    r->drive.edges.low_reset = false;
+    /* 撤权接口只有事件号，沿用原时标。入口早退和出口跳闸都在本次返回前复位。 */
+    CtrlSw_LatchFault(&r->drive, cause, event, r->drive.entered_us);
     out->faults |= r->drive.latched;
     out->mode = PE_FAILURE;
     out->waiting = false;
@@ -285,7 +280,7 @@ static PeStatus admit(PeDriveRte *r, const PeDriveInput *in, const PeWindowState
     if (!r->acquired) {
         const bool complete = path == PE_PATH_ACTIVE ?
             in->bus_mask == 3 && in->position_valid &&
-            in->adc.received == 0xffU && !in->adc.failed && !in->adc.saturated &&
+            !in->adc.failed && !in->adc.saturated &&
             !in->adc.low && !in->adc.high :
             in->present && in->now_us - in->time.position_us < c->period_us &&
             in->now_us - in->time.sample_us[0] < c->period_us &&

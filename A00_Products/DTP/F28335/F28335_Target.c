@@ -34,8 +34,7 @@ PeStatus pe_target_init(PeTarget *t, const PeDriveConfig *config)
     t->rdc = (PeRdcDiag){0};
     t->trip_phases = 0;
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
-    if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ ||
-        (config->period_us * PE_SYSCLK_MHZ) % 2UL) {
+    if (!config || config->period_us > 2UL * UINT16_MAX / PE_SYSCLK_MHZ) {
         pe_drive_init_top(&t->rte, NULL, 1, 0, 1, 0, true);
         return PE_INVALID;
     }
@@ -81,14 +80,8 @@ PeStatus pe_target_adc_configure(PeTarget *t, const PeAdcConfig *config, uint32_
     PeAdcSetup next;
     if (!pe_adc_prepare(config, base+1U, &next)) return PE_INVALID;
     /* 停触发后独占重建，保留控制参数、事件计数和首因。 */
-    const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
-    Mtr_Ctrl_Init(&r->drive, r->drive.instance, &r->active);
-    r->drive.first_cause = cause;
-    r->drive.first_event = event;
+    Rte_Rebind(r, now);
     r->drive.adc_version = next.version;
-    r->counter = 0;
-    r->acquired = r->speed_due = false;
-    r->start_us = now;
     t->adc.active = next;
     t->adc.frame = (PeAdcData){0};
     t->input = (PeDriveInput){0};

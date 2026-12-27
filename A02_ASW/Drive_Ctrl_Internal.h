@@ -6,6 +6,8 @@
 
 /* 仅限已构建的控制组、非零实例和独占状态区。 */
 void Mtr_Ctrl_Init(PeDrive *s, uint32_t instance, const PeDriveParam *p);
+/* ASW 与 RTE 共用。仅在已有故障或锁存时调用，不重建整个实例。 */
+void CtrlSw_LatchFault(PeDrive *s, uint32_t cause, uint32_t event, uint32_t now);
 
 /* 供 RTE 准入或 CtrlSw_Exec 完成入口校验后使用。准入后到交付结束禁止改写本拍快照及活动参数。 */
 typedef enum {
@@ -16,6 +18,7 @@ typedef enum {
 
 PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                            bool speed_due, PeDriveOutput *out, PeMotorPath path);
+void MtrCtrl_Reset(PeMotorCtrlState *s);
 void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                  bool speed_due, float old_rpm, PeDriveOutput *out, PeMotorPath path);
 
