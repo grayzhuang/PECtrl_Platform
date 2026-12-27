@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""按源码区间汇总 PC LLVM 覆盖证据。清单为 {用例名: [程序路径, profdata 路径]}。"""
+"""按源码区间汇总 PC LLVM 覆盖证据。清单为 {用例名: [测试库或工具映像路径, profdata 路径]}。"""
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -35,8 +35,8 @@ def collect(functions):
 
 
 def export(pair):
-    exe, profile = pair
-    raw = subprocess.check_output(["llvm-cov", "export", exe, "-instr-profile=" + str(profile)])
+    image, profile = pair
+    raw = subprocess.check_output(["llvm-cov", "export", image, "-instr-profile=" + str(profile)])
     return collect(json.loads(raw)["data"][0]["functions"])
 
 

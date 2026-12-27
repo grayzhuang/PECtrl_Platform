@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "DTP_Ctrl_Internal.h"
 #include "Flt_Diag.h"
 #include "Flt_Diag_Internal.h"
@@ -813,18 +813,17 @@ static int allocation(void)
     return 0;
 }
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc != 2) return 2;
 #if PE_UNIT_TEST
-    if (!strcmp(argv[1],"phase_coefficients")) return phase_coefficients();
+    if (!strcmp(Case_Name, "phase_coefficients")) return phase_coefficients();
 #endif
-    if (!strcmp(argv[1],"diagnostic")) return diagnostic();
-    if (!strcmp(argv[1],"signal")) return signal();
-    if (!strcmp(argv[1],"transform")) return transform();
-    if (!strcmp(argv[1],"modulation")) return modulation();
-    if (!strcmp(argv[1],"modulation_division")) return modulation_division();
-    if (!strcmp(argv[1],"current")) return current();
-    if (!strcmp(argv[1],"allocation")) return allocation();
+    if (!strcmp(Case_Name, "diagnostic")) return diagnostic();
+    if (!strcmp(Case_Name, "signal")) return signal();
+    if (!strcmp(Case_Name, "transform")) return transform();
+    if (!strcmp(Case_Name, "modulation")) return modulation();
+    if (!strcmp(Case_Name, "modulation_division")) return modulation_division();
+    if (!strcmp(Case_Name, "current")) return current();
+    if (!strcmp(Case_Name, "allocation")) return allocation();
     return 2;
 }

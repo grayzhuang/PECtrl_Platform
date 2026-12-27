@@ -34,7 +34,7 @@ $sim.Model | Format-List
 
 ## PC 与 Simulink 主机
 
-PC 核[根工程](../../../CMakeLists.txt)、[测试登记](../../../A07_Tests/CMakeLists.txt)和生成器缓存。公开回归使用 [TestPc.ps1](../../../A09_Tools/TestPc.ps1)，纯库另用独立目录。模型主机查[子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)及[构建入口](../../../A09_Tools/BuildPeDrive.ps1)，另核快照依赖、参数目录、架构与回放程序。
+PC 核[根工程](../../../CMakeLists.txt)、[测试登记](../../../A07_Tests/CMakeLists.txt)和生成器缓存。`pe_test_program` 的各目标应生成动态库，`pe_demo`、`pe_export_motor` 和 `pe_replay` 仍为命令行工具。公开回归使用 [TestPc.ps1](../../../A09_Tools/TestPc.ps1)，纯库另用独立目录。模型主机查[子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)及[构建入口](../../../A09_Tools/BuildPeDrive.ps1)，另核快照依赖、参数目录、架构与回放程序。
 
 仅要求生成且确有需要时，用环境检查定位的 `cmake.exe` 完整路径作为 `$cmake`，只执行对应的一行。单配置 PC 生成器按 `TestPc.ps1` 补 `-DCMAKE_BUILD_TYPE=Release`。检查退出码，再重跑对应的只读检查。
 

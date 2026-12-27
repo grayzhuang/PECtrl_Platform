@@ -7,6 +7,10 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Framework"))
+from case_catalog import catalog, execute
 
 
 def replay_args(name):
@@ -107,27 +111,27 @@ def run(folder, profiles=None, replay=None):
 def profiles_for_build(build, directory, replay):
     """单配置构建中给每个 CTest 及命令行用例分配独立的 LLVM 记录。"""
     directory.mkdir(parents=True)
-    data = subprocess.check_output(["ctest", "--test-dir", build, "-N", "--show-only=json-v1"])
-    tests = json.loads(data)["tests"]
-    assert tests, "构建目录没有 CTest 用例"
+    _, _, tests = catalog(build)
 
-    def execute(test):
-        name, cmd = test["name"], test["command"]
-        env = dict(os.environ, LLVM_PROFILE_FILE=str(directory / (name + ".profraw")))
-        result = subprocess.run(cmd, env=env, timeout=40, capture_output=True)
-        if result.returncode != (2 if name == "unknown_motor" else 0):
-            raise RuntimeError((name, result.returncode, result.stderr[:300]))
-        return name, cmd[0]
+    def measure(case):
+        raw = directory / (case.name + ".profraw")
+        result = execute(case, directory / "cases" / case.name, raw)
+        if result["status"] != "PASS":
+            raise RuntimeError((case.name, result, directory / "cases" / case.name / "stderr.log"))
+        # Python 负责启动。LLVM 读取实际写出该条记录的 C 模块或工具映像。
+        return case.name, str(case.image)
 
     def merge(item):
         key, exe = item
         raw = directory / (key + ".profraw")
+        if not raw.is_file() or not raw.stat().st_size:
+            raise RuntimeError(f"{key} 缺少本轮 LLVM 原始记录 {raw}")
         output = raw.with_suffix(".profdata")
         subprocess.run(["llvm-profdata", "merge", "-sparse", raw, "-o", output], check=True)
         return key, [exe, str(output)]
 
     with ThreadPoolExecutor(max_workers=5) as pool:
-        programs = dict(pool.map(execute, tests))
+        programs = dict(pool.map(measure, tests))
         tools = run(build, directory, replay)
         assert not programs.keys() & tools.keys()
         programs.update(tools)

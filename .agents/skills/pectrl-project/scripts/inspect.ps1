@@ -77,11 +77,15 @@ if ($Target -eq 'CCS') {
     # 仅提取本平台显式声明的源文件和目标依赖，不执行 CMake。
     $sources = @{}
     $edges = @{}
+    $testModules = @{}
     foreach ($list in $lists) {
         $text = (Get-Content -Raw -LiteralPath $list) -replace '(?m)#.*$', ''
         foreach ($item in [regex]::Matches($text,'(?is)\b(add_library|add_executable|pe_test_program|target_link_libraries|add_custom_target)\s*\(\s*(\w+)\s+([^)]*)\)')) {
             $kind,$owner,$body = $item.Groups[1..3].Value
             $tokens = @($body.Trim() -split '\s+' -replace '"','')
+            if ($kind -eq 'pe_test_program') {
+                $testModules[$owner] = [IO.Path]::GetFileNameWithoutExtension($tokens[0])
+            }
             if ($kind -in 'target_link_libraries','add_custom_target') {
                 $edges[$owner] = @($edges[$owner]) + @($tokens -match '^pe_\w+$')
                 continue
@@ -104,6 +108,8 @@ if ($Target -eq 'CCS') {
         }
     } else {
         $targets = @($sources.Keys)
+        $details.TestModules = $testModules
+        if (!$testModules.Count) { $issues += '未找到 PC 测试模块' }
         foreach ($needed in 'pe_control','pe_replay','pe_export_motor','pe_demo') {
             if ($needed -notin $targets) { $issues += "PC 工程缺少目标 $needed" }
         }
@@ -143,10 +149,14 @@ if ($Target -eq 'CCS') {
                 if ($owner -eq 'pe_interface') { continue }
                 $base = $out
                 if ($hostBuild -and $owner -ne 'pe_sim_host') { $base = "$out/platform" }
-                if (!$hostBuild -and $owner -match '^(test_|pe_tests$)') { $base = "$out/A07_Tests" }
+                if ($testModules.ContainsKey($owner)) { $base = "$out/A07_Tests" }
                 $file = "$base/$owner.vcxproj"
                 if (!(Test-Path -LiteralPath $file -PathType Leaf)) { $pending += "待生成 $owner"; continue }
                 $xml = [xml](Get-Content -Raw -LiteralPath $file)
+                if ($testModules.ContainsKey($owner)) {
+                    $kinds = @($xml.SelectNodes("//*[local-name()='ConfigurationType']") | ForEach-Object { $_.InnerText })
+                    if (!$kinds -or ($kinds -ne 'DynamicLibrary')) { $pending += "待生成测试动态库 $owner" }
+                }
                 $generated = @(foreach ($entry in $xml.SelectNodes("//*[local-name()='ClCompile' and @Include]")) {
                     $full = [IO.Path]::GetFullPath($entry.Include,$base)
                     [IO.Path]::GetRelativePath($root,$full).Replace('\','/')

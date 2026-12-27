@@ -1,6 +1,6 @@
 ---
 name: pectrl-build
-description: 编译、链接或检查 PECtrl_Platform 的 PC 程序、CTest 回归、Simulink 主机依赖、TI C28x 对象、F28335 离线链接探针与 CCS RAM 映像。适合增量构建、按标签测试、核对旧产物和追踪 CCS 构建任务。只查能否编译或生成工程时用 pectrl-project，配置开发环境用 pectrl-env。
+description: 编译、链接或检查 PECtrl_Platform 的 PC 程序、pytest 与 CTest 回归、Simulink 主机依赖、TI C28x 对象、F28335 离线链接探针与 CCS RAM 映像。适合增量构建、按标签测试、核对旧产物和追踪 CCS 构建任务。只查能否编译或生成工程时用 pectrl-project，配置开发环境用 pectrl-env。
 ---
 
 # PECtrl 编译与链接
@@ -22,7 +22,7 @@ description: 编译、链接或检查 PECtrl_Platform 的 PC 程序、CTest 回�
 
 状态变更用[严格审核](../../../A08_Doc/Architecture.md#主机状态审核)。同版全量已完成比对可单跑 `python -B -X utf8 A07_Tests/Integration/Drive/Test_StateAudit.py` 补反例。跳过依赖、标签回归或待审差异均不能计通过。
 
-专用配置另查该目录的 `CMakeCache.txt`、库与用例的编译定义、链接依赖及 `Testing/Temporary/LastTest.log`。同名用例可能仅部分配置编入观察断言。`Regression -Mode check` 只看默认目录。
+专用配置另查该目录的 `CMakeCache.txt`、库与用例的编译定义、链接依赖及本轮 `summary.json` 和 `junit.xml`。直接使用 CTest 时查 `Testing/Temporary/LastTest.log`。同名用例可能仅部分配置编入观察断言。`Regression -Mode check` 只看默认目录。
 
 ## PC、Simulink 与 C28x
 
@@ -42,8 +42,8 @@ $build = './.agents/skills/pectrl-build/scripts/build.ps1'
 
 | 目标 | 入口与核验 |
 |---|---|
-| `PC` | [根 CMake](../../../CMakeLists.txt) 的 Release 程序，显式关闭两开关。不执行 CTest、自检或导出。 |
-| `Regression` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 运行 0/0 配置。标签区分大小写，逗号取交集。核对 CTest 日志，零匹配失败。全量才运行自检和波形校验。 |
+| `PC` | [根 CMake](../../../CMakeLists.txt) 的 Release 工具和测试模块，显式关闭两开关。不执行测试、自检或导出。 |
+| `Regression` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 运行 0/0 配置。pytest 读取 CTest 清单，按用例启动新进程。标签区分大小写，逗号取交集，零匹配失败。核对 `Build/pc/TestResult.json` 及本轮目录，区分部分与全量。全量才运行自检和波形校验。 |
 | `Simulink` | [主机构建](../../../A09_Tools/BuildPeDrive.ps1) 核对库、回放、导出器与快照。实际构建与本轮导出逐字符比对，旧产物按[模型检查](../pectrl-project/scripts/harness.ps1)核身份。 |
 | `C28x` | [离线入口](../../../A09_Tools/TestC28x.ps1) 按选定编译器与源清单检查对象，忽略旧探针。 |
 | `Probe` | 额外传入已核实的 SDK。核[探针](../../../A07_Tests/Target/F28335/Test_DTP_Link.c)对象、链接脚本、库、OUT 和 MAP。缺启动与 ISR，不能用作 RAM 验收。 |

@@ -44,6 +44,7 @@ compile_commands.json
 !/A00_Products/DTP/F28335/CCS/.settings/org.eclipse.core.resources.prefs
 /A00_Products/DTP/F28335/CCS/RAM/
 __pycache__/
+.pytest_cache/
 *.pyc
 *.log
 

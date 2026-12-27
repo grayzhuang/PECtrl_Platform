@@ -15,7 +15,7 @@
 | `A04_Interface` | 定义快照、输出和板级接口 | 明确单位、有效性和时序约定 |
 | `A05_RTE` | 协调一次读取、计算和写入 | 外部调度器决定何时调用 |
 | `A06_Simulation` | 提供 PC 被控对象、Simulink 导入和波形工具 | 可独立更换对象 |
-| `A07_Tests` | 单元测试、集成测试及共用测试数据 | PC 用例由 CTest 调度，目标链接探针单独构建 |
+| `A07_Tests` | 单元测试、集成测试及共用测试数据 | PC 用例由 CTest 登记，pytest 逐例启动进程，目标链接探针单独构建 |
 | `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象并核验 CCS 链接结果 | 独立编译脚本由调用者提供工具路径，原生工程使用 CCS 变量 |
 
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/Sim_PWM_ISR.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/PC_PWM_ISR.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/F28335_Target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `pe_target_io_step` 继续执行禁用命令与强制低检查。[Rte_Execute](../A05_RTE/Drive_RTE.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
@@ -39,10 +39,15 @@
 
 ## 测试组织
 
-[CTest 清单](../A07_Tests/CMakeLists.txt)按调用边界组织源码，同一个用例只注册一次。只有 `PE_BUILD_PC` 和 `BUILD_TESTING` 同时开启时才进入该目录。
+[CTest 清单](../A07_Tests/CMakeLists.txt)按调用边界组织源码，同一个用例只注册一次。只有 `PE_BUILD_PC` 和 `BUILD_TESTING` 同时开启时才进入该目录。关闭测试时，控制库与 Simulink 主机库无需测试解释器。
+
+每个 PC 测试目标编成一个动态库。默认入口读取 CTest 的 JSON 清单，每条 C 测试登记启动一个新的 [Python 子进程](../A07_Tests/Framework/case_runner.py)。子进程只加载该项对应的测试库，核对只读的 `Test_Profile`，再调用一次 [Test_Case_Step](../A07_Tests/Common/Test_Intf.h)。选择串使用清单中的参数，省略时用登记名。C 返回 0 表示通过，1 表示断言失败，2 表示未知选择。崩溃、超时、加载或配置错误及漏跑分别记录，均不能放行。
+
+进程退出后，静态状态、模拟寄存器和加载的模块随之释放。pytest 为每项分配独立的工作目录、临时目录和日志。同一登记内保留连续多拍、组合断言和多实例比较。`pe_demo`、`pe_export_motor`、`pe_replay` 保留原有命令行接口。工具退出码按各自的判据检查，`unknown_motor` 在默认回归中须返回 2。
 
 | 目录 | 职责 |
 |---|---|
+| `Framework/` | 从 CTest 读取用例和标签，逐项执行并归档结果。C 测试内保留激励和独立判据。 |
 | `Unit/` | 分别验证 ControlLib 算法、ASW 适配器、BSW 的 ADC 换算与 PWM 比较值服务。 |
 | `Integration/` | RTE 检查状态与实例隔离，Drive 检查整机，ISR 检查调度和回放，BSW 检查 F28335 驱动。配置导出器和闭环示例直接复用产品程序。 |
 | `Common/`、`Vectors/` | 共享断言和固定输入。相序映射和启动校零使用各自的原始码向量，预期值由测试独立给出。 |

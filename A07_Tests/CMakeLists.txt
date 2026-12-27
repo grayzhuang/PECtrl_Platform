@@ -1,20 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
-# 只从启用了 PE_BUILD_PC 和 BUILD_TESTING 的顶层工程进入。
-# 保持既有 PC 可执行文件的输出目录。测试头和外设替身均为目标私有依赖。
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+# 仅在 PC 测试中装配。被测库保持原编译开关，测试头与替身仅对各自目标可见。
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+set(pe_runner "${CMAKE_CURRENT_SOURCE_DIR}/Framework/case_runner.py")
+set(pe_profile "$<BOOL:${PE_UNIT_TEST}>$<BOOL:${PE_INTEGRATION_TEST}>")
+if(UNIX)
+    # 静态库也会链接到测试模块中。
+    set_target_properties(pe_control pe_asw pe_rte pe_dtp_config pe_services pe_drive
+        pe_drive_rte pe_drive_pc pe_board_pc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
-function(pe_test_program target)
-    add_executable(${target} ${ARGN})
+function(pe_test_program target source)
+    get_filename_component(module "${source}" NAME_WE)
+    add_library(${target} MODULE "${source}" ${ARGN})
     target_include_directories(${target} PRIVATE Common)
+    target_compile_definitions(${target} PRIVATE PE_TEST_PROFILE="${pe_profile}")
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME "${module}" PREFIX "" C_VISIBILITY_PRESET hidden
+        LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(${target} PRIVATE "LINKER:--exclude-libs,ALL")
+    endif()
 endfunction()
 
-# 每项只注册一次。层级互斥，测试对象和故障注入可以叠加。
-function(pe_case name level labels)
+# CTest 与 pytest 共用生成后的命令、标签和选择项。三个 PC 工具继续独立构建。
+function(pe_case name level labels target)
     if(NOT level MATCHES "^(Unit|Integration)$")
         message(FATAL_ERROR "${name} 的测试层级无效: ${level}")
     endif()
-    add_test(NAME ${name} COMMAND ${ARGN})
-    set_tests_properties(${name} PROPERTIES LABELS "Regression;${level};${labels}")
+    get_target_property(kind ${target} TYPE)
+    if(kind STREQUAL "MODULE_LIBRARY")
+        set(selector "${name}")
+        if(ARGC GREATER 4)
+            set(selector "${ARGV4}")
+        endif()
+        add_test(NAME ${name} COMMAND "${Python3_EXECUTABLE}" -I -B "${pe_runner}"
+                 "$<TARGET_FILE:${target}>" "${selector}" "${pe_profile}")
+    else()
+        add_test(NAME ${name} COMMAND ${target} ${ARGN})
+    endif()
+    set_tests_properties(${name} PROPERTIES LABELS "Regression;${level};${labels}" TIMEOUT 40)
 endfunction()
 
 # 主机导出器的异常路径。只有拒绝未知电机编号才通过。
@@ -54,7 +79,7 @@ pe_case(pwm_isr         Integration "ISR;RTE;F28335;FaultInjection" test_isr)
 pe_case(host_inputs     Integration "ISR;ADC;Config;FaultInjection" test_isr host)
 pe_case(pwm_raw_startup Integration "ISR;RTE;BSW;F28335"            test_isr raw)
 
-# 只有这个程序用寄存器替身编译真实的 F28335 驱动。
+# 只有这个测试库用寄存器替身编译真实的 F28335 驱动。
 pe_test_program(test_f28335 Integration/BSW/Test_F28335_Drv.c
     ../A01_BSW/Drivers/F28335/F28335_Drv.c)
 target_include_directories(test_f28335 PRIVATE Mock/F28335 Vectors)

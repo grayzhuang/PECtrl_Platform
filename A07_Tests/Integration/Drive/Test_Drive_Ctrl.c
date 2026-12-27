@@ -3,7 +3,7 @@
 #if PE_INTEGRATION_TEST
 #include "Drive_Ctrl_Internal.h"
 #endif
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "StateZero.h"
 #include <float.h>
 
@@ -2121,25 +2121,24 @@ static int regulator_reset(void)
     return 0;
 }
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc!=2) return 2;
-    if (!strcmp(argv[1],"bus_protection")) return bus_protection();
-    if (!strcmp(argv[1],"trace")) return trace();
-    if (!strcmp(argv[1],"timing")) return timing();
-    if (!strcmp(argv[1],"motion_division")) return motion_division();
-    if (!strcmp(argv[1],"pwm_permission")) return pwm_permission();
-    if (!strcmp(argv[1],"admission")) return admission() || regulator_reset();
-    if (!strcmp(argv[1],"commands")) return commands();
-    if (!strcmp(argv[1],"electrical")) return electrical();
-    if (!strcmp(argv[1],"speed")) return speed();
-    if (!strcmp(argv[1],"bootstrap")) return bootstrap();
-    if (!strcmp(argv[1],"calibration")) return calibration();
-    if (!strcmp(argv[1],"snapshot")) return snapshot();
-    if (!strcmp(argv[1],"isolation")) return isolation();
-    if (!strcmp(argv[1],"qualification")) return qualification();
-    if (!strcmp(argv[1],"publication")) return publication();
-    if (!strcmp(argv[1],"rate_update")) return rate_update();
-    if (!strcmp(argv[1],"dynamic_limits")) return dynamic_limits();
+    if (!strcmp(Case_Name, "bus_protection")) return bus_protection();
+    if (!strcmp(Case_Name, "trace")) return trace();
+    if (!strcmp(Case_Name, "timing")) return timing();
+    if (!strcmp(Case_Name, "motion_division")) return motion_division();
+    if (!strcmp(Case_Name, "pwm_permission")) return pwm_permission();
+    if (!strcmp(Case_Name, "admission")) return admission() || regulator_reset();
+    if (!strcmp(Case_Name, "commands")) return commands();
+    if (!strcmp(Case_Name, "electrical")) return electrical();
+    if (!strcmp(Case_Name, "speed")) return speed();
+    if (!strcmp(Case_Name, "bootstrap")) return bootstrap();
+    if (!strcmp(Case_Name, "calibration")) return calibration();
+    if (!strcmp(Case_Name, "snapshot")) return snapshot();
+    if (!strcmp(Case_Name, "isolation")) return isolation();
+    if (!strcmp(Case_Name, "qualification")) return qualification();
+    if (!strcmp(Case_Name, "publication")) return publication();
+    if (!strcmp(Case_Name, "rate_update")) return rate_update();
+    if (!strcmp(Case_Name, "dynamic_limits")) return dynamic_limits();
     return 2;
 }

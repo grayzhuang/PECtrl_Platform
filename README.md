@@ -6,7 +6,7 @@
 
 ## 第一次运行
 
-准备 CMake 3.20 或更高版本、C 编译器和 PowerShell 7。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。
+准备 CMake 3.20 或更高版本、C 编译器、PowerShell 7 和与测试库位数一致的 Python 3.9+。默认入口需要 pytest。用 Conda 时可执行 `conda create -n pectrl -c conda-forge python=3.12 pytest`。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。
 
 工作区列出公开平台和可选的 `Private/` 两个根目录，默认测试任务固定从公开平台运行。仅使用公开平台时，可直接打开仓库根目录并运行下方命令。
 
@@ -14,7 +14,9 @@
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 ```
 
-脚本在 `Build/pc` 下构建示例，执行 CTest 并导出两份 CSV。PC 编译与回归直接使用 C 参数库，不生成或检查电机参数快照。Simulink 主机构建会自动导出并核验[电机快照](A08_Doc/DualThreePhase.md#选参与标定)。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
+`-PythonExe` 可指定解释器路径。省略时依次使用 `PE_TEST_PYTHON`、本机 Conda 已登记的 `pectrl` 环境和 PATH 中的 `python`。也可先运行 `conda activate pectrl`，供后面的命令行示例使用。
+
+脚本在 `Build/pc` 下构建示例和测试动态库，由 pytest 按 CTest 清单逐例启动独立进程。全量通过后执行闭环自检并导出两份 CSV。PC 编译与回归直接使用 C 参数库，不生成或检查电机参数快照。Simulink 主机构建会自动导出并核验[电机快照](A08_Doc/DualThreePhase.md#选参与标定)。Windows 下可直接使用 Visual Studio 2022 的 C++ 桌面开发工具及 CMake 组件。
 
 | 示例 | 给定 | 控制周期 | 时长 | 波形 |
 |---|---:|---:|---:|---|
@@ -31,13 +33,21 @@ pwsh -NoProfile -File ./A09_Tools/TestPc.ps1
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label Unit
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'Unit,BSW'
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'BSW,FaultInjection'
+pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Case 'pi,invalid'
 ```
 
-多个标签取交集，区分大小写。指定标签时只运行匹配的 CTest，未匹配任何用例会报错。需要闭环自检和两份 CSV 时，运行不带参数的脚本。目录职责见[测试组织](A08_Doc/Architecture.md#测试组织)。
+多个标签取交集，`-Case` 接受一个或多个完整登记名，大小写均须匹配。筛选为空或指定名称未全部命中时失败。筛选运行不更新两份 CSV。每轮结果位于 `Build/TestResults/<本轮目录>/`，包含 `summary.json`、`junit.xml` 和 `cases/<用例名>/` 的输出与错误日志。脚本在 `Build/pc/TestResult.json` 保留最近一轮的状态。目录职责见[测试组织](A08_Doc/Architecture.md#测试组织)。
+
+已有构建时可单独运行 pytest。`--pe-profile` 的两位依次表示单元和集成开关。`--pe-case` 可以重复，`--pe-label` 按交集筛选。单独验证调度器时，在默认构建后运行第二条命令。
+
+```sh
+python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/pc --pe-profile 00 --pe-case pi
+python -B -m pytest -q A07_Tests/Framework/test_framework.py
+```
 
 ### 直接使用 CMake
 
-若 CMake 和 CTest 已在命令搜索路径中，以下命令依次构建工程、列出可选标签并运行全量测试。此方式不导出 CSV。
+若 CMake 和 CTest 已在命令搜索路径中，以下命令依次构建工程、列出可选标签并运行全量测试。此方式复用相同的 Python 子进程入口，只需标准库。直接调用 CTest 不生成 pytest 报告或 CSV。切换解释器时在配置命令上指定 `-DPython3_EXECUTABLE=<解释器完整路径>`。
 
 ```sh
 cmake -S . -B Build/pc
@@ -48,38 +58,43 @@ ctest --test-dir Build/pc -C Release --no-tests=error --output-on-failure
 
 ### 专用测试配置
 
-`TestPc.ps1` 固定关闭两个测试开关，`-Label` 只筛选用例。需要观察内部量时，在独立的构建目录中分别开启单元测试入口或集成观察点。以下命令适用于上面的 CMake 环境。
+`TestPc.ps1` 固定关闭两个测试开关，`-Label` 和 `-Case` 只筛选用例。需要观察内部量时，在独立的构建目录中分别开启单元测试入口或集成观察点。以下命令适用于上面的 CMake 环境。
 
 ```sh
 cmake -S . -B Build/ut -DPE_UNIT_TEST=ON -DPE_INTEGRATION_TEST=OFF
 cmake --build Build/ut --config Release
-ctest --test-dir Build/ut -C Release --output-on-failure
+python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut --pe-profile 10
 
 cmake -S . -B Build/it -DPE_UNIT_TEST=OFF -DPE_INTEGRATION_TEST=ON
 cmake --build Build/it --config Release
-ctest --test-dir Build/it -C Release --output-on-failure
+python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/it --pe-profile 01
+
+cmake -S . -B Build/ut_it -DPE_UNIT_TEST=ON -DPE_INTEGRATION_TEST=ON
+cmake --build Build/ut_it --config Release
+python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut_it --pe-profile 11
 ```
 
-三种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。入口和观察时点见[测试组织](A08_Doc/Architecture.md#测试组织)。
+四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。入口和观察时点见[测试组织](A08_Doc/Architecture.md#测试组织)。
 
 ### PC 工具与分支覆盖
 
 [工具回归](A07_Tests/Integration/ISR/Test_PC_Tools.py)检查示例、参数导出和回放命令的输入、输出及退出码。可单独运行 `python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/pc/Release`，单配置构建传入实际包含可执行文件的目录。使用 Python 3.9 或更新版本并启用断言。
 
-需要分支记录时，在 VS x64 开发环境中使用同一版本的 clang-cl、llvm-profdata 和 llvm-cov，并确保 CMake、CTest 和 Ninja 可用。以下示例将两种测试开关同时启用。`$records` 指向一轮 `TestPeDrive` 输出目录，包含 31 对原始输入和参考输出。省略 `--replay $records` 可仅运行 CTest 和工具用例。每轮使用新的记录目录。
+需要分支记录时，在 VS x64 开发环境中使用同一版本的 clang-cl、llvm-profdata 和 llvm-cov，并确保 CMake、CTest 和 Ninja 可用。以下示例将两种测试开关同时启用。`$records` 指向一轮 `TestPeDrive` 输出目录，包含 31 对原始输入和参考输出。省略 `--replay $records` 可仅运行登记用例和工具用例。每轮使用新的记录目录。
 
 ```powershell
 $rt = Join-Path (clang-cl /clang:-print-resource-dir) 'lib/windows'
 cmake -S . -B Build/llvm -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Debug -DPE_BUILD_PC=ON -DBUILD_TESTING=ON -DPE_UNIT_TEST=ON -DPE_INTEGRATION_TEST=ON `
   '-DCMAKE_C_FLAGS=/clang:-fprofile-instr-generate /clang:-fcoverage-mapping /utf-8' `
-  "-DCMAKE_EXE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib"
+  "-DCMAKE_EXE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib" `
+  "-DCMAKE_MODULE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib"
 cmake --build Build/llvm
 $run = 'Build/coverage-' + (Get-Date -Format yyyyMMdd-HHmmss)
 python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/llvm --profiles $run --replay $records
 python A09_Tools/BranchCoverage.py "$run/manifest.json" "$run/report"
 ```
 
-[统计脚本](A09_Tools/BranchCoverage.py)按工程相对路径、函数、条件起止行列和真假方向合并计数。相同头文件的副本累加，同起点但不同终点的条件分开。分母为这些 PC 映像中可映射的工程分支，排除测试源码和宏展开记录，保留未执行方向。`summary.json` 给出总量，`branches.json` 列出缺口，`bycase.json` 给出用例与计数。复算时保留清单对应的原始可执行文件与源码。
+[统计脚本](A09_Tools/BranchCoverage.py)按工程相对路径、函数、条件起止行列和真假方向合并计数。相同头文件的副本累加，同起点但不同终点的条件分开。分母为这些 PC 映像中可映射的工程分支，排除测试源码和宏展开记录，保留未执行方向。`summary.json` 给出总量，`branches.json` 列出缺口，`bycase.json` 给出用例与计数。复算时保留清单对应的测试动态库、工具映像和源码。
 
 `uncovered.csv` 是每次统计重新生成的待审清单，按源码区间和方向与 JSON 对照。另存归因和证据，区分用例遗漏、上游保证、冗余嫌疑、目标限定及未决。无法命中不直接证明冗余。保留原始分母，不为消除缺口增加正式入口。
 

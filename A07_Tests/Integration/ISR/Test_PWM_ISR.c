@@ -5,7 +5,7 @@
 #endif
 #include "PC_PWM_ISR.h"
 #include <float.h>
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "F28335_ADC_Vectors.h"
 
 typedef struct {
@@ -288,10 +288,11 @@ static int host_inputs(void)
 }
 
 /* 交错推进两个实例。带观测的模型入口和不采集诊断的连续 C 服务逐拍比较。 */
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc==2 && !strcmp(argv[1],"raw")) return raw_startup();
-    if (argc==2 && !strcmp(argv[1],"host")) return host_inputs();
+    if (!strcmp(Case_Name, "raw")) return raw_startup();
+    if (!strcmp(Case_Name, "host")) return host_inputs();
+    if (strcmp(Case_Name, "pwm_isr") != 0) return 2;
     float last[2][4]={{0}};
     uint8_t history[2][PE_ISR_STATE] = {{0}};
     PeTarget ref[2];

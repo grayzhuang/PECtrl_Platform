@@ -2,7 +2,7 @@
 #include "DSP28x_Project.h"
 #include "F28335_Target.h"
 #include "Drive_PC.h"
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "F28335_ADC_Vectors.h"
 #include <float.h>
 
@@ -1052,27 +1052,25 @@ int IT_board_check(PeTarget *t, const volatile uint32_t *idle, void (*background
 }
 #endif
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc == 2) {
 #if PE_INTEGRATION_TEST
-        if (!strcmp(argv[1], "board") || !strcmp(argv[1], "clock_conflict")) {
-            clock_conflict=!strcmp(argv[1], "clock_conflict");
-            return IT_board_start();
-        }
-#endif
-        if (!strcmp(argv[1], "adc_sources")) return adc_sources();
-        if (!strcmp(argv[1], "adc_switch")) return adc_switch();
-        if (!strcmp(argv[1], "adc_evidence")) return adc_evidence();
-        if (!strcmp(argv[1], "adc_concurrent")) return adc_concurrent();
-        if (!strcmp(argv[1], "acquisition")) return acquisition();
-        if (!strcmp(argv[1], "overlap")) return overlap();
-        if (!strcmp(argv[1], "resolver")) return resolver();
-        if (!strcmp(argv[1], "rdc_faults")) return rdc_faults();
-        if (!strcmp(argv[1], "zero")) return zero();
-        if (!strcmp(argv[1], "zero_fail")) return zero_fail();
-        if (!strcmp(argv[1], "pwm")) return pwm();
-        if (!strcmp(argv[1], "trips")) return trips();
+    if (!strcmp(Case_Name, "board") || !strcmp(Case_Name, "clock_conflict")) {
+        clock_conflict=!strcmp(Case_Name, "clock_conflict");
+        return IT_board_start();
     }
-    return 1;
+#endif
+    if (!strcmp(Case_Name, "adc_sources")) return adc_sources();
+    if (!strcmp(Case_Name, "adc_switch")) return adc_switch();
+    if (!strcmp(Case_Name, "adc_evidence")) return adc_evidence();
+    if (!strcmp(Case_Name, "adc_concurrent")) return adc_concurrent();
+    if (!strcmp(Case_Name, "acquisition")) return acquisition();
+    if (!strcmp(Case_Name, "overlap")) return overlap();
+    if (!strcmp(Case_Name, "resolver")) return resolver();
+    if (!strcmp(Case_Name, "rdc_faults")) return rdc_faults();
+    if (!strcmp(Case_Name, "zero")) return zero();
+    if (!strcmp(Case_Name, "zero_fail")) return zero_fail();
+    if (!strcmp(Case_Name, "pwm")) return pwm();
+    if (!strcmp(Case_Name, "trips")) return trips();
+    return 2;
 }

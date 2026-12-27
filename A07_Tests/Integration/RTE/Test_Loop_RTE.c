@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "PC_BSP.h"
 #include "Loop_RTE.h"
 
@@ -66,10 +66,9 @@ static int two_channels(void)
     return 0;
 }
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc != 2) return 2;
-    if (strcmp(argv[1], "lifecycle") == 0) return lifecycle();
-    if (strcmp(argv[1], "independent") == 0) return two_channels();
+    if (strcmp(Case_Name, "lifecycle") == 0) return lifecycle();
+    if (strcmp(Case_Name, "independent") == 0) return two_channels();
     return 2;
 }

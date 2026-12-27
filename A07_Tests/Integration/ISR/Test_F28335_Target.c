@@ -3,7 +3,7 @@
 #include "F28335_Target.h"
 #include "Drive_PC.h"
 #include "BSW_Service_Internal.h"
-#include "Test_Common.h"
+#include "Test_Intf.h"
 
 static const float test_bus[2] = {48,48};
 
@@ -211,8 +211,9 @@ static int dispatch(void)
     return 0;
 }
 
-int main(void)
+int Test_Case_Step(const char *Case_Name)
 {
+    if (strcmp(Case_Name, "f28335_dispatch") != 0) return 2;
     CHECK(!clock_limits());
     CHECK(!pwm_periods());
     CHECK(!wait_and_trip());

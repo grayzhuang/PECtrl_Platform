@@ -20,8 +20,8 @@ description: 检查、初始化或修复 PECtrl_Platform 的 PC、MATLAB/Simulin
 
 | 目标 | 操作与判断 |
 |---|---|
-| PC | 对照 [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 检查 CMake ≥ 3.20、同目录 CTest 和可用的 C 编译器。PATH 无 CMake 时按脚本用 VS Installer 的 `vswhere.exe` 查找。已有 `Build/pc/CMakeCache.txt` 时核对源目录、生成器和工具路径。只在当前调用中补足已确认的工具路径。 |
-| 主机状态审核 | 仅对此任务核对 [Python 和 Clang](../../../A08_Doc/Architecture.md#主机状态审核)。普通只读查源无需安装这组依赖。 |
+| PC | 对照 [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 检查 CMake ≥ 3.20、同目录 CTest、可用的 C 编译器、与测试库位数一致的 Python 3.9+。默认回归还需 pytest。按 `-PythonExe`、`PE_TEST_PYTHON`、已登记的 Conda `pectrl` 环境和 PATH 的顺序核对实际解释器。PATH 无 CMake 时按脚本用 VS Installer 的 `vswhere.exe` 查找。已有 `Build/pc/CMakeCache.txt` 时核对源目录、生成器和工具路径。只在当前调用中补足已确认的工具路径。 |
+| 主机状态审核 | 在 PC 回归基础上核对 [Python 和 Clang](../../../A08_Doc/Architecture.md#主机状态审核)。普通只读查源无需安装这组依赖。 |
 | Simulink | 按[当前主机基线](../../../README.md#双三相闭环仿真)核产品和 MEX 编译器，另核[主机构建](../../../A09_Tools/BuildPeDrive.ps1)。 |
 | C28x 离线 | 按下文选择和核验 [TestC28x.ps1](../../../A09_Tools/TestC28x.ps1) 的编译器。仅链接探针时再检查运行库和显式的 `-C2000WareRoot`。离线检查无需启动 IDE。 |
 | CCS | 按下文分别检查安装、工作区、原生工程和路径变量。仅配置 CCS 时不加载 MATLAB，不写 C28x 离线变量。 |

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "PI_Reg.h"
 #include "PI_Reg_Internal.h"
 #include <float.h>
@@ -58,10 +58,9 @@ static int bad_inputs(void)
     return 0;
 }
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc != 2) return 2;
-    if (strcmp(argv[1], "pi") == 0) return pi_limits();
-    if (strcmp(argv[1], "invalid") == 0) return bad_inputs();
+    if (strcmp(Case_Name, "pi") == 0) return pi_limits();
+    if (strcmp(Case_Name, "invalid") == 0) return bad_inputs();
     return 2;
 }

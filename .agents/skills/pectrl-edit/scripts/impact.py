@@ -313,12 +313,12 @@ def check_tests(files, bodies, result, review):
         if not re.search(rf"pe_test_program\(\s*{program}\s+{source}\s*\)", cmake):
             review.append(f"{CMAKE} 未找到 {program} 的测试源 {file}")
         text = files.get(file, "")
-        start, end = bodies.get((file, "main"), (0, 0))
-        main = IGNORED.sub(lambda m: mask(m) if m[0].startswith("/") else m[0], text[start:end])
-        compare = rf'strcmp\s*\(\s*argv\s*\[\s*1\s*\]\s*,\s*"{case}"\s*\)'
+        start, end = bodies.get((file, "Test_Case_Step"), (0, 0))
+        dispatch = IGNORED.sub(lambda m: mask(m) if m[0].startswith("/") else m[0], text[start:end])
+        compare = rf'strcmp\s*\(\s*Case_Name\s*,\s*"{case}"\s*\)'
         condition = rf"\bif\s*\(\s*(?:!\s*{compare}|{compare}\s*==\s*0)\s*\)"
-        if not re.search(condition + rf"\s*return\s+{fn}\s*\(\s*\)", main):
-            review.append(f"{file} 的 main 未将 {case} 分派给 {fn}")
+        if not re.search(condition + rf"\s*return\s+{fn}\s*\(\s*\)", dispatch):
+            review.append(f"{file} 的 Test_Case_Step 未将 {case} 分派给 {fn}")
         start, end = bodies.get((file, fn), (0, 0))
         body = re.sub(r"\s+", "", IGNORED.sub(mask, text[start:end]))
         evidence = dict(case=case, file=file, function=fn, command=registration.get("command"),

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-#include "Test_Common.h"
+#include "Test_Intf.h"
 #include "BSW_Service_Internal.h"
 #include <float.h>
 
@@ -189,12 +189,11 @@ static int pwm_quantization(void)
     return 0;
 }
 
-int main(int argc, char **argv)
+int Test_Case_Step(const char *Case_Name)
 {
-    if (argc != 2) return 2;
-    if (!strcmp(argv[1], "adc")) return adc();
-    if (!strcmp(argv[1], "pwm")) return pwm();
-    if (!strcmp(argv[1], "bounds")) return pwm_bounds();
-    if (!strcmp(argv[1], "quantization")) return pwm_quantization();
+    if (!strcmp(Case_Name, "adc")) return adc();
+    if (!strcmp(Case_Name, "pwm")) return pwm();
+    if (!strcmp(Case_Name, "bounds")) return pwm_bounds();
+    if (!strcmp(Case_Name, "quantization")) return pwm_quantization();
     return 2;
 }

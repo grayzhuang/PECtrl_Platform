@@ -65,7 +65,14 @@ if ($ti) {
     $inputs = @(foreach ($file in $info.SourceOwners.Keys) { Join-Path $root $file })
     $inputs += "$root/CMakeLists.txt"
     if ($sim) { $inputs += "$($info.Project)/CMakeLists.txt" }
-    if ($test) { $inputs += "$root/A07_Tests/CMakeLists.txt" }
+    if (!$sim) {
+        $inputs += "$root/A07_Tests/CMakeLists.txt","$root/A07_Tests/Common/Test_Intf.h"
+    }
+    if ($test) {
+        $inputs += "$tools/TestPc.ps1"
+        $inputs += @(Get-ChildItem -LiteralPath "$root/A07_Tests/Framework" -File -Filter '*.py' |
+            Where-Object Name -ne 'test_framework.py' | Select-Object -ExpandProperty FullName)
+    }
     if ($sim) {
         $bin = "$dir/bin/Release"
         $renew += @($info.Model.Snapshots.Values)
@@ -75,7 +82,7 @@ if ($ti) {
         $entry = if ($test) { "$tools/TestPc.ps1" } else { 'CMake' }
     }
     if ($test) {
-        $testLog = "$dir/Testing/Temporary/LastTest.log"
+        $testLog = "$dir/TestResult.json"
         $renew += $testLog
         if (!$Label) { $renew += "$dir/winding.csv","$dir/buck.csv" }
     }
@@ -96,7 +103,7 @@ if ($run) {
         elseif ($test) {
             if ($Label) { & $entry -Label $Label } else { & $entry }
         } else {
-            # 仅编译时不调用会执行 CTest、自检和波形导出的 TestPc.ps1。
+            # 仅编译时不调用会执行 pytest、自检和波形导出的 TestPc.ps1。
             $cmake = Get-Command cmake -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
             if (!$cmake -and $IsWindows) {
                 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -118,6 +125,8 @@ if (!$ti) {
     if (!$sim) {
         $bin = if (Test-Path -LiteralPath "$dir/Release/pe_demo$suffix") { "$dir/Release" } else { $dir }
         $expected += "$bin/pe_demo$suffix"
+        $ext = if ($IsWindows) { '.dll' } else { '.so' }
+        foreach ($module in $info.TestModules.Values) { $expected += "$bin/$module$ext" }
     }
     $exporter = "$bin/pe_export_motor$suffix"
     $expected += $exporter,"$bin/pe_replay$suffix"
@@ -155,15 +164,25 @@ if (!$ti -and !$sim) {
     }
 }
 if ($test) {
-    $results = Get-Content -Raw -LiteralPath $testLog
-    $testCount = [regex]::Matches($results,'(?m)^\d+/\d+ Test: ').Count
-    if (!$testCount -or [regex]::Matches($results,'(?m)^Test Passed\.').Count -ne $testCount) { throw "检查 CTest 结果 $testLog" }
+    $results = Get-Content -Raw -LiteralPath $testLog | ConvertFrom-Json
+    $testCount = $results.selected
+    if (!$results.success -or !$testCount -or $results.profile -cne '00' -or $results.config -ine 'Release' -or
+        $results.build -ne $dir -or $results.counts.PASS -ne $testCount -or $results.cases.Count -ne $testCount -or
+        ($results.cases | Where-Object { $_.status -cne 'PASS' }) -or
+        (!$Label -and ($results.labels.Count -or $results.names.Count -or $testCount -ne $results.registered))) {
+        throw "检查 pytest 的配置、筛选和执行结果 $testLog"
+    }
+    $summary = Join-Path $results.folder 'summary.json'
+    if ((Get-FileHash -LiteralPath $summary).Hash -ne (Get-FileHash -LiteralPath $testLog).Hash -or
+        !(Test-Path -LiteralPath "$($results.folder)/junit.xml" -PathType Leaf)) {
+        throw "回归记录缺失或不一致 $summary"
+    }
     if (!$Label) {
         foreach ($csv in 'winding','buck') {
             $n = if ($csv -eq 'winding') { 1200 } else { 6000 }
             $header = if ($csv -eq 'winding') { 'time_s,target_a,current_a,voltage_v' } else { 'time_s,target_v,output_v,duty' }
             if ((Get-Item -LiteralPath "$dir/$csv.csv").LastWriteTimeUtc -lt (Get-Item -LiteralPath $testLog).LastWriteTimeUtc) {
-                throw "波形 $csv.csv 早于最近的 CTest 日志，请区分标签回归和全量回归。"
+                throw "波形 $csv.csv 早于最近的 pytest 记录，请区分标签回归和全量回归。"
             }
             $rows = Get-Content -LiteralPath "$dir/$csv.csv"
             if ($rows.Count -ne ($n+1) -or $rows[0] -cne $header) { throw "波形行数或表头异常 $csv.csv" }
