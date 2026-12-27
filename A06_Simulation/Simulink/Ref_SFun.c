@@ -47,8 +47,9 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     const float period = (float)ssGetSampleTime(S,0);
     const float ref = (float)ssGetInputPortRealSignal(S,0)[0];
     const PeSample in = {ref,(float)x[0],true,true,false,false};
-    const PeConfig cfg = is_buck(S) ? (PeConfig){0.015f,6.0f*period,0,1} :
-                                      (PeConfig){2.4f,480.0f*period,-12,12};
+    const int buck = is_buck(S);
+    const PeConfig cfg = buck ? (PeConfig){0.015f,6.0f*period,0,1} :
+                                (PeConfig){2.4f,480.0f*period,-12,12};
     PeAsw asw;
     PeOutput out;
     (void)tid;
@@ -65,7 +66,7 @@ static void mdlOutputs(SimStruct *S, int_T tid)
     y[1] = x[0];
     y[2] = out.command;
     next[2] = asw.loop.integral;
-    if (is_buck(S)) {
+    if (buck) {
         PeBuck plant;
         plant.output_v = (float)x[0];
         plant.inductor_a = (float)x[1];

@@ -155,13 +155,13 @@ def check_paths(graph, result, review, use_axis):
     scalar = (PI, PUBLIC)
     terminal = (PI, AXIS) if use_axis else scalar
     scalar_path = (scalar, terminal) if use_axis else (scalar,)
-    speed_gate, speed_check, speed_step = (MOTOR, "speed_gate"), (MOTOR, "SpdCtrl_Exec"), (MOTOR, "speed_step")
+    speed_check, speed_step = (MOTOR, "SpdCtrl_Exec"), (MOTOR, "speed_step")
     prepared = (DTP, "pe_current_prepared")
     routes = {
         "loop": (tick, (LOOP, "pe_loop_step"), *scalar_path),
         "adapter": ((LOOP, "pe_asw_fast_step"), (LOOP, "pe_loop_step"), *scalar_path),
-        "speed": (run, speed_gate, speed_step, *scalar_path),
-        "speed_checked": (speed_gate, speed_check, speed_step, *scalar_path),
+        "speed": (run, speed_step, terminal),
+        "speed_checked": (speed_check, speed_step, terminal),
         "current": (run, (MOTOR, "current_loop"), prepared, terminal),
         "current_ref": ((DTP, "pe_current_step"), (DTP, "pe_current_step_ref"), prepared, terminal),
         "independent": ((RTE_TEST, "two_channels"), tick),
@@ -211,12 +211,16 @@ def check_pi(refs, review, use_axis):
                          ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "pi_limits"),
                          ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "bad_inputs"),
                          ("A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c", "signal")):
+        if use_axis and caller == "speed_step":
+            continue  # 共享轴版本的速度入口在下方核查。
         if not any(r["file"] == file and r.get("caller") == caller for r in public):
             review.append(f"{file} 的 {caller} 未找到预期的 {PUBLIC} 直接调用")
     direct = [r for r in public if r["file"] == DTP and r.get("caller") == "pe_current_prepared"]
     for r in public:
         if not use_axis and r in direct:
             continue
+        if use_axis and r["file"] == MOTOR and r.get("caller") == "speed_step":
+            review.append(f"{MOTOR}:{r['line']} 速度环出现预期外的 {PUBLIC} 调用")
         if r["file"] == DTP or (r["file"], r.get("caller")) == (MOTOR, "current_loop"):
             review.append(f"{r['file']}:{r['line']} 四轴调节出现预期外的 {PUBLIC} 调用")
     if not use_axis:
@@ -224,8 +228,8 @@ def check_pi(refs, review, use_axis):
             review.append(f"{DTP} 的 pe_current_prepared 需有一个 {PUBLIC} 调用点，找到 {len(direct)} 个")
         return
 
-    # 两个入口各有一个轴计算调用点。检查输出流向，防止同类型的原值和下一拍积分互换。
-    shared = ((PI, PUBLIC), (DTP, "pe_current_prepared"))
+    # 三个入口各有一个轴计算调用点。检查输出流向，防止同类型的原值和下一拍积分互换。
+    shared = ((PI, PUBLIC), (MOTOR, "speed_step"), (DTP, "pe_current_prepared"))
     for r in refs[AXIS]:
         if (r["kind"] == "call" and not r["file"].startswith("A07_Tests/")
                 and (r["file"], r.get("caller")) not in shared):
@@ -239,10 +243,11 @@ def check_pi(refs, review, use_axis):
             args = [re.sub(r"\s+", "", a) for a in sites[0]["args"]]
             if caller == PUBLIC:
                 valid = args[:8] == INPUTS + OUTPUTS and args[8].startswith("&")
+            elif caller == "speed_step":
+                valid = args[5:] == ["s->integral", "&s->torque", "&s->integral", "&raw"]
             else:
                 # 同一轴的积分候选与限幅前原值应落到不同成员。
-                valid = (len(set(args[-3:])) == 3 and args[7].startswith("&") and ".next.x[" in args[7]
-                         and args[8] == args[7].replace(".next.x[", ".raw.x["))
+                valid = args[5:] == ["old->x[i]", "&u", "&out->next.x[i]", "&out->raw.x[i]"]
             if not valid:
                 review.append(f"{file}:{sites[0]['line']} 请复核 {caller} 传入 {AXIS} 的参数和输出顺序")
 

@@ -2,16 +2,20 @@
 #include "Drive_Replay.h"
 #include <math.h>
 
+bool pe_replay_fields_valid(const double *u)
+{
+    return (u[8] == 0 || u[8] == 1) && u[9] >= 0 && u[9] <= 63 && u[9] == floor(u[9]) &&
+           u[13] >= 0 && u[13] <= 3 && u[13] == floor(u[13]);
+}
+
 bool pe_replay_input(PeDriveRte *r, uint32_t k, const double *u, PeDriveInput *input)
 {
-    if (!(u[13] >= 0 && u[13] <= 3) || u[13] != floor(u[13])) return false;
+    if (!pe_replay_fields_valid(u)) return false;
     const float volts[2] = {(float)u[11], (float)u[12]};
     PeDriveInput in = pe_pc_frame(r, k, k*r->active.config.period_us, volts, (uint16_t)u[13]);
     for (int i = 0; i < 6; ++i) in.phase.x[i] = (float)u[i];
     in.mechanical = (float)u[6];
     in.command.target = (float)u[7];
-    if ((u[8] != 0 && u[8] != 1) || !(u[9] >= 0 && u[9] <= 63) || u[9] != floor(u[9]))
-        return false;
     in.command.enable = u[8] != 0;
     in.valid_mask = (uint16_t)u[9];
     if (u[10] != 0) {
@@ -53,7 +57,7 @@ bool pe_replay_step(PeDriveRte *r, uint32_t k, const double *u, double *y)
     PeWindowState w = pe_pc_window(&in);
     PeDriveOutput out;
     const PeStatus status = pe_rte_fast_step(r,&in,&w,&out);
-    if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
+    if (!pe_replay_status_ok(status)) return false;
     pe_replay_output(r, &out, y);
     return true;
 }

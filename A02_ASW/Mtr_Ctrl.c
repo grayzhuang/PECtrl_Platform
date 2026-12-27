@@ -5,6 +5,10 @@
 #include <math.h>
 #include <stddef.h>
 
+#if PE_INTEGRATION_TEST
+PeCurrentTrace IT_current;
+#endif
+
 /* 只供未产出或失败的阶段使用，避免在快环栈上构造整组零值。 */
 static const PeCurrentCommand empty_command = {0};
 static const PeAxes empty_feedback = {{0}};
@@ -60,10 +64,9 @@ static bool PhaseAngle_Predict(const PeDriveParam *p, const PeTiming *t, PeMotio
         const float center = angle_at(p->center_s, motion);
         out->sample[0] = pe_angle_wrap(sample);
         out->center[0] = pe_angle_wrap(center);
-        out->sample[1] = pe_angle_wrap(sample - p->shift);
-        out->center[1] = pe_angle_wrap(center - p->shift);
+        /* 同步变换只读基准角。减正相移不越上界，仍按原减法检查负向角域。 */
         return isfinite(out->sample[0]) && isfinite(out->center[0]) &&
-               isfinite(out->sample[1]) && isfinite(out->center[1]);
+               sample - p->shift >= -128.0f*PE_TAU_F && center - p->shift >= -128.0f*PE_TAU_F;
     }
     /* 外来时刻允许跨 uint32_t 回绕，要求各时刻在同一局部时间窗。 */
     if ((t->sample_us[1] - t->sample_us[0] > p->config.skew_us) &&
@@ -92,7 +95,7 @@ bool PhaseAngle_Calc(const PeDriveParam *p, const PeTiming *t, PeMotion motion, 
 }
 
 /* 速度、转矩共用已构建的对称步长。目标、增量和更新值是三个不同的量。 */
-static PeScalar torque_step(float request, PeRange range, float step, float *state)
+static inline PeScalar torque_step(float request, PeRange range, float step, float *state)
 {
     const float target = request < range.low ? range.low : request > range.high ? range.high : request;
     if (step == 0) return (PeScalar){target, true, target != request};
@@ -213,22 +216,6 @@ bool CurCmdGen_Exec(const PeDriveParam *p, const PeDriveInput *in, PeMotion moti
            current_command(p, in, motion, s, out, NULL, PE_PATH_UNIT);
 }
 
-static bool Cur_Ctrl_Check(const PeCurrentState *s, const PeDriveParam *p, const PeDriveInput *in,
-                           PeGate gate, PeDriveOutput *out)
-{
-    out->request.event = in->event;
-    out->request.instance = in->instance;
-    out->request.version = p->version;
-    out->old = s->integral;
-    if (out->faults) return false;
-    if (gate == PE_GATE_BOOT) {
-        if (p->config.bootstrap) out->request.gate = PE_GATE_BOOT;
-        else out->faults |= PE_F_CONFIG;
-        return false;
-    }
-    return gate == PE_GATE_PWM;
-}
-
 void CurCtrl_Commit(PeCurrentState *s, const PeDriveInput *in, PeGate gate, PeDriveOutput *out)
 {
     static const PeCurrentState idle = {0};
@@ -265,6 +252,12 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
     const PeTiming *t = &in->time;
     const bool same_sample = path == PE_PATH_ACTIVE ||
         (path == PE_PATH_FRAME && t->sample_us[0] == t->sample_us[1]);
+#if PE_INTEGRATION_TEST
+    IT_current.sample = angle.sample[0];
+    IT_current.center = angle.center[0];
+    IT_current.same_sample = same_sample;
+    IT_current.sampled = true;
+#endif
     if (!Cur_Fbk_Calc(&in->phase, angle.sample, same_sample, &out->feedback)) {
         out->faults |= PE_F_SENSOR;
     } else if (s->previous && !out->waiting) {
@@ -281,6 +274,11 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
             const bool same_center = path == PE_PATH_ACTIVE ||
                 (path == PE_PATH_FRAME && t->center_us[0] == t->center_us[1]);
             if (Cur_Phase_Calc(&out->control.voltage, angle.center, same_center, &voltage)) {
+#if PE_INTEGRATION_TEST
+                IT_current.voltage = voltage;
+                IT_current.same_center = same_center;
+                IT_current.transformed = true;
+#endif
                 const bool modulated = unit ?
                     pe_modulate_staged(&voltage, p->config.bridge, in->Dc_Bus_Volt_Meas,
                                         minimum, &out->modulation) :
@@ -295,39 +293,26 @@ static PeGate current_loop(const PeCurrentState *s, const PeDriveParam *p, const
     return PE_GATE_PWM;
 }
 
-static PeGate speed_gate(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                         bool speed_due, float old_rpm, PeDriveOutput *out,
-                         const PeRange *prepared)
-{
-    PeGate gate = PE_GATE_OFF;
-    if (s->mode == PE_BOOTSTRAP && !s->boot.exiting) gate = PE_GATE_BOOT;
-    if (s->mode == PE_RUN && !out->faults) {
-        gate = PE_GATE_PWM;
-        if (s->source == PE_SPEED) {
-            if (speed_due) {
-                out->speed_called = true;
-                out->speed_feedback = old_rpm;
-                if (!prepared || !speed_step(&s->speed, p, in, *prepared, old_rpm))
-                    out->faults |= PE_F_COMMAND;
-            } else if (!s->published && !s->speed.valid) out->waiting = true;
-        }
-    }
-    return gate;
-}
-
-static void publish_command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+static bool publish_command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                             PeGate gate, PeDriveOutput *out, const PeRange *prepared,
                             PeMotorPath path)
 {
-    if (gate != PE_GATE_PWM || out->faults || out->waiting) return;
-    if (path == PE_PATH_UNIT) {
-        out->command = empty_command;
-    } else if (in->command.source == PE_SPEED && !out->speed_called) {
-        /* 未发布时，越过 speed_gate 的等待分支已保证存在首个保持值。 */
+    /* 返回母线是否可用。整拍入口另外登记母线故障。 */
+    if (path != PE_PATH_ACTIVE && in->bus_mask != 3) {
+        if (gate == PE_GATE_PWM && !out->faults && !out->waiting) {
+            if (path == PE_PATH_UNIT) out->command = empty_command;
+            out->faults |= PE_F_COMMAND;
+        }
+        return false;
+    }
+    if (gate != PE_GATE_PWM || out->faults || out->waiting) return true;
+    if (path == PE_PATH_UNIT) out->command = empty_command;
+    else if (in->command.source == PE_SPEED && !out->speed_called) {
+        /* 未发布时，越过速度等待分支已保证存在首个保持值。 */
         if ((s->published && !s->speed.valid) ||
             in->now_us - s->speed.time_us >= p->config.command_us) {
             out->faults |= PE_F_COMMAND;
-            return;
+            return true;
         }
     }
     if (!current_command(p, in, out->motion, &s->speed, &out->command, prepared, path))
@@ -337,16 +322,13 @@ static void publish_command(PeDrive *s, const PeDriveParam *p, const PeDriveInpu
         out->limited = s->speed.limited || out->command.point.derated ||
                        out->command.point.injection_removed;
     }
+    return true;
 }
 
 void MtrCtrl_Command(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                      PeGate gate, PeDriveOutput *out)
 {
-    if (in->bus_mask == 3) publish_command(s, p, in, gate, out, NULL, PE_PATH_UNIT);
-    else if (gate == PE_GATE_PWM && !out->faults && !out->waiting) {
-        out->command = empty_command;
-        out->faults |= PE_F_COMMAND;
-    }
+    (void)publish_command(s, p, in, gate, out, NULL, PE_PATH_UNIT);
 }
 
 void MtrCtrl_Finish(PeDrive *s, PeGate gate, PeDriveOutput *out)
@@ -369,6 +351,9 @@ void MtrCtrl_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
 void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
                  bool speed_due, float old_rpm, PeDriveOutput *out, PeMotorPath path)
 {
+#if PE_INTEGRATION_TEST
+    IT_current = (PeCurrentTrace){.instance = in->instance, .event = in->event};
+#endif
     /* 整拍已接收命令。独立速度拍共用一次交集，其他独立给定由首次消费者处理。 */
     PeRange limits;
     const PeRange *shared = NULL;
@@ -382,17 +367,20 @@ void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
         shared = &limits;
     }
     PeGate gate = PE_GATE_OFF;
-    const bool standby = path == PE_PATH_ACTIVE && s->mode == PE_STANDBY;
-    if (!standby) gate = speed_gate(s, p, in, speed_due, old_rpm, out, shared);
-    if (path == PE_PATH_ACTIVE || in->bus_mask == 3) {
-        if (!standby) publish_command(s, p, in, gate, out, shared, path);
-    } else {
-        /* 原掩码只读一次。保留本来要发布给定时的并发指令故障。 */
-        if (gate == PE_GATE_PWM && !out->faults && !out->waiting) {
-            if (path == PE_PATH_UNIT) out->command = empty_command;
-            out->faults |= PE_F_COMMAND;
+    if (path != PE_PATH_ACTIVE || s->mode != PE_STANDBY) {
+        if (s->mode == PE_BOOTSTRAP && !s->boot.exiting) gate = PE_GATE_BOOT;
+        if (s->mode == PE_RUN && !out->faults) {
+            gate = PE_GATE_PWM;
+            if (s->source == PE_SPEED) {
+                if (speed_due) {
+                    out->speed_called = true;
+                    out->speed_feedback = old_rpm;
+                    if (!shared || !speed_step(&s->speed, p, in, *shared, old_rpm))
+                        out->faults |= PE_F_COMMAND;
+                } else if (!s->published && !s->speed.valid) out->waiting = true;
+            }
         }
-        out->faults |= PE_F_BUS;
+        if (!publish_command(s, p, in, gate, out, shared, path)) out->faults |= PE_F_BUS;
     }
     if (path == PE_PATH_UNIT) {
         static const PeActuation idle = {0};
@@ -402,9 +390,18 @@ void MtrCtrl_Run(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
     }
     /* 外来原值可能含高位，不能用诊断合成后的六位代替。 */
     if (path != PE_PATH_ACTIVE && in->valid_mask != 63) out->faults |= PE_F_SENSOR;
+    out->request.event = in->event;
+    out->request.instance = in->instance;
+    out->request.version = p->version;
+    out->old = s->current.integral;
     PeGate commit = gate;
-    if (Cur_Ctrl_Check(&s->current, p, in, gate, out))
-        commit = current_loop(&s->current, p, in, out, path);
+    if (!out->faults) {
+        if (gate == PE_GATE_PWM) commit = current_loop(&s->current, p, in, out, path);
+        else if (gate == PE_GATE_BOOT) {
+            if (p->config.bootstrap) out->request.gate = PE_GATE_BOOT;
+            else out->faults |= PE_F_CONFIG;
+        }
+    }
     if (path == PE_PATH_ACTIVE && !out->loop_called) {
         /* 等待、首资格和中途退出都可能保留本拍已完成的给定或反馈。 */
         if (!out->command.valid) out->command = empty_command;

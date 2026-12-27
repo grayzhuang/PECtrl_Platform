@@ -40,6 +40,18 @@ static float torque_factor(const PeMachine *m, float d)
     return 3.0f*m->pairs*(m->flux + (l[PE_MD] - l[PE_MQ])*d);
 }
 
+bool PeSearch_Bind(const PeMachine *m, const PeSearch *s, float *first)
+{
+    float k = 0;
+    for (unsigned i = 0; i < s->count; ++i) {
+        const float factor = torque_factor(m, s->points[i]);
+        if (!(factor > s->min_factor) || !isfinite(factor)) return false;
+        if (!i) k = factor;
+    }
+    *first = k;
+    return true;
+}
+
 static float estimate_torque(const PeMachine *m, const PeAxes *i, float factor)
 {
     const float *l = m->inductance.x;
@@ -99,7 +111,8 @@ static bool select_base(const PeMachine *m, const PeSearch *s, float w, float to
             (!s->derate || !project_q(m, w, d, demand, imax, umax, &q))) continue;
         /* 唯一候选已可行，首点不属于弱磁扩展，无需比较误差与范数。 */
         if (s->count == 1) {
-            point->current = (PeAxes){{d, q, 0, 0}};
+            point->current.x[PE_MD] = d;
+            point->current.x[PE_MQ] = q;
             point->factor = k;
             point->derated = q != demand;
             return true;
@@ -107,7 +120,8 @@ static bool select_base(const PeMachine *m, const PeSearch *s, float w, float to
         const float error = q == demand ? 0 : fabsf(torque - k*q);
         const float norm = d*d + q*q;
         if (error < best_error || (error == best_error && norm < best_norm)) {
-            point->current = (PeAxes){{d, q, 0, 0}};
+            point->current.x[PE_MD] = d;
+            point->current.x[PE_MQ] = q;
             point->factor = k;
             point->weakening = n >= s->weakening_start;
             point->derated = q != demand;
@@ -164,20 +178,21 @@ bool pe_command_prepared(const PeMachine *m, const PeSearch *s, PeRange limits,
 {
     const float imax = base ? base->peak :
         (bridge[0].peak < bridge[1].peak ? bridge[0].peak : bridge[1].peak);
-    float available[2];
+    float umax = FLT_MAX;
     for (int j = 0; j < 2; ++j) {
         const PeBridge *b = &bridge[j];
         const float width = base ? base->duty[j].width : b->duty.high - b->duty.low;
         const float u = Dc_Bus_Volt_Meas[j]*width*PE_INV_SQRT3_F - b->reserve;
         if (!(u > 0 && u <= 1e18f)) return false;
-        available[j] = u;
+        if (u < umax) umax = u;
     }
-    const float umax = available[0] < available[1] ? available[0] : available[1];
+    /* 选点只写主模，差模在叠加谐波前保持零初值。 */
     PePoint point = {0};
     if (direct) {
         if (!(direct->d >= s->min_d) || !feasible(m, w, direct->d, direct->q, imax, umax))
             return false;
-        point.current = (PeAxes){{direct->d, direct->q, 0, 0}};
+        point.current.x[PE_MD] = direct->d;
+        point.current.x[PE_MQ] = direct->q;
         point.factor = torque_factor(m, direct->d);
         if (!(point.factor > s->min_factor) || !isfinite(point.factor)) return false;
     } else if (!select_base(m, s, w, torque, imax, umax, base, &point)) return false;

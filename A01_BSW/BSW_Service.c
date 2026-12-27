@@ -72,17 +72,6 @@ uint16_t pe_adc_decode(const PeAdcBoard *b, const PeAdcSetup *setup, PeAdcData *
     /* 即使两项均为手动，参考异常也禁止本组换算。禁止沿用前一拍系数。 */
     if (ref <= gnd || ref >= 4095U) {
         q->reason = PE_ADC_REFERENCE;
-    } else {
-        f->zero_code = c->zero_source == PE_ADC_MANUAL ? c->zero_code : (float)gnd;
-        if (c->gain_source == PE_ADC_MANUAL) {
-            f->gain = c->gain;
-            f->scale = setup->manual_scale;
-        } else {
-            f->gain = ((float)ref - (float)gnd)*ADC_LSB*ADC_INV_REFERENCE_V;
-            f->scale = ADC_LSB*f->gain;
-        }
-    }
-    if (q->reason) {
         f->scale = f->gain = f->zero_code = 0;
         q->failed = 0xffU;
         q->bus_failed = 3U;
@@ -95,6 +84,14 @@ uint16_t pe_adc_decode(const PeAdcBoard *b, const PeAdcSetup *setup, PeAdcData *
         return 0;
     }
 
+    f->zero_code = c->zero_source == PE_ADC_MANUAL ? c->zero_code : (float)gnd;
+    if (c->gain_source == PE_ADC_MANUAL) {
+        f->gain = c->gain;
+        f->scale = setup->manual_scale;
+    } else {
+        f->gain = ((float)ref - (float)gnd)*ADC_LSB*ADC_INV_REFERENCE_V;
+        f->scale = ADC_LSB*f->gain;
+    }
     const float zero = f->zero_code, scale = f->scale;
     for (unsigned i = 0; i < 8; ++i) {
         const uint16_t bit = (uint16_t)(1U << i), code = f->raw[b->pin[i]];
@@ -147,7 +144,7 @@ bool pe_pwm_bounds_prepare(const PeBridge bridge[2], uint16_t top, PePwmBounds *
 #if defined(__TI_COMPILER_VERSION__)
 #pragma FUNC_ALWAYS_INLINE(pwm_quantize)
 #endif
-static uint16_t pwm_quantize(float duty, uint16_t top, uint16_t low, uint16_t high)
+static uint16_t pwm_quantize(float duty, float top, uint16_t low, uint16_t high)
 {
     /* 两入口均保证 0 ≤ duty ≤ 1。非负单精度值截断后至多为 top。 */
     const uint16_t n = (uint16_t)(duty*top + 0.5f);
@@ -180,11 +177,11 @@ bool pe_pwm_compare(const PeActuation *r, const PeBridge bridge[2],
 
 void pe_pwm_compare_prepared(const PePhases *duty, PePwm *pwm)
 {
+    const float top = pwm->top;
+    unsigned i = 0;
     for (unsigned j = 0; j < 2; ++j) {
         const uint16_t low = pwm->bounds.low[j], high = pwm->bounds.high[j];
-        for (unsigned k = 0; k < 3; ++k) {
-            const unsigned i = 3U*j + k;
-            pwm->compare[i] = pwm_quantize(duty->x[i], pwm->top, low, high);
-        }
+        for (unsigned k = 0; k < 3; ++k, ++i)
+            pwm->compare[i] = pwm_quantize(duty->x[i], top, low, high);
     }
 }

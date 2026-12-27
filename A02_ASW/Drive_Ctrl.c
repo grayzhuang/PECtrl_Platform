@@ -95,16 +95,17 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
         const bool valid = (buses & (1U << j)) && (path == PE_PATH_ACTIVE ||
                            (in->present && isfinite(in->Dc_Bus_Volt_Meas[j])));
         if (!valid) faults |= PE_F_BUS;
-        PeEvidence sample = {.kind = valid ? PE_NEW : PE_BREAK,
-                             .tick = in->time.sample_us[j], .detect = true, .recover = true};
-        sample.trip = valid && in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt;
-        sample.healthy = valid && !sample.trip;
-        if (!sample.healthy || !recovered(&bus->under))
-            Flt_Prot_Step(&bus->under, &sample, flt->on_us, flt->off_us);
-        sample.trip = valid && in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt;
-        sample.healthy = valid && !sample.trip;
-        if (!sample.healthy || !recovered(&bus->over))
-            Flt_Prot_Step(&bus->over, &sample, flt->on_us, flt->off_us);
+        const bool low = valid && in->Dc_Bus_Volt_Meas[j] <= flt->Dc_Bus_Under_Volt;
+        const bool high = valid && in->Dc_Bus_Volt_Meas[j] >= flt->Dc_Bus_Over_Volt;
+        const bool check_low = !valid || low || !recovered(&bus->under);
+        const bool check_high = !valid || high || !recovered(&bus->over);
+        if (!check_low && !check_high) continue;
+        PeEvidence sample = {.kind = valid ? PE_NEW : PE_BREAK, .tick = in->time.sample_us[j],
+                             .detect = true, .recover = true, .trip = low, .healthy = valid && !low};
+        if (check_low) Flt_Prot_Step(&bus->under, &sample, flt->on_us, flt->off_us);
+        sample.trip = high;
+        sample.healthy = valid && !high;
+        if (check_high) Flt_Prot_Step(&bus->over, &sample, flt->on_us, flt->off_us);
         if (bus->under.confirmed) faults |= PE_F_UNDER;
         if (bus->over.confirmed) faults |= PE_F_OVER;
         *healthy &= bus->under.release_ok && bus->over.release_ok;
@@ -131,15 +132,11 @@ static uint32_t check_feedback(PeDrive *s, const PeDriveParam *p, const PeDriveI
                 *healthy = false;
                 continue;
             }
-            PeEvidence sample;
-            sample.kind = valid ? PE_NEW : PE_BREAK;
-            sample.tick = in->time.sample_us[j];
-            sample.trip = valid && amp >= c->sustained;
-            sample.healthy = valid && amp < c->release && (!raw || (q->recovery & bit));
-            sample.detect = sample.recover = true;
-            sample.gap_before = false;
-            sample.force_trip = valid && amp >= c->instant;
-            if (sample.healthy && recovered(&s->phase[i])) continue;
+            const bool ok = valid && amp < c->release && (!raw || (q->recovery & bit));
+            if (ok && recovered(&s->phase[i])) continue;
+            PeEvidence sample = {.kind = valid ? PE_NEW : PE_BREAK, .tick = in->time.sample_us[j],
+                                 .trip = valid && amp >= c->sustained, .healthy = ok,
+                                 .detect = true, .recover = true, .force_trip = valid && amp >= c->instant};
             Flt_Prot_Step(&s->phase[i], &sample, c->on_us, c->off_us);
             if (s->phase[i].confirmed) {
                 faults |= PE_F_PHASE;
@@ -314,8 +311,8 @@ static void update_state(PeDrive *s, const PeDriveConfig *c, const PeDriveInput 
     if (out->faults) change_mode(s, PE_FAILURE, now);
 }
 
-static PeStatus execute_control(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                                bool speed_due, PeDriveOutput *out, PeMotorPath path)
+PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
+                           bool speed_due, PeDriveOutput *out, PeMotorPath path)
 {
     const float old_rpm = s->motion.rpm.value;
     bool healthy = true;
@@ -334,17 +331,12 @@ PeStatus CtrlSw_Exec(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
     static const PeDriveOutput empty = {0};
     if (!out) return PE_INVALID;
     *out = empty;
-    if (!s || !p || !in || !s->instance || !p->version) return PE_INVALID;
-    if (!s->param.valid || s->param.instance != s->instance || s->param.motor != p->config.motor ||
-        s->param.version != p->version || p->derived_version != p->version)
+    if (!in) return PE_INVALID;
+    if (!CtrlSw_ParamValid(s, p)) {
+        if (!s || !p || !s->instance || !p->version) return PE_INVALID;
         out->faults = PE_F_CONFIG;
-    return execute_control(s, p, in, speed_due, out, PE_PATH_UNIT);
-}
-
-PeStatus CtrlSw_ExecActive(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in,
-                           bool speed_due, PeDriveOutput *out, PeMotorPath path)
-{
-    return execute_control(s, p, in, speed_due, out, path);
+    }
+    return CtrlSw_ExecActive(s, p, in, speed_due, out, PE_PATH_UNIT);
 }
 
 bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeDriveOutput *out)
@@ -356,6 +348,10 @@ bool CtrlSw_Check(PeDrive *s, const PeDriveParam *p, const PeDriveInput *in, PeD
 
 void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
 {
+    if (!out->faults) {
+        out->mode = s->mode;
+        return;
+    }
     /* 仅根据分路确认结果锁存。不同母线同类故障也要分别记录首拍。 */
     if (out->faults & (PE_F_UNDER | PE_F_OVER)) {
         for (unsigned j = 0; j < 2; ++j) {
@@ -372,10 +368,10 @@ void CtrlSw_Latch(PeDrive *s, const PeDriveInput *in, PeDriveOutput *out)
             }
         }
     }
-    if (out->faults && !s->first_cause) {
+    if (!s->first_cause) {
         s->first_cause = out->faults;
         s->first_event = in->event;
     }
     s->latched |= out->faults;
-    out->mode = out->faults ? PE_FAILURE : s->mode;
+    out->mode = PE_FAILURE;
 }

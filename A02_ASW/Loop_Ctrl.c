@@ -18,8 +18,10 @@ PeStatus pe_asw_init(PeAsw *self, const PeConfig *config)
 PeStatus pe_asw_fast_step(PeAsw *self, const PeSample *input, PeOutput *output)
 {
     if (!output) return PE_INVALID;
-    *output = (PeOutput){0, PE_DISABLED};
-    if (!self || !self->initialized || !input) return PE_INVALID;
+    if (!self || !self->initialized || !input) {
+        *output = (PeOutput){0, PE_DISABLED};
+        return PE_INVALID;
+    }
     *output = pe_loop_step(&self->loop, &self->config, *input);
     return PE_OK;
 }

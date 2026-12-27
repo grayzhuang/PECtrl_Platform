@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Product_Cfg.h"
+#include "DTP_Ctrl_Internal.h"
 #include <math.h>
 
 #define SPEED_FILTER_INV_LIMIT (1.0f / 18.0f)
@@ -77,13 +78,7 @@ bool AswParam_Build(const PeDriveConfig *c, uint32_t version, PeDriveParam *out)
     }
     p.base.peak = c->bridge[0].peak < c->bridge[1].peak ? c->bridge[0].peak : c->bridge[1].peak;
     /* 配置表的每个候选都必须能作为求解分母，包括首点和弱磁扩展。 */
-    const float *l = p.machine.inductance.x;
-    for (unsigned i = 0; i < c->search.count; ++i) {
-        const float factor = 3.0f*p.machine.pairs*
-            (p.machine.flux + (l[PE_MD] - l[PE_MQ])*c->search.points[i]);
-        if (!(factor > c->search.min_factor) || !isfinite(factor)) return false;
-        if (!i) p.base.first_factor = factor;
-    }
+    if (!PeSearch_Bind(&p.machine, &c->search, &p.base.first_factor)) return false;
     p.config = *c;
     p.version = version;
     p.shift = record->shift;

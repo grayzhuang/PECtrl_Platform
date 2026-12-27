@@ -357,7 +357,7 @@ PeStatus pe_target_virtual_step(PeTarget *t, const PeF28335Raw *raw, const PeDri
 void pe_target_finish(PeTarget *t, uint16_t trips)
 {
     t->trip_phases |= trips;
-    t->rte.drive.trip_bridge |= bridge_mask(t->trip_phases);
+    if (t->trip_phases) t->rte.drive.trip_bridge |= bridge_mask(t->trip_phases);
     if (trips) pe_rte_inhibit(&t->rte, &t->output, PE_F_TRIP, t->input.event);
     PeZero *z = &t->zero;
     if (!z->ready && t->output.faults && z->count)

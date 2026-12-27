@@ -2,6 +2,7 @@
 #include "Drive_RTE_Internal.h"
 #include "Drive_Ctrl_Internal.h"
 #include "BSW_Service_Internal.h"
+#include "DTP_Ctrl_Internal.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -53,15 +54,8 @@ PeStatus pe_motor_select(PeDriveRte *r, MtrId_t motor, uint32_t now,
     PeMachine machine;
     if (!MtrParam_Convert(record, &machine)) return PE_INVALID;
     /* 只重算与新机组合的固定点分母。失败前不改活动组。 */
-    const PeSearch *search = &r->active.config.search;
-    const float *l = machine.inductance.x;
-    float first_factor = 0;
-    for (unsigned i = 0; i < search->count; ++i) {
-        const float factor = 3.0f*machine.pairs*
-            (machine.flux + (l[PE_MD] - l[PE_MQ])*search->points[i]);
-        if (!(factor > search->min_factor) || !isfinite(factor)) return PE_INVALID;
-        if (!i) first_factor = factor;
-    }
+    float first_factor;
+    if (!PeSearch_Bind(&machine, &r->active.config.search, &first_factor)) return PE_INVALID;
     const uint32_t instance = r->drive.instance;
     const uint32_t cause = r->drive.first_cause, event = r->drive.first_event;
     r->active.machine = machine;
@@ -212,15 +206,6 @@ void pe_rte_inhibit(PeDriveRte *r, PeDriveOutput *out, uint32_t cause, uint32_t 
     out->faults |= r->drive.latched;
     out->mode = PE_FAILURE;
     out->waiting = false;
-}
-
-/* 形成软件命令。板级 ISR 在控制返回后才访问 ePWM。 */
-static void submit(PeDriveRte *r, const PeWindowState *window, const PeActuation *a)
-{
-    /* permit 仅由同拍调节提交写入，资源窗口由调度者提供。 */
-    if (!a->permit || window->available_mask != 63) return;
-    pe_pwm_compare_prepared(&a->duty, &r->pwm);
-    r->pwm.inhibited = false;
 }
 
 static void apply_ready(PeDriveRte *r, const PeDriveInput *in, uint32_t faults, uint32_t *version)
@@ -397,7 +382,10 @@ PeStatus pe_rte_finish(PeDriveRte *r, const PeDriveInput *in, const PeWindowStat
 {
     (void)in;
     if (status != PE_OK) return status;
-    if (!out->faults) submit(r, w, &out->request);
+    if (!out->faults && out->request.permit && w->available_mask == 63) {
+        pe_pwm_compare_prepared(&out->request.duty, &r->pwm);
+        r->pwm.inhibited = false;
+    }
     return PE_OK;
 }
 

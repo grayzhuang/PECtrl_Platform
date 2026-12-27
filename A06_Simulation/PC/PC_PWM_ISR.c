@@ -190,10 +190,7 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
     const uint32_t k = t->entries;
     const bool had_offsets = t->zero.ready;
     if (opt->raw_io) {
-        if (!opt->board_timing || samples[10]!=0 ||
-            (samples[8]!=0 && samples[8]!=1) || !(samples[9]>=0 && samples[9]<=63) ||
-            floor(samples[9])!=samples[9] || !(samples[13]>=0 && samples[13]<=3) ||
-            floor(samples[13])!=samples[13]) return false;
+        if (!opt->board_timing || samples[10] != 0 || !pe_replay_fields_valid(samples)) return false;
         sample_raw(t,opt,samples,k,&raw);
         if (!k)
             for (int i = 0; i < 6; ++i) t->rte.pwm.compare[i] = t->tbprd/2U;
@@ -216,7 +213,7 @@ bool pe_isr_host_step(PeTarget *t, const PeIsrOptions *opt,
     }
     const uint16_t trips = opt->exit_trip_at == k ? 1 : 0;
     pe_target_finish(t, trips);
-    if (status != PE_OK && status != PE_WAIT && status != PE_REJECTED) return false;
+    if (!pe_replay_status_ok(status)) return false;
     /* 原码路径导出量化后的候选值，首次命令前为半周期。Plant 自行装载和封锁。 */
     if (opt->raw_io) {
         for (int i = 0; i < 6; ++i)

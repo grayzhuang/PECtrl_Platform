@@ -10,8 +10,8 @@
 
 static bool finite_axes(const PeAxes *a)
 {
-    for (int i = 0; i < PE_AXES; ++i) if (!isfinite(a->x[i])) return false;
-    return true;
+    return isfinite(a->x[PE_MD]) && isfinite(a->x[PE_MQ]) &&
+           isfinite(a->x[PE_DD]) && isfinite(a->x[PE_DQ]);
 }
 
 bool pe_machine_valid(const PeMachine *m)
@@ -66,8 +66,6 @@ bool Axes_Dual_Calc(const PeAxes *axes, PeDq pair[2])
     return true;
 }
 
-typedef struct { float c, s; } PeRotation;
-
 static inline void phase_trig(const float angle[2], bool shared, PeRotation pair[2])
 {
     const float c = cosf(angle[0]), s = sinf(angle[0]);
@@ -83,6 +81,13 @@ static inline void phase_trig(const float angle[2], bool shared, PeRotation pair
         pair[1].s = sinf(angle[1]);
     }
 }
+
+#if PE_UNIT_TEST
+void UT_phase_trig(const float angle[2], bool shared, PeRotation pair[2])
+{
+    phase_trig(angle, shared, pair);
+}
+#endif
 
 bool pe_phase_to_axes(const PePhases *phase, const float angle[2], PeAxes *axes)
 {
@@ -140,12 +145,6 @@ bool pe_modulate(const PePhases *voltage, const PeBridge bridge[2],
                  const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
 {
     if (!voltage || !bridge || !Dc_Bus_Volt_Meas || !out) return false;
-    return PWM_Mod_Check(voltage, bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, out);
-}
-
-bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
-                   const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out)
-{
     if (!(Vdc_Mod_Min > 0 && isfinite(Vdc_Mod_Min))) return false;
     for (int j = 0; j < 2; ++j)
         if (!PWM_Bridge_Check(&bridge[j], Dc_Bus_Volt_Meas[j])) return false;
@@ -173,7 +172,8 @@ static bool PWM_3Ph_Calc(const float v[3], float Vdc, float Vdc_Mod_Min, PeRange
                          bool *limited, bool *corrected)
 {
     float high = v[0], low = v[0];
-    for (int i = 0; i < 3; ++i) {
+    if (!(fabsf(v[0]) <= FLT_MAX * 0.5f)) return false;
+    for (int i = 1; i < 3; ++i) {
         if (!(fabsf(v[i]) <= FLT_MAX * 0.5f)) return false;
         if (v[i] > high) high = v[i];
         if (v[i] < low) low = v[i];
@@ -181,13 +181,17 @@ static bool PWM_3Ph_Calc(const float v[3], float Vdc, float Vdc_Mod_Min, PeRange
     const float center = (high + low) * 0.5f;
     const float mid = window->mid, width = window->width;
     const float effective = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
-    *span = high - low;
-    *limited = *span > effective * width;
-    /* 本桥只求一次倒数。饱和时直接把指令跨度映射到可用占空区间。 */
-    const float reciprocal = 1.0f / (*limited ? *span : effective);
-    const float gain = *limited ? width * reciprocal : reciprocal;
-    *scale = *limited ? effective * gain : 1.0f;
-    if (!(gain > 0 && isfinite(gain) && *scale > 0 && isfinite(*scale))) return false;
+    const float range = high - low;
+    const bool limit = range > effective * width;
+    float gain = 1.0f / (limit ? range : effective);
+    if (limit) {
+        gain = width * gain;
+        *scale = effective * gain;
+        if (!(*scale > 0 && isfinite(*scale))) return false;
+    } else *scale = 1.0f;
+    if (!(gain > 0 && isfinite(gain))) return false;
+    *span = range;
+    *limited = limit;
     *corrected = false;
     for (int i = 0; i < 3; ++i) {
         float value = mid + (v[i] - center) * gain;

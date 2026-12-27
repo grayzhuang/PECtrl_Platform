@@ -4,8 +4,12 @@
 
 #include "Cur_Cmd_Gen.h"
 
+typedef struct { float c, s; } PeRotation;
+#if PE_UNIT_TEST
+void UT_phase_trig(const float angle[2], bool shared, PeRotation pair[2]);
+#endif
 /* 只借用本次调用的非空对象，候选和输入分离。采样角与作用角已扣相移并归一化。 */
-/* shared 仅用于同刻、已绑定 30° 相移的两绕组。 */
+/* 同刻且绑定 30° 时可传 shared=true，此时仅读基准角 [0]，否则两角均须有效。 */
 bool Cur_Fbk_Calc(const PePhases *phase, const float sample[2], bool shared, PeAxes *axes);
 bool Cur_Phase_Calc(const PeAxes *axes, const float center[2], bool shared, PePhases *phase);
 bool Axes_Dual_Calc(const PeAxes *axes, PeDq pair[2]);
@@ -13,8 +17,8 @@ bool Axes_Dual_Calc(const PeAxes *axes, PeDq pair[2]);
 /* 独立输入在边界分担校验。电压和桥配置按相同桥号取用。 */
 bool PWM_Bridge_Check(const PeBridge *b, float Vdc);
 bool Cur_Gains_Check(const PeCurrentGains *g, const PeAxes *old);
-bool PWM_Mod_Check(const PePhases *voltage, const PeBridge bridge[2],
-                   const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, PeModulation *out);
+/* 借用已校验的机器和搜索表，全部候选通过才写出首点转矩系数。 */
+bool PeSearch_Bind(const PeMachine *m, const PeSearch *s, float *first);
 
 /* 活动组或独立边界已确认机器、静态域、运动量和各自的实时输入。
  * limits 是含零的交集，转矩已限幅。角度可回绕，谐波仍按原输入角计算。

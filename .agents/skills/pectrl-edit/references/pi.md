@@ -7,7 +7,7 @@
 [头文件](../../../../A03_ControlLib/PI_Reg.h) 声明 6 个 `float` 输入，依次是 `error`、`kp`、`ki_ts`、`lower`、`upper`、`integral`。`ki_ts` 已含采样周期。两个互异且有效的输出指针为 `command` 和 `next_integral`，`uint16_t` 返回值指示有效性。状态由调用方保存。分别检查本拍输出、候选积分、最终提交与下一拍读值，不能只验证输出限幅。
 
 - `direct` 适用于三路都调用 [pe_pi_step](../../../../A03_ControlLib/PI_Reg.c) 的版本。四轴调节在 `pe_current_prepared` 内只有一个逐轴调用点，另行计算限幅前原值。
-- `shared_axis` 适用于提取了 `PI_Axis_Calc` 的版本。公开入口与 `pe_current_prepared` 分别调用一次轴计算，后者复用第 9 个实参返回的原值。内部声明中的 `raw` 对应定义中的 `raw_value`。调用方保证增益、边界、拍初积分有效，三个输出指针有效且互异。
+- `shared_axis` 适用于提取了 `PI_Axis_Calc` 的版本。公开入口、速度环和四轴调节各有一个轴计算调用点。速度环将第 9 个实参写入局部原值，四轴调节写入对应轴的原值。内部声明中的 `raw` 对应定义中的 `raw_value`。调用方保证增益、边界、拍初积分有效，三个输出指针有效且互异。
 
 出现 `A03_ControlLib/PI_Reg_Internal.h`、相关包含指令或轴计算的 C 引用时，脚本按共享轴路径核对完整声明、定义和调用。迁移不完整时保留告警。
 
@@ -20,7 +20,7 @@
 | 路径 | 重点核对 |
 |---|---|
 | `loop`、`adapter` | [pe_tick](../../../../A05_RTE/Loop_RTE.c) 与 [pe_asw_fast_step](../../../../A02_ASW/Loop_Ctrl.c) 经 `pe_loop_step` 调用公开 PI。核对本拍积分、实例回写、禁用、故障与复位。 |
-| `speed`、`speed_checked` | [Mtr_Ctrl.c](../../../../A02_ASW/Mtr_Ctrl.c) 中 `MtrCtrl_Run` 经 `speed_gate` 进入速度环。已核准参数支路直接进入 `speed_step`，另一支经 `SpdCtrl_Exec` 校验。分开追踪，核对拍初转速、限幅上下界相等、候选状态及未到期保持。 |
+| `speed`、`speed_checked` | [Mtr_Ctrl.c](../../../../A02_ASW/Mtr_Ctrl.c) 中 `MtrCtrl_Run` 在速度拍直接调用 `speed_step`。独立入口 `SpdCtrl_Exec` 完成入口校验后共用该函数。分开追踪，核对拍初转速、限幅上下界相等、候选状态及未到期保持。 |
 | `current`、`current_ref` | 产品侧从 `MtrCtrl_Run` 经 `current_loop` 进入 [pe_current_prepared](../../../../A03_ControlLib/DTP_Ctrl.c)。独立入口 `pe_current_step` 经 `pe_current_step_ref` 核准外来参数。两路共用一个逐轴调用点，核对旧积分、原值、限幅、前馈与后续提交。 |
 | `independent`、`isolation` | 分别从测试函数追到 `pe_tick` 和 `MtrCtrl_Run`，再接上对应控制环。单环隔离与整机隔离使用各自的状态和判据。 |
 
