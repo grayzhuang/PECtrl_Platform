@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # 对 dis2000 -d -q 输出检查实际链接后的直接转移。以输入节为单位，包含节内全部分支。
+[CmdletBinding()]
 param([string[]]$Disassembly, $Code, $Sections, [int]$Isr)
 $ErrorActionPreference = 'Stop'
 $owner = @{}
@@ -53,7 +54,10 @@ while ($queue.Count) {
         }
         $next = $owner[$target]
         if ($edge.Op -eq 'FFC') { $fast[$next] = $true }
-        if ($next -ne $from) { $queue.Enqueue($next) }
+        if ($next -ne $from) {
+            Write-Verbose ('ISR 转移 0x{0:X} {1} -> 0x{2:X}' -f $edge.Pc,$edge.Op,$target)
+            $queue.Enqueue($next)
+        }
     }
 }
 return $seen.Count

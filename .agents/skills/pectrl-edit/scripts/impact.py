@@ -148,25 +148,28 @@ def trace(graph, start, target, exclude):
     return []
 
 
-def check_paths(graph, result, review, use_axis):
-    # 只指定需要经过的职责入口。中间函数和行号须来自实际函数体。
+def check_paths(graph, result, review, use_axis, consumers):
+    # 端点来自实际运行和测试入口。按当版 PI 调用者找中间段，重命名不要求恢复包装层。
     tick = ("A05_RTE/Loop_RTE.c", "pe_tick")
-    run = (MOTOR, "MtrCtrl_Run")
+    board = ("A00_Products/DTP/F28335/F28335_Target.c", "pe_target_io_step")
+    speed_check = (MOTOR, "SpdCtrl_Exec")
     scalar = (PI, PUBLIC)
     terminal = (PI, AXIS) if use_axis else scalar
     scalar_path = (scalar, terminal) if use_axis else (scalar,)
-    speed_check, speed_step = (MOTOR, "SpdCtrl_Exec"), (MOTOR, "speed_step")
-    prepared = (DTP, "pe_current_prepared")
     routes = {
-        "loop": (tick, (LOOP, "pe_loop_step"), *scalar_path),
-        "adapter": ((LOOP, "pe_asw_fast_step"), (LOOP, "pe_loop_step"), *scalar_path),
-        "speed": (run, speed_step, terminal),
-        "speed_checked": (speed_check, speed_step, terminal),
-        "current": (run, (MOTOR, "current_loop"), prepared, terminal),
-        "current_ref": ((DTP, "pe_current_step"), (DTP, "pe_current_step_ref"), prepared, terminal),
+        "loop": (tick, *scalar_path),
+        "adapter": ((LOOP, "pe_asw_fast_step"), *scalar_path),
         "independent": ((RTE_TEST, "two_channels"), tick),
-        "isolation": ((DRIVE_TEST, "isolation"), ("A05_RTE/Drive_RTE.c", "pe_rte_fast_step"), run),
     }
+    for label, start, file in (
+        ("speed", board, MOTOR), ("speed_checked", speed_check, MOTOR),
+        ("current", board, DTP), ("current_ref", (DTP, "pe_current_step"), DTP),
+        ("isolation", (DRIVE_TEST, "isolation"), DTP),
+    ):
+        sites = consumers[file]
+        if len(sites) == 1 and sites[0].get("caller"):
+            node = (file, sites[0]["caller"])
+            routes[label] = (start, terminal) if node == start else (start, node, terminal)
     paths, sites = {}, {}
     for label, points in routes.items():
         names = [points[0][1]]
@@ -184,7 +187,7 @@ def check_paths(graph, result, review, use_axis):
     result.update(call_paths=paths, call_sites=list(sites.values()))
 
 
-def check_pi(refs, review, use_axis):
+def check_pi(refs, review, fail, use_axis):
     params = ["float " + name for name in INPUTS] + ["float *" + name for name in OUTPUTS]
     signatures = [(PUBLIC, "A03_ControlLib/PI_Reg.h")]
     if use_axis:
@@ -201,55 +204,55 @@ def check_pi(refs, review, use_axis):
             if name == AXIS and args[-1:] == ["float *raw_value"]:
                 args[-1] = "float *raw"
             if found[0]["returns"] != "uint16_t" or args != expected:
-                review.append(f"{file}:{found[0]['line']} 的 {name} 返回值或参数与当前约定不符")
-        for r in refs[name]:
-            if r["kind"] == "call" and len(r["args"]) != len(expected):
-                review.append(f"{r['file']}:{r['line']} 的 {name} 应有 {len(expected)} 个实参")
+                (fail if name == PUBLIC and kind == "declaration" else review).append(
+                    f"{file}:{found[0]['line']} 的 {name} 返回值或参数与当前约定不符")
+        for ref in refs[name]:
+            if ref["kind"] == "call" and len(ref["args"]) != len(expected):
+                fail.append(f"{ref['file']}:{ref['line']} 的 {name} 应有 {len(expected)} 个实参")
 
     public = [r for r in refs[PUBLIC] if r["kind"] == "call"]
-    for file, caller in ((LOOP, "pe_loop_step"), (MOTOR, "speed_step"),
+    for file, caller in ((LOOP, "pe_loop_step"),
                          ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "pi_limits"),
                          ("A07_Tests/Unit/ControlLib/Test_PI_Reg.c", "bad_inputs"),
                          ("A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c", "signal")):
-        if use_axis and caller == "speed_step":
-            continue  # 共享轴版本的速度入口在下方核查。
         if not any(r["file"] == file and r.get("caller") == caller for r in public):
             review.append(f"{file} 的 {caller} 未找到预期的 {PUBLIC} 直接调用")
-    direct = [r for r in public if r["file"] == DTP and r.get("caller") == "pe_current_prepared"]
-    for r in public:
-        if not use_axis and r in direct:
-            continue
-        if use_axis and r["file"] == MOTOR and r.get("caller") == "speed_step":
-            review.append(f"{MOTOR}:{r['line']} 速度环出现预期外的 {PUBLIC} 调用")
-        if r["file"] == DTP or (r["file"], r.get("caller")) == (MOTOR, "current_loop"):
-            review.append(f"{r['file']}:{r['line']} 四轴调节出现预期外的 {PUBLIC} 调用")
-    if not use_axis:
-        if len(direct) != 1:
-            review.append(f"{DTP} 的 pe_current_prepared 需有一个 {PUBLIC} 调用点，找到 {len(direct)} 个")
-        return
+    if use_axis:
+        for r in public:
+            if r["file"] in (DTP, MOTOR):
+                review.append(f"{r['file']}:{r['line']} 核对直接调用 {PUBLIC} 的校验责任")
 
-    # 三个入口各有一个轴计算调用点。检查输出流向，防止同类型的原值和下一拍积分互换。
-    shared = ((PI, PUBLIC), (MOTOR, "speed_step"), (DTP, "pe_current_prepared"))
-    for r in refs[AXIS]:
-        if (r["kind"] == "call" and not r["file"].startswith("A07_Tests/")
-                and (r["file"], r.get("caller")) not in shared):
-            review.append(f"{r['file']}:{r['line']} 新的 {AXIS} 调用方需复核参数校验责任")
-    for file, caller in shared:
-        sites = [r for r in refs[AXIS] if r["kind"] == "call" and
-                 r["file"] == file and r.get("caller") == caller]
+    target = AXIS if use_axis else PUBLIC
+    consumers = {MOTOR: [], DTP: []}
+    if use_axis:
+        consumers[PI] = []
+    for r in refs[target]:
+        if r["kind"] != "call" or r["file"].startswith("A07_Tests/"):
+            continue
+        file = r["file"]
+        if file in consumers:
+            consumers[file].append(r)
+        elif use_axis:
+            review.append(f"{file}:{r['line']} 新的 {AXIS} 调用方需复核参数校验责任")
+    for file, sites in consumers.items():
         if len(sites) != 1:
-            review.append(f"{file} 的 {caller} 需有一个 {AXIS} 调用点，找到 {len(sites)} 个")
-        elif len(sites[0]["args"]) == 9:
-            args = [re.sub(r"\s+", "", a) for a in sites[0]["args"]]
-            if caller == PUBLIC:
+            review.append(f"{file} 的 {target} 调用点为 {len(sites)} 个，复核职责和路径")
+        for site in sites:
+            if not use_axis or len(site["args"]) != 9:
+                continue
+            args = [re.sub(r"\s+", "", a) for a in site["args"]]
+            # 同类型输出的交换、重叠可明确判错。未知表达式必须保留待审。
+            if file == PI:
                 valid = args[:8] == INPUTS + OUTPUTS and args[8].startswith("&")
-            elif caller == "speed_step":
+            elif file == MOTOR:
                 valid = args[5:] == ["s->integral", "&s->torque", "&s->integral", "&raw"]
             else:
-                # 同一轴的积分候选与限幅前原值应落到不同成员。
                 valid = args[5:] == ["old->x[i]", "&u", "&out->next.x[i]", "&out->raw.x[i]"]
             if not valid:
-                review.append(f"{file}:{sites[0]['line']} 请复核 {caller} 传入 {AXIS} 的参数和输出顺序")
+                swapped = args[7:] in (["&raw", "&s->integral"], ["&out->raw.x[i]", "&out->next.x[i]"])
+                issues = fail if swapped or len(set(args[6:])) < 3 else review
+                issues.append(f"{file}:{site['line']} 请复核 {site.get('caller')} 传入 {AXIS} 的参数和输出顺序")
+    return consumers
 
 
 def check_mapping(files, result, review):
@@ -287,7 +290,7 @@ def check_tests(files, bodies, result, review):
                                labels=tags.split(";"), level=level, line=cmake.count("\n", 0, m.start()) + 1)
     result["pi_cases"] = [dict(name=k, command=v["command"]) for k, v in cases.items() if "PI" in v["labels"]]
     groups = {"pi_unit": ["signal", "pi", "invalid"], "loop": ["lifecycle", "independent", "adapter"],
-              "plant": ["winding", "buck"], "speed": ["speed"], "current": ["current"], "drive": ["isolation"]}
+              "plant": ["winding", "buck"], "speed": ["speed", "dynamic_limits"], "current": ["current"], "drive": ["isolation"]}
     result["test_scope"] = {}
     for group, names in groups.items():
         label = {"drive": "Drive", "speed": "Drive", "current": "ControlLib"}.get(group, "PI")
@@ -338,10 +341,11 @@ def check_tests(files, bodies, result, review):
             peers = sorted(stepped.intersection(init))
             baseline = sorted(stepped.difference(init))
             evidence.update(instances=peers, reference=baseline)
-            integral = r"\.drive\.current\.integral\.x"
+            # 要求两实例比较同一积分成员、同一轴。中间结构名从用例取证。
+            integral = r"((?:\.\w+)*\.integral\.x\[\w+\])"
             if len({init[s] for s in peers}) < 2 or not any(
                     f"{ref}={peer};" in body and re.search(
-                        rf"\b{peer}{integral}\[(\w+)\]=={ref}{integral}\[\1\]", body)
+                        rf"\b{peer}{integral}=={ref}\1", body)
                     for ref in baseline for peer in peers):
                 review.append(f"{file} 的 {fn} 需核对不同实例 ID、独立运行对照与四轴积分比较")
             if not all(term in body for term in (".trip_mask=", ".command.reset=", ".speed_called==")):
@@ -349,7 +353,7 @@ def check_tests(files, bodies, result, review):
 
 
 def inspect(files, symbol=PUBLIC):
-    review = []
+    review, fail = [], []
     refs, bodies, graph = scan(files, symbol, review)
     result = {"symbol": symbol, "references": refs[symbol]}
     if not refs[symbol]:
@@ -364,11 +368,13 @@ def inspect(files, symbol=PUBLIC):
                     or any(re.search(r'(?m)^\s*#\s*include\s*[<"]PI_Reg_Internal\.h[>"]', files.get(f, ""))
                            for f in (PI, DTP)))
         result["pi_path"] = "shared_axis" if use_axis else "direct"
-        check_pi(refs, review, use_axis)
-        check_paths(graph, result, review, use_axis)
+        consumers = check_pi(refs, review, fail, use_axis)
+        check_paths(graph, result, review, use_axis, consumers)
         check_mapping(files, result, review)
         check_tests(files, bodies, result, review)
     result["review"] = list(dict.fromkeys(review))
+    result["fail"] = list(dict.fromkeys(fail))
+    result["status"] = "FAIL" if fail else "REVIEW" if review else "INFO"
     return result
 
 
@@ -380,4 +386,4 @@ if __name__ == "__main__":
         cli.error("需要单个 C 标识符")
     report = inspect(sources(), symbol)
     print(json.dumps(report, ensure_ascii=True, indent=2))
-    raise SystemExit(1 if report["review"] else 0)
+    raise SystemExit(1 if report["fail"] or report["review"] else 0)

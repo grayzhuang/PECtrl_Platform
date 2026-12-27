@@ -8,7 +8,8 @@ p = s.p;
 D = s.D;
 E = s.E;
 n = height(E);
-assert(strcmpi(which('PeDriveCatalog'),fullfile(src,'PeDriveCatalog.m')) && ...
+assert(strcmpi(which('PeDriveReplayDiff'),fullfile(src,'PeDriveReplayDiff.m')) && ...
+    strcmpi(which('PeDriveCatalog'),fullfile(src,'PeDriveCatalog.m')) && ...
     istable(D) && istable(E) && height(D)==n && n>0 && ...
     isequal(D.Properties.VariableNames,PeDriveCatalog('Diag')) && ...
     isequal(E.Properties.VariableNames,PeDriveCatalog('Event')) && ...
@@ -73,12 +74,10 @@ end
 actual = [double(D{:,:}) double(E{:,:})];
 keys = [D.Properties.VariableNames E.Properties.VariableNames];
 columns = 20:19+width(D)+width(E);
-exact = width(D)+(1:width(E));
 if hasY
     actual = [double(s.y) actual];
     keys = [cellstr(compose('control_%d',1:19)) keys];
     columns = [1:19 columns];
-    exact = [7 16:18 19+exact];
 end
 assert(all(isfinite(actual),'all'),'PE:MbdFinite','仿真记录含非有限输出。');
 first = [];
@@ -93,9 +92,7 @@ if ~isempty(ref)
         error('PE:MbdAlignment','第 %d 行无法对齐，Simulink EVENT=%d，PC EVENT=%.17g。',...
             gap,E.EVENT(gap),pc(gap,strcmp(keys,'EVENT')));
     end
-    delta = abs(actual-pc);
-    mismatch = delta>=1e-6;
-    mismatch(:,exact) = delta(:,exact)~=0;
+    [delta,mismatch] = PeDriveReplayDiff(actual,pc,width(E),hasY);
     first = find(any(mismatch,2),1);
     if isempty(first)
         fprintf('MBD comparison=MATCH events=%d columns=%d max_abs=%.9g\n',n,width(actual),max(delta,[],'all'));

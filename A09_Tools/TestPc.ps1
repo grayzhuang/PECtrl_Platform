@@ -2,7 +2,8 @@
 # 默认运行全量回归并导出两组示例波形。指定标签时仅运行匹配的 CTest。
 [CmdletBinding()]
 param(
-    [string[]]$Label
+    [string[]]$Label,
+    [switch]$StateAudit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,26 @@ if ($PSBoundParameters.ContainsKey('Label')) {
     }
 }
 $root = Split-Path -Parent $PSScriptRoot
+$auditResult = '按标签筛选，未运行'
+if ($StateAudit -or !$filters.Count) {
+    $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $clang = Get-Command clang -CommandType Application -ErrorAction SilentlyContinue
+    if ($python -and $clang) {
+        & $python.Source -B -X utf8 "$PSScriptRoot/StateAudit.py"
+        if ($LASTEXITCODE) { throw '状态审核未通过，先核对变更归属和退出路径。' }
+        $auditResult = '声明和写入比对'
+        if ($StateAudit) {
+            & $python.Source -B -X utf8 "$root/A07_Tests/Integration/Drive/Test_StateAudit.py"
+            if ($LASTEXITCODE) { throw '状态审核反例测试失败。' }
+            $auditResult = '声明和写入比对、反例'
+        }
+    } elseif ($StateAudit) {
+        throw '状态审核需要 Python 3.9+ 和 Clang。'
+    } else {
+        $auditResult = '依赖缺失，未运行'
+        Write-Warning '未找到 Python 或 Clang。仅验证 PC 示例，状态审核未执行。'
+    }
+}
 $out = Join-Path $root 'Build/pc'
 $cmake = Get-Command cmake -CommandType Application -ErrorAction SilentlyContinue |
     Select-Object -First 1 -ExpandProperty Source
@@ -37,6 +58,11 @@ if (-not $IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja', 'NMake Makefiles', 'Mi
 }
 & $cmake -S $root -B $out @options
 if ($LASTEXITCODE) { throw 'CMake 配置失败。' }
+$cache = Get-Content -LiteralPath "$out/CMakeCache.txt"
+foreach ($flag in 'PE_UNIT_TEST','PE_INTEGRATION_TEST') {
+    if ($cache -cnotcontains "${flag}:BOOL=OFF") { throw "FAIL PC 回归配置不符 $flag" }
+}
+Write-Host "INFO PC 正式配置，CMake 缓存 UT=OFF IT=OFF。状态审核 $auditResult。专用配置另验。"
 & $cmake --build $out --config Release --parallel
 if ($LASTEXITCODE) { throw '编译失败。' }
 & $ctest --test-dir $out -C Release --no-tests=error --output-on-failure @filters

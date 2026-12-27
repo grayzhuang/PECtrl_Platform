@@ -74,15 +74,20 @@ foreach ($part in $info.object_component_list.object_component | Where-Object na
 if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0000074a[ \t]*\r?$') {
     throw '检查 FastRTS 两张表是否完整装入 RAML0_5，不能使用 NOLOAD。'
 }
-$required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable',
-         '_Isr_PwmIsr','_pe_target_init','_pe_target_io_step','_pe_target_finish','_Rte_Execute',
-         '_pe_f28335_init','_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit',
-         '_pe_f28335_write','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
-         '_pe_cal_idle','_MtrCtrl_Run','_pe_command_prepared','_pe_current_prepared',
-         '_PI_Axis_Calc','_pe_modulate_prepared')
-foreach ($name in @('code_start') + $required) {
-    if (@($symbols | Where-Object name -CEQ $name).Count -ne 1) { throw "符号缺失或重复。$name" }
+# 启动、硬件绑定和交付边界缺失属于错误。内部入口变化另审实际运算和调用关系。
+$required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable','_Isr_PwmIsr',
+    '_pe_target_init','_pe_target_io_step','_pe_target_finish','_pe_f28335_init',
+    '_pe_f28335_acquire','_pe_f28335_trips','_pe_f28335_inhibit','_pe_f28335_write','_pe_cal_idle')
+$internal = @('_Rte_Execute','_pe_adc_decode','_pe_pwm_compare_prepared','_CtrlSw_ExecActive',
+    '_MtrCtrl_Run','_pe_command_prepared','_pe_current_prepared','_PI_Axis_Calc','_pe_modulate_prepared')
+$review = @()
+foreach ($name in @('code_start') + $required + $internal) {
+    $count = @($symbols | Where-Object name -CEQ $name).Count
+    if ($count -eq 0 -and $name -cin $internal) { $review += $name; continue }
+    if ($count -ne 1) { throw "FAIL 符号缺失或重复。$name" }
 }
+$testAccess = @($symbols.name -cmatch '^_?(?:UT_|IT_)')
+if ($testAccess) { throw "FAIL 正式 RAM 意外链接测试访问代码或存储 $testAccess" }
 # 独立原始接口不参与本板 ISR，检查实际运算入口和被排除的包装。
 foreach ($name in '_pe_rte_fast_step','_CtrlSw_ParamValid','_pe_pi_step',
          '_Cur_Cmd_Check','_Cur_Gains_Check','_PWM_Mod_Check') {
@@ -162,7 +167,8 @@ foreach ($symbol in $symbols) {
     }
     $addresses.Add($name,$addr)
 }
-foreach ($name in $required + @($providers.Keys)) {
+foreach ($name in $required + $internal + @($providers.Keys)) {
+    if ($name -cin $review) { continue }
     if (!$addresses.ContainsKey($name)) { throw "关键符号未归入 RAM 代码段 $name" }
 }
 $isr = $addresses['_Isr_PwmIsr']
@@ -170,6 +176,9 @@ $reachable = if ($CompilerRoot) {
     $dis = & "$CompilerRoot/bin/dis2000.exe" -d -q $image.FullName
     if ($LASTEXITCODE) { throw "dis2000 读取映像失败 $($image.Name)" }
     & "$PSScriptRoot/CheckCalls.ps1" -Disassembly $dis -Code $code.Values -Sections $sections -Isr $isr
+}
+if ($review) {
+    throw "REVIEW 内部符号变化 $review。核对调用替代、内联与反汇编，复审对应职责及基线。"
 }
 $hashes = [ordered]@{}
 foreach ($file in Get-FileHash -Algorithm SHA256 -LiteralPath "$base.out","$base.map","$($base)_linkInfo.xml") {

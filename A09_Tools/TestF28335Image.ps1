@@ -40,5 +40,8 @@ if (Test-Path -LiteralPath $trace -PathType Leaf) {
 }
 Write-Output "$label。$dir"
 Write-Output "布局通过。链接 $($image.LinkUtc)，ISR $($image.Isr)，$($image.Objects) 个对象，$($image.CodeParts) 个代码输入节，$($image.Symbols) 个代码符号。"
-if ($CompilerRoot) { Write-Output "本次反汇编检查 ISR 可达 $($image.ReachableParts) 个代码输入节。" }
+if ($CompilerRoot) {
+    Write-Output "本次反汇编检查 ISR 可达 $($image.ReachableParts) 个代码输入节。"
+    Write-Output 'INFO 按节追踪直接转移，不判定分支条件、实际执行次数或必要性。'
+}
 $image.Memory

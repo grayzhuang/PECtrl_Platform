@@ -26,6 +26,7 @@ description: 在 PECtrl_Platform 中需要访问 TI Code Composer Studio（CCS�
 ./.agents/skills/ccs-debug/scripts/ccs.ps1 project call getProjectDescriptors -Json '{"properties":["name","activeBuildConfiguration"]}'
 ```
 
+- 命令能力以所选工作区当前返回的工具定义为准。产品、板卡和下载限制查[工程说明](../../../README.md#构建-f28335-双三相-ccs-工程)。工具可用不代表获得了设备操作授权。
 - 以实时查询结果选择目标。多个会话或内核时明确指定 `sessionId`、`coreId`。SysConfig 工具作用于当前选中的文件，调用前核对 `selected`。串口列表默认只显示 TI 端口，查询全部端口时给 `serial list` 传 `-Json '{"disableTIFiltering":true}'`。
 - 仅构建时核对工程和活动配置，确认该工程无活动调试会话，设置 `reloadProgram=false`。构建可用 `-TimeoutSec 270`。返回 `taskId` 时用同一角色的 `waitForResult` 查询进度，超时先核实操作结果，避免重复执行。
 - 只读查询不主动连接设备、打开串口、暂停或结束调试。涉及复位、运行控制、写寄存器或内存、串口发送、程序下载等操作，先核对用户授权、目标和安全条件。本项目的 F28335 示例 RAM 映像和[离线链接探针](../../../A07_Tests/Target/F28335/Test_DTP_Link.c) 仅用于离线验证，禁止下载到设备。

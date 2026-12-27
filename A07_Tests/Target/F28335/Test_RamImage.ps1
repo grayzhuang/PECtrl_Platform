@@ -34,6 +34,16 @@ try {
     if (!($archive -match '来源未登记') -or (Test-Path $trace)) { throw '把历史映像当成了正式构建。' }
     $sourceXml = Get-Content -Raw -LiteralPath $xml
     $badXml = [ordered]@{
+        'FAIL 符号缺失或重复。_Isr_PwmIsr' = {
+            $link.SelectSingleNode("symbol_table/symbol[name='_Isr_PwmIsr']/name").InnerText = '_MissingIsr'
+        }
+        'FAIL 正式 RAM 意外链接测试访问代码或存储' = {
+            $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Calc']/name").InnerText = '_UT_probe'
+        }
+        'REVIEW 内部符号变化.*_PI_Axis_Calc' = {
+            $node = $link.SelectSingleNode("symbol_table/symbol[name='_PI_Axis_Calc']")
+            $null = $node.ParentNode.RemoveChild($node)
+        }
         '代码段 .text' = { $link.SelectSingleNode("logical_group_list/logical_group[name='.text']/size").InnerText = '0x6001' }
         '代码段 .TI.ramfunc' = { $link.SelectSingleNode("logical_group_list/logical_group[name='.TI.ramfunc']/load_address").InnerText = '0x380080' }
         '输入节 .text:_Isr_PwmIsr' = { $link.SelectSingleNode("object_component_list/object_component[name='.text:_Isr_PwmIsr']/size").InnerText = '0x6000' }

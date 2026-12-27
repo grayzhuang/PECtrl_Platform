@@ -28,23 +28,18 @@ $sim.Model | Format-List
 
 ## 核对测试编译条件
 
-- 对照[测试设计](../../../AGENTS.md#逐函数测试设计与接口复用)检查实际目标。分别记录 `PE_UNIT_TEST`、`PE_INTEGRATION_TEST` 的有效值和依据。未接入或无法核实时明确标记，不能假定传入同名 CMake 变量就能启用。仅复用现有接口时可用正式配置。
-- 沿声明、定义和最终链接追踪被测库与调用者。核对 `pe_control`、`pe_drive` 等实际编译单元，宏只给测试程序时不能启用库内接口。检查内部测试头与正式接口隔离，PC、Simulink 和 C28x 共用正式算法源码。不同测试配置不能混用对象、静态库或旧模型依赖。
-- `PE_BUILD_PC` 与 `BUILD_TESTING` 控制目标，`PE_VIRTUAL_IO` 用于主机虚拟外设，CTest 标签筛选用例。它们均不能证明测试访问代码已编入。交接实际可用配置和缺项，不为检查任务改工程。
+- 从交付入口区分板端固件、PC 正式配置、仿真适配和专用 UT、IT。对各目标追溯源清单、宏实际值、调用者与被测库、链接对象及可传入的来源。0/0 不保证相同调用需求。
+- 按[测试配置](../../../README.md#专用测试配置)核 `PE_UNIT_TEST`、`PE_INTEGRATION_TEST`。仅给调用者传宏不能启用库内访问。目标开关、`PE_VIRTUAL_IO` 和标签各自独立。不同配置不得混用对象、静态库或模型依赖。
+- 改状态布局核[主机审核](../../../A08_Doc/Architecture.md#主机状态审核)、外部成员、序列化、模型记忆和端口。替身不代表实际目标构建，测试头只用于测试。
 
 ## PC 与 Simulink 主机
 
-| 目标 | 配置依据 | 构建交接 |
-|---|---|---|
-| PC 公开回归 | [根工程](../../../CMakeLists.txt)、[测试清单](../../../A07_Tests/CMakeLists.txt)，`Build/pc`，`PE_BUILD_PC=ON`、`BUILD_TESTING=ON` | [TestPc.ps1](../../../A09_Tools/TestPc.ps1) 会配置、编译和运行测试。纯库构建使用独立目录和 `PE_BUILD_PC=OFF`，不套用回归判据。 |
-| Simulink 主机 | [仿真子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)，`Build/Simulink/Host/Win64`，VS 2022 x64，`pe_sim_host` 依赖 `pe_replay` 和 `pe_snapshots` | [BuildPeDrive.ps1](../../../A09_Tools/BuildPeDrive.ps1) 生成并编译 Release 主机依赖。`Sim_PWM_ISR.c` 归模型仿真目标，PC 的 `test_isr` 也单独编入它。 |
-
-检查缓存的源目录、输出目录和生成器。仅 Simulink 核对 `PE_PARAMETER_DIR` 与 `pe_snapshots` 依赖。PC 保留导出程序供未知电机编号测试使用，默认构建和回归均不依赖参数快照。发现其他检出、不同生成器或参数目录冲突，先确认应使用的目录，不覆盖或删除旧目录。脚本按本仓库现有的显式 CMake 声明提取清单，并对照已有 VS 编译项。遇到变量展开、条件分支、新宏或其他生成器，另查对应的 CMake 定义和生成结果，避免仅凭文本判定。
+PC 核[根工程](../../../CMakeLists.txt)、[测试登记](../../../A07_Tests/CMakeLists.txt)和生成器缓存。公开回归使用 [TestPc.ps1](../../../A09_Tools/TestPc.ps1)，纯库另用独立目录。模型主机查[子工程](../../../A06_Simulation/Simulink/CMakeLists.txt)及[构建入口](../../../A09_Tools/BuildPeDrive.ps1)，另核快照依赖、参数目录、架构与回放程序。
 
 仅要求生成且确有需要时，用环境检查定位的 `cmake.exe` 完整路径作为 `$cmake`，只执行对应的一行。单配置 PC 生成器按 `TestPc.ps1` 补 `-DCMAKE_BUILD_TYPE=Release`。检查退出码，再重跑对应的只读检查。
 
 ```powershell
-& $cmake -S . -B Build/pc -DPE_BUILD_PC=ON -DBUILD_TESTING=ON
+& $cmake -S . -B Build/pc -DPE_BUILD_PC=ON -DBUILD_TESTING=ON -DPE_UNIT_TEST=OFF -DPE_INTEGRATION_TEST=OFF
 & $cmake -S A06_Simulation/Simulink -B Build/Simulink/Host/Win64 -G 'Visual Studio 17 2022' -A x64
 ```
 

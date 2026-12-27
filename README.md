@@ -62,6 +62,27 @@ ctest --test-dir Build/it -C Release --output-on-failure
 
 三种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。入口和观察时点见[测试组织](A08_Doc/Architecture.md#测试组织)。
 
+### PC 工具与分支覆盖
+
+[工具回归](A07_Tests/Integration/ISR/Test_PC_Tools.py)检查示例、参数导出和回放命令的输入、输出及退出码。可单独运行 `python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/pc/Release`，单配置构建传入实际包含可执行文件的目录。使用 Python 3.9 或更新版本并启用断言。
+
+需要分支记录时，在 VS x64 开发环境中使用同一版本的 clang-cl、llvm-profdata 和 llvm-cov，并确保 CMake、CTest 和 Ninja 可用。以下示例将两种测试开关同时启用。`$records` 指向一轮 `TestPeDrive` 输出目录，包含 31 对原始输入和参考输出。省略 `--replay $records` 可仅运行 CTest 和工具用例。每轮使用新的记录目录。
+
+```powershell
+$rt = Join-Path (clang-cl /clang:-print-resource-dir) 'lib/windows'
+cmake -S . -B Build/llvm -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Debug -DPE_BUILD_PC=ON -DBUILD_TESTING=ON -DPE_UNIT_TEST=ON -DPE_INTEGRATION_TEST=ON `
+  '-DCMAKE_C_FLAGS=/clang:-fprofile-instr-generate /clang:-fcoverage-mapping /utf-8' `
+  "-DCMAKE_EXE_LINKER_FLAGS=/LIBPATH:`"$rt`" clang_rt.profile-x86_64.lib"
+cmake --build Build/llvm
+$run = 'Build/coverage-' + (Get-Date -Format yyyyMMdd-HHmmss)
+python A07_Tests/Integration/ISR/Test_PC_Tools.py Build/llvm --profiles $run --replay $records
+python A09_Tools/BranchCoverage.py "$run/manifest.json" "$run/report"
+```
+
+[统计脚本](A09_Tools/BranchCoverage.py)按工程相对路径、函数、条件起止行列和真假方向合并计数。相同头文件的副本累加，同起点但不同终点的条件分开。分母为这些 PC 映像中可映射的工程分支，排除测试源码和宏展开记录，保留未执行方向。`summary.json` 给出总量，`branches.json` 列出缺口，`bycase.json` 给出用例与计数。复算时保留清单对应的原始可执行文件与源码。
+
+`uncovered.csv` 是每次统计重新生成的待审清单，按源码区间和方向与 JSON 对照。另存归因和证据，区分用例遗漏、上游保证、冗余嫌疑、目标限定及未决。无法命中不直接证明冗余。保留原始分母，不为消除缺口增加正式入口。
+
 ## 接入 MATLAB 和 Simulink
 
 在 MATLAB R2025b 中打开 [PECtrl_Platform.prj](PECtrl_Platform.prj)。运行 `PlotPeDemo` 前先执行 PC 脚本。生成 C Caller 库需要 Simulink 和已配置的 C 编译器。
@@ -110,6 +131,12 @@ legend('给定','反馈')
 
 如果 R2025b 在打开工程时提示源代码管理启动失败，可先用 `git rev-parse --show-object-format` 查看仓库格式。本项目验证时，MATLAB 内置 Git 接口对 `sha256` 返回 `unknown object format`。此时用命令行 Git 管理版本，仍可执行工程检查和生成 C Caller 库。
 
+## 状态审核与调用方迁移
+
+双三相 `PeDrive` 的 `speed`、`current`、`published` 移至 `control` 子结构。外部直接访问成员的代码需改路径并重编。整拍速度模式首次获准到期时从拍初反馈起步。详见[运行和重建边界](A08_Doc/DualThreePhase.md#入口和所有权)。
+
+修改跨拍状态时运行 `pwsh -File ./A09_Tools/TestPc.ps1 -StateAudit`。此入口需要 Python 3.9+ 和 Clang，执行声明与写入比对、反例和 PC 回归。普通全量回归在工具齐备时自动比对。差异定位与候选文件见[主机状态审核](A08_Doc/Architecture.md#主机状态审核)。
+
 ## 复用控制库
 
 双三相产品通过构建或受控切版发布参数。调用 ASW 时保持参数及本拍快照只读。整拍回放用 `CtrlSw_Exec`，独立电机回放用 `MtrCtrl_Exec`。外部四轴输入用控制库 `pe_current_step_ref` 或 `pe_current_step`，调用方自行处理状态提交。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
@@ -151,6 +178,8 @@ RAM 工程在 `libc.a` 之前链接 TI FastRTS 整库 `rts2800_fpu32_fast_supple
 正式构建固定使用 `Build/ccs/PeDtpF28335/RAM`。首次采用[构建入口](A09_Tools/F28335/Ram.mk)时会重编全部对象。核对 [PeDtpF28335 的构建脚本](A09_Tools/F28335/Build.ps1)生成的 `PeDtpF28335.build.json`，可查看 Git 提交、变更输入、各文件 SHA-256、编译与链接选项、工具版本、链接时间及 ISR 地址。Git 不可用时保留文件摘要，提交号标为 `unavailable`。
 
 归档时将清单与同一轮的 `.out`、`.map`、`_linkInfo.xml` 放在一起。[检查脚本](A09_Tools/TestF28335Image.ps1)只在正式目录核对当前输入。正式目录缺清单、输入变更或产物摘要不符时，在 CCS 重新构建。其他目录按历史结果处理，缺清单时只能检查布局。旧版本仍按当前检查规则判定。
+
+启动与板级接口缺失、地址越界、非法转移和 UT/IT 符号误入固件会阻断验收。内部计算符号消失标为 `REVIEW`，仍需核实内联、替代调用和角色分工，按批准范围修订对应检查。不要为了旧符号增加包装函数。传入编译器后加 `-Verbose` 可追踪跨输入节的转移，静态可达不等于实际执行。
 
 ```powershell
 # 复核历史目录。传入对应的编译器目录可重新执行反汇编检查。

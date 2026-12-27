@@ -17,6 +17,7 @@ $run = $Mode -eq 'build'
 $ti = $Target -in 'C28x','Probe'
 $sim = $Target -eq 'Simulink'
 $test = $Target -eq 'Regression'
+$switches = @()
 if ($PSBoundParameters.ContainsKey('Label') -and (!$run -or !$test -or !$Label)) { throw '-Label 仅用于本轮 Regression 构建。' }
 if ($C2000WareRoot -and $Target -ne 'Probe') { throw '只有 Probe 使用 SDK，C28x 只编译对象。' }
 if ($CompilerRoot -and !$ti) { throw '仅 C28x 和 Probe 接受 -CompilerRoot。' }
@@ -102,7 +103,7 @@ if ($run) {
                 $cmake = & $vswhere -latest -products '*' -find 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe' | Select-Object -First 1
             }
             if (!$cmake) { throw '请先用 pectrl-env 核实 CMake。' }
-            $flags = @('-DPE_BUILD_PC=ON','-DBUILD_TESTING=ON')
+            $flags = @('-DPE_BUILD_PC=ON','-DBUILD_TESTING=ON','-DPE_UNIT_TEST=OFF','-DPE_INTEGRATION_TEST=OFF')
             if (!$IsWindows -or $env:CMAKE_GENERATOR -in 'Ninja','NMake Makefiles','MinGW Makefiles') { $flags += '-DCMAKE_BUILD_TYPE=Release' }
             & $cmake -S $root -B $dir @flags
             if ($LASTEXITCODE) { throw 'PC 配置失败。' }
@@ -146,6 +147,13 @@ if (!$run -and $Target -eq 'Probe') {
         Write-Warning '存在比探针更新的对象。当前对象与历史链接结果分开报告。'
     }
 }
+if (!$ti -and !$sim) {
+    $cache = Get-Content -LiteralPath "$dir/CMakeCache.txt"
+    $switches = @($cache -cmatch '^PE_(UNIT|INTEGRATION)_TEST:BOOL=')
+    if ($switches -cnotcontains 'PE_UNIT_TEST:BOOL=OFF' -or $switches -cnotcontains 'PE_INTEGRATION_TEST:BOOL=OFF') {
+        throw "REVIEW 请核实 PC 正式配置和库的编译选项。$switches"
+    }
+}
 if ($test) {
     $results = Get-Content -Raw -LiteralPath $testLog
     $testCount = [regex]::Matches($results,'(?m)^\d+/\d+ Test: ').Count
@@ -183,5 +191,6 @@ if ($newer) {
 [pscustomobject]@{
     Target=$Target; Mode=$Mode; Root=$root; Entry=$entry; Log=$log
     Compiler=$compiler.CompilerRoot; Labels=$Label; TestsInLog=$testCount
+    PcCache=$switches
     Files=$artifacts.FullName; LatestUtc=$latest.LastWriteTimeUtc; NewerInputs=$newer
 }
