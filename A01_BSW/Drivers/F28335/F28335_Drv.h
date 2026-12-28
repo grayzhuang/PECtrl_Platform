@@ -19,7 +19,23 @@ typedef struct {
     Enum_RDC_Status e_Pos_Status;
     uint16_t Trip_Phs_Mask;          /* 六个 OST 锁存位，顺序 A B C U V W */
     bool is_ADC_Ready, is_PWM_Inhibited;     /* 仅确认 MCU 内部禁止状态 */
+    bool is_Bus_Off;
 } Struct_F28335_Raw;
+
+/* eCAN 寄存器原码。MDL 低八位为 B0，C28x 的 char 宽度不参与线序。 */
+typedef struct {
+    uint32_t ID, Ctrl, MDL, Rx_us;
+} Struct_CAN_Rx;
+typedef struct {
+    Struct_CAN_Rx Slot[2];
+    uint16_t Write, Read;
+    uint32_t Lost, Overflow, Unstable;
+} Struct_CAN_FIFO;
+typedef struct { uint32_t MDL, MDH; } Struct_CAN_Data;
+enum { PE_CAN_E0, PE_CAN_E1, PE_CAN_F0, PE_CAN_F1, PE_CAN_F2, PE_CAN_F3, PE_CAN_F4, PE_CAN_COUNT };
+bool F28335_CAN_Init(void);
+void F28335_CAN_Read(volatile Struct_CAN_FIFO *Rx, uint32_t Rx_us);
+bool F28335_CAN_Send(uint16_t Index, const Struct_CAN_Data *Data);
 
 /* 两次接收各 12 位，先取位置字，再取低八位故障。 */
 static inline void F28335_RDC_Decode(Struct_F28335_Raw *Raw, uint16_t High, uint16_t Low)
@@ -30,9 +46,13 @@ static inline void F28335_RDC_Decode(Struct_F28335_Raw *Raw, uint16_t High, uint
 
 /* 只在 TBCLKSYNC=0、全局中断关闭时初始化。 */
 bool F28335_Drv_Init(uint16_t Top);
+uint32_t F28335_Timer_Read(void);
+void ePWM_GPIO_Init(void);
+bool F28335_ePWM_Is_Inhibited(void);
 void F28335_Drv_Acquire(Struct_F28335_Raw *Raw);
 uint16_t F28335_TZ_Read(void);
-void F28335_ePWM_Inhibit(void);
+void F28335_ePWM_Inhibit(bool is_Normal_Off);
+void F28335_ePWM_Boot(void);
 /* 六相计数由 ISR 独占。调用后立即检查 OST，跳闸时整组禁止。 */
 void ePWM_Cmp_Write(const uint16_t Cmp[6]);
 

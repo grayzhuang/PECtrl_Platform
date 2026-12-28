@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # 对 dis2000 -d -q 输出检查实际链接后的直接转移。以输入节为单位，包含节内全部分支。
 [CmdletBinding()]
-param([string[]]$Disassembly, $Code, $Sections, [int]$Isr)
+param([string[]]$Disassembly, $Code, $Sections, [int]$Isr,
+      [ValidateSet('_ePWM_ISR','_eCAN0_ISR')][string]$Entry='_ePWM_ISR')
 $ErrorActionPreference = 'Stop'
 $owner = @{}
 foreach ($part in $Code) {
@@ -29,7 +30,7 @@ foreach ($line in $Disassembly) {
     }
 }
 if ($found.Count -ne $Sections.Count -or !$edges.ContainsKey($Isr) -or
-    !($Disassembly -match ('^{0:x8}\s+_ePWM_ISR:$' -f $Isr))) { throw 'OUT 未找到完整代码段或 PWM ISR 入口。' }
+    !($Disassembly -match ('^{0:x8}\s+{1}:$' -f $Isr,$Entry))) { throw "OUT 未找到完整代码段或 $Entry 入口。" }
 
 $queue = [Collections.Generic.Queue[int]]::new()
 $queue.Enqueue($Isr)

@@ -16,9 +16,32 @@ TestAdc AdcRegs;
 TestSpi SpiaRegs;
 TestGpio GpioDataRegs, GpioCtrlRegs;
 TestClock SysCtrlRegs;
+TestCanBoxes ECanaMboxes;
+TestCan ECanaRegs;
+static unsigned CCE_Fail, CAN_Overwrite;
+void Test_CAN_CCE(void)
+{
+    if (ECanaRegs.CANMC.all & 0x1000U) {
+        if (CCE_Fail != 1) ECanaRegs.CANES.all |= 16U;
+    } else if (CCE_Fail != 2) ECanaRegs.CANES.all &= ~16UL;
+}
+
+void Test_CAN_Overwrite(void)
+{
+    if (CAN_Overwrite) {
+        --CAN_Overwrite;
+        ECanaMboxes.MBOX1.MDL.all = 0xfc180005UL;
+        ECanaRegs.CANRMP.all |= 2U;
+    }
+}
 static TestTimer Timer;
 static bool is_Freeze;
 static uint16_t Rx[2], Replies, Transfers;
+
+static void Test_PWM_Zero_Load(void)
+{
+    for (int i = 0; i < 6; ++i) Phs[i]->AQ_Active = (uint16_t)Phs[i]->AQCSFRC.all;
+}
 /* 只在 overlap 中按读计时器的轮次注入外设事件。 */
 static struct {
     Struct_F28335_Raw *Raw;
@@ -60,10 +83,9 @@ TestTimer *Test_Timer_Read(void)
     return &Timer;
 }
 
-static void Test_Setup_Sample(void)
+static void Test_ADC_Sample(const uint16_t *Codes)
 {
     /* 真实驱动读取左对齐寄存器。测试原码与工程量判据分别维护。 */
-    const uint16_t *Codes = ADC_Vectors[ADC_PHASE_ORDER];
     AdcRegs.ADCRESULT0 = (uint16_t)(Codes[0] << 4);
     AdcRegs.ADCRESULT1 = (uint16_t)(Codes[1] << 4);
     AdcRegs.ADCRESULT2 = (uint16_t)(Codes[2] << 4);
@@ -85,8 +107,16 @@ static void Test_Setup_Sample(void)
     Replies = 2;
 }
 
+static void Test_Setup_Sample(void)
+{
+    Test_ADC_Sample(ADC_Vectors[ADC_PHASE_ORDER]);
+}
+
 static Struct_F28335_Raw Test_Sample(void)
 {
+    /* 直接采集用例从已运行时基的零点取样，启动时序由真实 main 的用例覆盖。 */
+    SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 1;
+    Test_PWM_Zero_Load();
     Test_Setup_Sample();
     Struct_F28335_Raw Raw = {0};
     F28335_Drv_Acquire(&Raw);
@@ -242,13 +272,13 @@ static int Test_Acquisition(void)
     EPwm5Regs.DBCTL.bit.POLSEL=DB_ACTV_HIC;
     Raw=Test_Sample();
     CHECK(!Raw.is_PWM_Inhibited && EPwm5Regs.AQCSFRC.all==5);
-    F28335_ePWM_Inhibit();
+    F28335_ePWM_Inhibit(false);
     EPwm5Regs.AQCSFRC.all = 0;
     Raw = Test_Sample();
     Raw.IRQ_Time = 300;
     CHECK(!Raw.is_PWM_Inhibited && F28335_Target_IO_Step(&Target,
           &Raw) == PE_WAIT && !Target.Out.Flt && !Target.RTE.Calls);
-    F28335_ePWM_Inhibit();
+    F28335_ePWM_Inhibit(false);
     CHECK(EPwm5Regs.AQCSFRC.all == 5);
     return 0;
 }
@@ -343,6 +373,7 @@ static int Test_RDC_Flt(void)
 static int Test_ADC_Zero_Begin(Struct_F28335_Target *Target, Struct_F28335_Raw *Raw)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 0;
     CHECK(F28335_Target_Init(Target, &Cfg) == PE_OK && F28335_Drv_Init(Target->TBPRD));
     *Raw = Test_Sample();
     Raw->IRQ_Time = 0;
@@ -494,6 +525,7 @@ static int Test_PWM(void)
     GpioCtrlRegs.GPADIR.bit.GPIO13 = GpioCtrlRegs.GPADIR.bit.GPIO16 = 1;
     for (int i = 0; i < 6; ++i) Phs[i]->TZSEL.all = i < 3 ? 0x0300U : 0x1800U;
     CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK && !F28335_Drv_Init(0) && F28335_Drv_Init(7500));
+    CHECK((GpioCtrlRegs.GPADIR.all & 0xfffU) == 0xfffU && GpioDataRegs.GPACLEAR.all == 0xfffU);
     CHECK(!GpioCtrlRegs.GPAMUX1.bit.GPIO13 && !GpioCtrlRegs.GPAMUX2.bit.GPIO16 &&
           !GpioCtrlRegs.GPADIR.bit.GPIO13 && !GpioCtrlRegs.GPADIR.bit.GPIO16);
     CHECK(!GpioCtrlRegs.GPADIR.bit.GPIO12 && !GpioCtrlRegs.GPADIR.bit.GPIO15 &&
@@ -502,10 +534,71 @@ static int Test_PWM(void)
     for (int i = 0; i < 6; ++i) {
         const struct EPWM_REGS *P = Phs[i];
         CHECK(P->TBPRD == 7500 && P->CMPA.half.CMPA == 3750 && P->DBRED == 300 && P->DBFED == 300);
+        CHECK(P->AQCTLB.all == 0x108 && P->CMPB == 3750 && !P->DBCTL.all);
         CHECK(P->TZSEL.all == (i < 3 ? 0x0100U : 0x0800U) && P->TZCTL.bit.TZA == TZ_FORCE_LO &&
               P->TZCTL.bit.TZB == TZ_FORCE_LO && P->AQCSFRC.all == 5);
         CHECK(P->ETSEL.bit.SOCAEN == (i == 0));
     }
+    CHECK(!F28335_ePWM_Is_Inhibited());
+    SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 1;
+    CHECK(!F28335_ePWM_Is_Inhibited());
+    Test_PWM_Zero_Load();
+    CHECK(F28335_ePWM_Is_Inhibited());
+    for (int i = 0; i < 6; ++i) {
+        Phs[i]->AQ_Active = 1;
+        CHECK(!F28335_ePWM_Is_Inhibited() && !Phs[i]->AQSFRC.bit.RLDCSF);
+        Phs[i]->AQ_Active = 5;
+    }
+    GpioCtrlRegs.GPAMUX1.all = 0x41000000UL;
+    ePWM_GPIO_Init();
+    CHECK(GpioCtrlRegs.GPAMUX1.all == 0x41555555UL);
+    for (int k = 0; k < 4; ++k) {
+        F28335_ePWM_Boot();
+        for (int i = 0; i < 6; ++i) {
+            CHECK(Phs[i]->AQCSFRC.all == (i%3 == k%3 ? 1U : 5U));
+            CHECK(Phs[i]->CMPA.half.CMPA == 3750 && Phs[i]->CMPB == 3750 && !Phs[i]->DBCTL.all);
+        }
+    }
+    const uint16_t Half[6] = {3750,3750,3750,3750,3750,3750};
+    ePWM_Cmp_Write(Half);
+    for (int i = 0; i < 6; ++i)
+        CHECK(Phs[i]->CMPA.half.CMPA == 3750 && Phs[i]->DBCTL.all == 0xb && !Phs[i]->AQCSFRC.all);
+    Test_PWM_Zero_Load();
+    /* RUN 中撤权，不插入零点。活动双低、影子双低与旁路须同时成立。 */
+    for (int i = 0; i < 6; ++i) CHECK(Phs[i]->AQ_Active == 0);
+    F28335_ePWM_Inhibit(true);
+    CHECK(F28335_ePWM_Is_Inhibited());
+    for (int i = 0; i < 6; ++i) {
+        CHECK(!Phs[i]->CMPA.half.CMPA && !Phs[i]->DBCTL.all);
+        CHECK(!Phs[i]->AQSFRC.bit.RLDCSF && Phs[i]->AQ_Active == 5 && Phs[i]->AQCSFRC.all == 5);
+#if PE_INTEGRATION_TEST
+        /* 只看返回值无法区分先旁路和先强制。 */
+        CHECK(Phs[i]->DB_At_Force == 0xb);
+#endif
+    }
+    Test_PWM_Zero_Load();
+    CHECK(F28335_ePWM_Is_Inhibited());
+    /* 待装载的解除必须被撤销。后续零点不能恢复旧请求。 */
+    ePWM_Cmp_Write(Half);
+    for (int i = 0; i < 6; ++i) CHECK(Phs[i]->AQ_Active == 5 && !Phs[i]->AQCSFRC.all);
+    F28335_ePWM_Inhibit(false);
+    CHECK(F28335_ePWM_Is_Inhibited());
+    Test_PWM_Zero_Load();
+    CHECK(F28335_ePWM_Is_Inhibited());
+    for (int i = 0; i < 6; ++i) CHECK(Phs[i]->CMPA.half.CMPA == 3750);
+    /* 自举轮换期间锁低，保留真实 OST 和中止前的比较值。 */
+    F28335_ePWM_Boot();
+    Test_PWM_Zero_Load();
+    CHECK(Phs[1]->AQ_Active == 1 && Phs[4]->AQ_Active == 1);
+    EPwm4Regs.TZFLG.bit.OST = 1;
+    F28335_ePWM_Inhibit(false);
+    CHECK(F28335_ePWM_Is_Inhibited() && F28335_TZ_Read() == 8);
+    for (int i = 0; i < 6; ++i) CHECK(Phs[i]->CMPA.half.CMPA == 3750);
+    EPwm4Regs.TZFLG.bit.OST = 0;
+    F28335_ePWM_Inhibit(true);
+    CHECK(F28335_ePWM_Is_Inhibited());
+    Test_PWM_Zero_Load();
+    CHECK(F28335_ePWM_Is_Inhibited());
     /* 不同的旧值和目标值能区分漏相、串相与部分写入。 */
     uint16_t Cmp[6] = {1000,2000,3000,4000,5000,6000};
     for (int N = 0; N < 10; ++N) {
@@ -530,6 +623,8 @@ static int Test_PWM(void)
             Cmp[j] = N ? 7499 : 1;
             ePWM_Cmp_Write(Cmp);
             CHECK(!F28335_TZ_Read() && Phs[j]->CMPA.half.CMPA == Cmp[j]);
+            Test_PWM_Zero_Load();
+            CHECK(Phs[j]->AQ_Active == 0);
             /* 使用合格的计数，实际周期降到或低于该值。 */
             const uint16_t Period = Phs[j]->TBPRD;
             Phs[j]->TBPRD = N ? 7499 : 1;
@@ -538,8 +633,9 @@ static int Test_PWM(void)
             CHECK(!F28335_TZ_Read());
             for (int i = 0; i < 6; ++i) {
                 CHECK(Phs[i]->CMPA.half.CMPA == 11*(i+1));
-                CHECK(Phs[i]->AQCSFRC.all == 5 && Phs[i]->DBCTL.bit.POLSEL == DB_ACTV_HI);
-                CHECK(Phs[i]->AQSFRC.bit.RLDCSF == 3);
+                CHECK(Phs[i]->AQ_Active == 5 && Phs[i]->AQCSFRC.all == 5 &&
+                      Phs[i]->DBCTL.bit.POLSEL == DB_ACTV_HI);
+                CHECK(!Phs[i]->AQSFRC.bit.RLDCSF && !Phs[i]->DBCTL.all);
             }
             Phs[j]->TBPRD = Period;
         }
@@ -555,24 +651,20 @@ static int Test_PWM(void)
         CHECK(Phs[i]->CMPA.half.CMPA == 11*(i+1));
         Phs[i]->AQCSFRC.all = 0;
     }
-    GpioCtrlRegs.GPAMUX1.all = 1;
     ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
     CHECK(!F28335_TZ_Read() && !Target.RTE.PWM.is_Inhibit_Cmd);
     for (int i = 0; i < 6; ++i) {
-        CHECK(Phs[i]->CMPA.half.CMPA == 11*(i+1) && Phs[i]->AQCSFRC.all == 5);
+        CHECK(Phs[i]->CMPA.half.CMPA == Target.RTE.PWM.Cmp[i] && !Phs[i]->AQCSFRC.all);
+        Phs[i]->CMPA.half.CMPA=(uint16_t)(11*(i+1));
     }
-    GpioCtrlRegs.GPAMUX1.all = 0;
     /* 与 ISR 相同的出口协议。外部调试器可在此调用内注入异步事件。 */
-    GpioCtrlRegs.GPADIR.all |= 1;
-    ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
-    GpioCtrlRegs.GPADIR.all &= ~1UL;
     EPwm3Regs.TZFLG.bit.OST=1;
     ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
     for (int i=0;i<6;++i) CHECK(Phs[i]->CMPA.half.CMPA==11*(i+1));
     EPwm3Regs.TZFLG.bit.OST=0;
     ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
     const uint16_t Trip_Phs_Mask = F28335_TZ_Read();
-    if (Trip_Phs_Mask) F28335_ePWM_Inhibit();
+    if (Trip_Phs_Mask) F28335_ePWM_Inhibit(false);
     F28335_Target_Finish(&Target, Trip_Phs_Mask);
     CHECK(!Trip_Phs_Mask && !Target.Out.Flt && !Target.RTE.PWM.is_Inhibit_Cmd);
     for (int i = 0; i < 6; ++i) CHECK(Phs[i]->CMPA.half.CMPA == Target.RTE.PWM.Cmp[i]);
@@ -591,13 +683,13 @@ static int Test_Trips(void)
         CHECK(Raw.Trip_Phs_Mask == (1U << i));
         CHECK(F28335_Target_IO_Step(&Target, &Raw) == PE_REJECTED && Target.Out.Flt == PE_F_TRIP);
         CHECK(Target.In.Trip_Bridge_Mask == (i < 3 ? 1 : 2) && !Target.RTE.Calls && !Target.Out.Gate_Req.is_Valid);
-        F28335_ePWM_Inhibit();
+        F28335_ePWM_Inhibit(false);
         CHECK(F28335_TZ_Read() == Raw.Trip_Phs_Mask);
         Phs[i]->TZFLG.bit.OST = 0;
     }
     CHECK(F28335_Target_Init(&Target, &Cfg) == PE_OK);
     Phs[0]->TZFLG.bit.OST = Phs[5]->TZFLG.bit.OST = 1;
-    F28335_ePWM_Inhibit();
+    F28335_ePWM_Inhibit(false);
     F28335_Target_Finish(&Target, F28335_TZ_Read());
     CHECK(Target.Trip_Phs_Mask == 33 && Target.RTE.Drive.Trip_Bridge_Mask == 3 && Target.Out.Flt == PE_F_TRIP);
     CHECK(Target.RTE.PWM.is_Inhibit_Cmd && F28335_TZ_Read() == 33);
@@ -617,6 +709,7 @@ static int Test_ADC_Sources(void)
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
     for (int i = 0; i < 4; ++i) {
         Struct_F28335_Target Target;
+        SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 0;
         CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && F28335_Drv_Init(Target.TBPRD));
         const Struct_ADC_Cfg ADC_Cfg = {i<2 ? PE_ADC_MANUAL : PE_ADC_AUTO,
                                   i%2 ? PE_ADC_AUTO : PE_ADC_MANUAL,8,0.99f};
@@ -851,6 +944,12 @@ static int Test_ADC_Concurrent(void)
     CHECK(Param_Calib_Step(&Target.RTE,Param_Calib)==PE_IDLE);
     Param_Calib.e_Action=PE_APPLY; ++Param_Calib.ID;
     CHECK(Param_Calib_Step(&Target.RTE,Param_Calib)==PE_READY);
+    /* 未收到命令不能充当明确禁用。原质量矩阵统一从显式禁用开始。 */
+    Struct_F28335_Target Missing=Target;
+    CHECK(F28335_Target_IO_Step(&Missing,&Raw_R)==PE_OK);
+    F28335_Target_Finish(&Missing,0);
+    CHECK(Missing.RTE.Param_Calib.e_Status==PE_DENIED && !Missing.In.Drive_Cmd.is_Valid);
+    Target.Drive_Cmd_Ovrd.enb=true; /* 冷建后的本地使能为低 */
     for (int k=0;k<7;++k) {
         Struct_F28335_Target Trial=Target;
         Struct_F28335_Raw Raw_X=Raw_R;
@@ -988,11 +1087,57 @@ static int Test_ADC_Concurrent(void)
     return 0;
 }
 
+static int Test_CAN(void)
+{
+    Struct_CAN_FIFO RxQ={0};
+    CCE_Fail=1;
+    CHECK(!F28335_CAN_Init() && !ECanaRegs.CANME.all && !ECanaRegs.CANGIM.all);
+    CCE_Fail=2;
+    CHECK(!F28335_CAN_Init() && !ECanaRegs.CANME.all && !ECanaRegs.CANGIM.all);
+    CCE_Fail=0;
+    CHECK(F28335_CAN_Init());
+    CHECK(SysCtrlRegs.PCLKCR0.bit.ECANAENCLK && GpioCtrlRegs.GPAQSEL2.bit.GPIO30==3);
+    CHECK(GpioCtrlRegs.GPAMUX2.bit.GPIO30==1 && GpioCtrlRegs.GPAMUX2.bit.GPIO31==1);
+    CHECK(ECanaRegs.CANBTC.all==0x4013dUL && ECanaRegs.CANMC.all==0x2480UL);
+    CHECK(ECanaRegs.CANME.all==0xdf000002UL && ECanaRegs.CANMIM.all==2 && ECanaRegs.CANMD.all==2);
+    CHECK(ECanaRegs.CANGIM.all==1 && ECanaRegs.CANMIL.all==0 && ECanaMboxes.MBOX1.MSGID.all==0x00400000UL);
+    CHECK(ECanaMboxes.MBOX31.MSGID.all==(0xe0UL<<18) && ECanaMboxes.MBOX30.MSGCTRL.all==4);
+    CHECK(ECanaMboxes.MBOX28.MSGID.all==(0xf0UL<<18) && ECanaMboxes.MBOX24.MSGID.all==(0xf4UL<<18));
+    F28335_CAN_Read(&RxQ,100);
+    CHECK(!RxQ.Write);
+    ECanaRegs.CANRMP.all=ECanaRegs.CANRML.all=6;
+    ECanaMboxes.MBOX1.MDL.all=0xff83ff01UL;
+    ECanaMboxes.MBOX1.MDH.all=0xdeadbeefUL;
+    F28335_CAN_Read(&RxQ,200);
+    CHECK(RxQ.Slot[0].Rx_us==200);
+    CHECK(RxQ.Write==1 && RxQ.Slot[0].MDL==0xff83ff01UL && RxQ.Lost==1);
+    CHECK(ECanaRegs.CANRMP.all==4 && ECanaRegs.CANRML.all==4);
+    ECanaRegs.CANRMP.all|=2;
+    CAN_Overwrite=1;
+    F28335_CAN_Read(&RxQ,300);
+    CHECK(RxQ.Write==2 && RxQ.Slot[1].MDL==0xfc180005UL && RxQ.Unstable==1);
+    ECanaRegs.CANRMP.all|=2;
+    CAN_Overwrite=2;
+    F28335_CAN_Read(&RxQ,400);
+    CHECK(RxQ.Write==2 && RxQ.Unstable==3 && ECanaRegs.CANRMP.all==6);
+    F28335_CAN_Read(&RxQ,500);
+    CHECK(RxQ.Overflow==1 && RxQ.Write==2 && RxQ.Slot[0].MDL==0xff83ff01UL);
+    Struct_CAN_Data Data={0x41011,0x111000fe};
+    CHECK(F28335_CAN_Send(PE_CAN_E0,&Data) && ECanaRegs.CANTRS.all==0x80000000UL);
+    Data.MDL=0;
+    CHECK(!F28335_CAN_Send(PE_CAN_E0,&Data) && ECanaMboxes.MBOX31.MDL.all==0x41011UL);
+    ECanaRegs.CANES.all=0x40000UL;
+    CHECK(!F28335_CAN_Send(PE_CAN_E1,&Data));
+    return 0;
+}
+
 #if PE_INTEGRATION_TEST
 TestPie PieCtrlRegs;
 TestVector PieVectTable;
 unsigned IER, IFR, Interrupts=1, Watchdog=1, PLL, Divider;
 static bool is_Clk_Conflict;
+static bool is_Startup_Timeout, is_Initial_IRQ;
+static unsigned Nested, Break_At, Seen_Write;
 
 void InitPieCtrl(void)
 {
@@ -1007,23 +1152,66 @@ void InitPieVectTable(void)
     if (is_Clk_Conflict) SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC=1;
 }
 
+void IT_CAN_Preempt(unsigned Stage, unsigned Write)
+{
+    if (Nested!=1 || Stage!=Break_At || !Interrupts || IER!=M_INT3 || !PieCtrlRegs.PIEIER3.bit.INTx1) return;
+    Seen_Write=Write;
+    Nested=2;
+    Interrupts=0;
+    PieVectTable.EPWM1_INT();
+    if (!Interrupts && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3 && IER==M_INT3) Nested=3;
+    Interrupts=1;
+}
+
+void IT_Interrupt_Enable(void)
+{
+    Interrupts=1;
+    if (Nested==1) {
+        IT_CAN_Preempt(0,0);
+        return;
+    }
+    if (is_Initial_IRQ || is_Startup_Timeout || !SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC) return;
+    is_Initial_IRQ=true;
+    Test_Setup_Sample();
+    AdcRegs.ADCST.bit.INT_SEQ1=0; /* 首次中断先于 ADC 完整首帧 */
+    Test_PWM_Zero_Load();
+    PieVectTable.EPWM1_INT();
+}
+
 int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, void (*Background)(void))
 {
     CHECK(!Watchdog && PLL==10 && Divider==2 && !IFR && *Idle==0);
     CHECK(SysCtrlRegs.PCLKCR3.bit.CPUTIMER2ENCLK==1 && Timer.TCR.bit.TIE==0);
     CHECK(Timer.PRD.all==UINT32_MAX && Timer.TPR.all==149 && !Timer.TPRH.all && Timer.TCR.bit.TRB);
+    if (CCE_Fail) {
+        CHECK(Target->e_Status==PE_INVALID && Target->RTE.PWM.is_Inhibit_Cmd && (Target->Out.Flt&PE_F_CONFIG));
+        CHECK(!IER && !Interrupts && !PieVectTable.ECAN0INTA && !PieVectTable.EPWM1_INT);
+        CHECK(!SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC && !(GpioCtrlRegs.GPAMUX1.all&0xffffffUL));
+        return 0;
+    }
     if (is_Clk_Conflict) {
         CHECK(Target->e_Status==PE_INVALID && Target->RTE.PWM.is_Inhibit_Cmd && (Target->Out.Flt&PE_F_CONFIG));
         CHECK(!IER && !Interrupts && !PieVectTable.EPWM1_INT && Timer.TCR.bit.TSS);
         return 0;
     }
+    if (is_Startup_Timeout) {
+        CHECK(Target->e_Status==PE_INVALID && (Target->Out.Flt&PE_F_CONFIG) && !Target->Entries);
+        CHECK(!Interrupts && !(GpioCtrlRegs.GPAMUX1.all&0xffffffUL));
+        CHECK((GpioCtrlRegs.GPADIR.all&0xfffU)==0xfffU);
+        return 0;
+    }
     CHECK(Target->e_Status==PE_WAIT && Target->RTE.PWM.is_Inhibit_Cmd && Target->TBPRD==7500);
-    CHECK(PieVectTable.EPWM1_INT==ePWM_ISR && Interrupts && IER==M_INT3);
+    CHECK(PieVectTable.EPWM1_INT==ePWM_ISR && Interrupts && IER==(M_INT3|M_INT9));
+    CHECK(PieVectTable.ECAN0INTA==eCAN0_ISR && PieCtrlRegs.PIEIER9.bit.INTx5);
     CHECK(SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC && !Timer.TCR.bit.TSS);
     CHECK(EPwm1Regs.ETSEL.bit.INTSEL==ET_CTR_ZERO && EPwm1Regs.ETSEL.bit.INTEN);
     CHECK(EPwm1Regs.ETPS.bit.INTPRD==ET_1ST && PieCtrlRegs.PIEIER3.bit.INTx1);
+    CHECK(Target->Entries==1 && !Target->Completed && !Target->Samples);
+    CHECK((GpioCtrlRegs.GPAMUX1.all&0xffffffUL)==0x555555UL);
+    CHECK(Target->RTE.Active.Cfg.is_Bootstrap && Target->RTE.Active.Cfg.Charge_Time==200000U);
+    const uint32_t Initial_Time=Target->In.Now;
     Background();
-    CHECK(*Idle==1 && !Target->Entries);
+    CHECK(*Idle==1 && Target->Entries==1);
     const Struct_Param_Calib Edit={1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
     CHECK(Param_Calib_Req(&Target->RTE,Edit)==PE_QUEUED);
     /* 从安装好的中断向量进入。ISR 不处理后台的 QUEUED 请求。 */
@@ -1032,11 +1220,11 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
     PieCtrlRegs.PIEACK.all=0;
     Timer.TIM.all=UINT32_MAX-99U;
     PieVectTable.EPWM1_INT();
-    CHECK(Target->In.Now==100 && Target->Entries==1 && Target->Completed==1 && !Target->In.Drive_Cmd.is_Enb);
+    CHECK(Target->In.Now==Initial_Time+100 && Target->Entries==2 && Target->Completed==1 && !Target->In.Drive_Cmd.is_Enb);
     CHECK(Transfers==2 && Target->In.Cur_Phs_Valid_Mask==63 && Target->In.Dc_Bus_Volt_Valid_Mask==3);
     CHECK(Target->RTE.Param_Calib.e_Status==PE_QUEUED && Target->RTE.PWM.is_Inhibit_Cmd && *Idle==1);
     CHECK(EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
-    for (int i=0;i<6;++i) CHECK(Phs[i]->AQCSFRC.all==5 && Phs[i]->CMPA.half.CMPA==3750);
+    for (int i=0;i<6;++i) CHECK(Phs[i]->AQCSFRC.all==5 && !Phs[i]->CMPA.half.CMPA);
     Background();
     CHECK(Target->RTE.Param_Calib.e_Status==PE_IDLE && *Idle==2 && Target->RTE.Param_Calib.Pending.Mtr.Rs==0.3f);
     Background();
@@ -1048,16 +1236,130 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
     Timer.TIM.all=UINT32_MAX-199U;
     PieVectTable.EPWM1_INT();
     CHECK(Transfers==2 && EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
-    CHECK(Target->In.Now==200 && Target->Entries==2 &&
+    CHECK(Target->In.Now==Initial_Time+200 && Target->Entries==3 &&
           Target->Trip_Phs_Mask==32 && Target->RTE.Drive.Trip_Bridge_Mask==2);
     CHECK((Target->Out.Flt&PE_F_TRIP) && Target->RTE.PWM.is_Inhibit_Cmd && EPwm6Regs.TZFLG.bit.OST);
-    const Struct_Drive_Cfg Rst=Product_Cfg_Default();
+    Struct_Drive_Cfg Rst=Product_Cfg_Default();
+    Rst.is_Bootstrap=true;
     CHECK(F28335_Target_Init(Target,&Rst)==PE_OK);
     EPwm6Regs.TZFLG.bit.OST=0;
     Test_Setup_Sample();
     AdcRegs.ADCST.bit.INT_SEQ1=0;
     PieVectTable.EPWM1_INT();
     CHECK(Target->e_Status==PE_WAIT && Target->RTE.PWM.is_Inhibit_Cmd && !Target->Completed);
+    /* 两层真实 ISR。模拟硬件在 CAN 入口置 INTM、保存 IER，返回时恢复。 */
+    Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+    ECanaMboxes.MBOX1.MDL.all=0x0000fe00UL;
+    ECanaRegs.CANRMP.all=2;
+    const unsigned Saved=IER;
+    Nested=1;
+    Interrupts=0;
+    PieVectTable.ECAN0INTA();
+    CHECK(!Interrupts && Nested==3 && PieCtrlRegs.PIEACK.all==PIEACK_GROUP9);
+    CHECK(Target->Entries==2 && Target->Com.Rx.Write==1 && !Target->Com.is_Seen && !Target->In.Drive_Cmd.Owner);
+    IER=Saved;
+    Interrupts=1;
+    Background();
+    CHECK(Target->Com.Cmd.is_Ready && !Target->In.Drive_Cmd.Owner);
+    /* 在读完邮箱、写完槽、更新索引后分别挂起主控。每次只消费已发布的版本。 */
+    for (Break_At=1;Break_At<=3;++Break_At) {
+        Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+        ECanaRegs.CANRMP.all=2;
+        const uint16_t Write=Target->Com.Rx.Write;
+        const uint32_t Entry=Target->Entries;
+        Nested=1;
+        Interrupts=0;
+        PieVectTable.ECAN0INTA();
+        CHECK(Nested==3 && !Interrupts && Target->Entries==Entry+1 && PieCtrlRegs.PIEACK.all==PIEACK_GROUP9);
+        CHECK(Seen_Write==(unsigned)Write+(Break_At==3?1U:0U) && Target->Com.Rx.Write==Write+1U);
+        CHECK(Target->Com.Rx.Read==Write && Target->Com.Last_HB==254);
+        IER=Saved;
+        Interrupts=1;
+        Background();
+        CHECK(Target->Com.Rx.Read==Target->Com.Rx.Write && !Target->Com.Cmd.is_Ready);
+    }
+    for(unsigned k=0;k<2202;++k) {
+        Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+        Timer.TIM.all=UINT32_MAX-1000U-100U*k;
+        PieVectTable.EPWM1_INT();
+        Background();
+        ECanaRegs.CANTRS.all=0;
+    }
+    CHECK(Target->Out.e_Mode==PE_STANDBY && Target->Com.Last_HB==254 && Target->In.Drive_Cmd.Owner==PE_INPUT_CAN);
+    ECanaMboxes.MBOX1.MDL.all=0x0064ff01UL;
+    ECanaRegs.CANRMP.all=2;
+    PieVectTable.ECAN0INTA();
+    IER=Saved;
+    Interrupts=1;
+    Background();
+    Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+    PieVectTable.EPWM1_INT();
+    CHECK(Target->Out.e_Mode==PE_BOOTSTRAP && Target->In.Drive_Cmd.Target==1 && !Target->Out.Flt);
+    /* 真实后台供给 10 ms 心跳。满 200 ms 的同拍恢复死区和 50% PWM。 */
+    const uint32_t Begin=Target->Com.Now;
+    for (unsigned k=1;k<=2000;++k) {
+        Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+        Timer.TIM.all=UINT32_MAX-Begin-100U*k;
+        if (!(k%100)) {
+            ECanaMboxes.MBOX1.MDL.all=0x00640009UL|((k/100U-1U)<<8);
+            ECanaRegs.CANRMP.all=2;
+            PieVectTable.ECAN0INTA();
+            IER=Saved;
+            Interrupts=1;
+            Background();
+        }
+        Test_PWM_Zero_Load();
+        PieVectTable.EPWM1_INT();
+        CHECK(!Target->Out.Flt && Target->Out.e_Mode==(k<2000?PE_BOOTSTRAP:PE_RUN));
+        for (unsigned i=0;i<6;++i) {
+            CHECK(Phs[i]->CMPA.half.CMPA==3750);
+            if (k<2000) CHECK(Phs[i]->AQCSFRC.all==(i%3==k%3?1U:5U) && !Phs[i]->DBCTL.all);
+            else CHECK(!Phs[i]->AQCSFRC.all && Phs[i]->DBCTL.all==11U);
+        }
+        Background();
+        if(k>100 && !(Target->Com.Ticks%10)) CHECK((ECanaRegs.CANTRS.all&0x1f000000UL)==0x1f000000UL);
+        ECanaRegs.CANTRS.all=0;
+    }
+    CHECK(!Target->Out.is_Cur_Ctrl_Called && Target->Out.Gate_Req.is_Permit);
+    /* 最后一次自举后的零点先装载 RUN 解除，确保从真实互补输出撤权。 */
+    Test_PWM_Zero_Load();
+    for (int i=0;i<6;++i) CHECK(!Phs[i]->AQ_Active && Phs[i]->DBCTL.all==0xb);
+    /* 新心跳改变模式，收回使能。保持高电平不能再次启动。 */
+    ECanaMboxes.MBOX1.MDL.all=0x02581405UL;
+    ECanaRegs.CANRMP.all=2;
+    PieVectTable.ECAN0INTA();
+    IER=Saved;
+    Interrupts=1;
+    Background();
+    do {
+        Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+        PieVectTable.EPWM1_INT();
+        CHECK(Target->Out.e_Mode==PE_STANDBY && Target->RTE.PWM.is_Inhibit_Cmd && !Target->Com.is_Scope);
+        /* 直接核对 ISR 出口，不借下一次零点补做封波。 */
+        CHECK(F28335_ePWM_Is_Inhibited());
+        Background();
+        CHECK(!(ECanaRegs.CANTRS.all&0x1f000000UL));
+        ECanaRegs.CANTRS.all=0;
+    } while (Target->Com.Ticks!=99);
+    /* 在业务组到期的同一出口叠加 F16 和 UVW OST。 */
+    Test_ADC_Sample(ADC_Vectors[ADC_ZERO_STARTUP]);
+    Timer.TIM.all=UINT32_MAX-Target->Com.Last_us-199999U;
+    EPwm6Regs.TZFLG.bit.OST=1;
+    PieVectTable.EPWM1_INT();
+    CHECK(Target->Out.e_Mode==PE_FAILURE && Target->RTE.PWM.is_Inhibit_Cmd);
+    CHECK((Target->Out.Flt&(PE_F_TRIP|PE_F_LINK))==(PE_F_TRIP|PE_F_LINK));
+    Background();
+    CHECK(ECanaMboxes.MBOX31.MDL.all==5U && !(ECanaMboxes.MBOX31.MDH.all&0xff00U));
+    CHECK(ECanaRegs.CANTRS.all & 0x80000000UL);
+    EPwm6Regs.TZFLG.bit.OST=0;
+    /* 重新走真实启动体，模拟首个中断在等待上限内没有到达。 */
+    CCE_Fail=1;
+    CHECK(!IT_Board_Start());
+    CCE_Fail=2;
+    CHECK(!IT_Board_Start());
+    CCE_Fail=0;
+    is_Startup_Timeout=true;
+    CHECK(!IT_Board_Start());
     return 0;
 }
 #endif
@@ -1070,6 +1372,7 @@ int Test_Case_Step(const char *Case_Name)
         return IT_Board_Start();
     }
 #endif
+    if (!strcmp(Case_Name, "can")) return Test_CAN();
     if (!strcmp(Case_Name, "adc_sources")) return Test_ADC_Sources();
     if (!strcmp(Case_Name, "adc_switch")) return Test_ADC_Switch();
     if (!strcmp(Case_Name, "adc_evidence")) return Test_ADC_Evidence();

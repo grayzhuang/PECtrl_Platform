@@ -55,7 +55,8 @@ target_link_libraries(pe_drive_rte PUBLIC pe_drive pe_services)
 option(PE_BUILD_PC "Build the PC libraries and enable PC targets" ON)
 if(PE_BUILD_PC)
     add_library(pe_drive_pc STATIC A06_Simulation/PC/Drive_PC.c A06_Simulation/PC/Drive_Replay.c
-        A06_Simulation/PC/PC_PWM_ISR.c A00_Products/DTP/F28335/F28335_Target.c)
+        A06_Simulation/PC/PC_PWM_ISR.c A00_Products/DTP/F28335/F28335_Target.c
+        A00_Products/DTP/F28335/DTP_Com.c)
     target_include_directories(pe_drive_pc PUBLIC A06_Simulation/PC A00_Products/DTP/F28335)
     target_compile_definitions(pe_drive_pc PRIVATE PE_VIRTUAL_IO=1)
     target_link_libraries(pe_drive_pc PUBLIC pe_drive_rte)

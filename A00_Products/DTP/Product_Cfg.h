@@ -16,6 +16,7 @@
 typedef struct {
     float Dc_Bus_Under_Volt, Dc_Bus_Over_Volt; /* V，动作包含等号 */
     uint32_t On_Time, Off_Time; /* 动作及恢复确认时长，µs */
+    bool is_F16_Masked;
 } Struct_Common_Flt_Cfg;
 
 typedef struct {
@@ -34,7 +35,8 @@ typedef struct {
     Struct_Common_Flt_Cfg Common_Flt;
     Struct_Mod_Cfg Mod;
     bool is_Bootstrap;
-    uint32_t Charge_Time, Bootstrap_Exit_Timeout, Total_Time;
+    bool is_CAN_Rst_Authorized; /* 仅软件复位，默认不授权 */
+    uint32_t Charge_Time; /* 自举入态到 Run 的时长，μs */
     Struct_Bridge Bridge[2];
     Struct_Cur_Cmd_Cfg Cur_Cmd_Cfg;
     Struct_Axes Kp, Ki; /* V/A、V/(A·s) */

@@ -24,7 +24,7 @@ Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32
     In.Drive_Cmd.Target = 1.2f;
     In.Drive_Cmd.Trq_Lim = Cfg->Cur_Cmd_Cfg.Trq_Lim;
     In.is_Present = In.is_Pos_Valid = In.is_Self_Test_OK = In.is_Offs_OK = true;
-    In.is_PWM_Inhibited = RTE->PWM.is_Inhibit_Cmd;
+    In.is_PWM_Inhibited = RTE->PWM.is_Inhibit_Cmd && RTE->Drive.e_Mode != PE_BOOTSTRAP;
     In.is_Service_Released = true;
     In.Cur_Phs_Valid_Mask = 63;
     In.Dc_Bus_Volt_Valid_Mask = Dc_Bus_Volt_Valid_Mask;

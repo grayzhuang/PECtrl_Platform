@@ -206,7 +206,8 @@ void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Ca
     Out->is_Waiting = false;
 }
 
-static void Param_Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, uint32_t Flt, uint32_t *Ver)
+static void Param_Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, uint32_t Flt, uint32_t *Ver,
+                              bool is_Board)
 {
     Struct_Param_Calib_State *Param_Calib_State = &RTE->Param_Calib;
     const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
@@ -215,11 +216,11 @@ static void Param_Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, 
     const bool is_Online = Param_Calib_State->Req.e_Action == PE_SPEED_RATE;
     /* READY 只由停机采用和在线斜率发布。服务及入口跳闸已在 faults 中。 */
     if (Flt || RTE->Drive.Flt_Latched || !Drive_Cmd->is_Valid || !Drive_Cmd->Owner ||
-        In->Now - Drive_Cmd->Time >= Cfg->Cmd_Time) goto denied;
+        (!is_Board && In->Now - Drive_Cmd->Time >= Cfg->Cmd_Time)) goto denied;
     if (is_Online) {
         if (RTE->Drive.e_Mode != PE_RUN || RTE->Drive.e_Src != PE_SPEED || Drive_Cmd->e_Src != PE_SPEED ||
             Drive_Cmd->Owner != RTE->Drive.Owner || !Drive_Cmd->is_Enb || Drive_Cmd->is_Rst ||
-            !isfinite(Drive_Cmd->Target) || !In_Range(0, Drive_Cmd->Trq_Lim)) goto denied;
+            (!is_Board && (!isfinite(Drive_Cmd->Target) || !In_Range(0, Drive_Cmd->Trq_Lim)))) goto denied;
     } else if (RTE->Drive.e_Mode != PE_STANDBY || !In->is_PWM_Inhibited || Drive_Cmd->is_Enb) goto denied;
     if (RTE->is_Acquired && !Fbk_Frame_Valid(&RTE->Drive, In)) goto denied;
     for (int i = 0; i < 6; ++i)
@@ -254,6 +255,9 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
 {
     const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
     uint32_t Flt = In->Trip_Bridge_Mask ? PE_F_TRIP : 0;
+    const bool is_Board = e_Path == PE_PATH_ACTIVE && In->e_Cmd_Input != PE_INPUT_OTHER;
+    if (is_Board && In->e_Cmd_Input == PE_INPUT_CAN && In->is_Heartbeat_Lost && !Cfg->Common_Flt.is_F16_Masked)
+        Flt |= PE_F_LINK;
     if (e_Path == PE_PATH_FRAME) {
         if (In->Inst != RTE->Drive.Inst || In->Ver != RTE->Active.Ver)
             Flt |= PE_F_FRAME;
@@ -295,10 +299,12 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
             const Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
             const bool is_OK = !Flt && !(RTE->Drive.Flt_Latched & (PE_F_CONFIG | PE_F_SERVICE)) &&
                 In->is_PWM_Inhibited && is_Done && Drive_Cmd->is_Valid && Drive_Cmd->Owner && !Drive_Cmd->is_Enb &&
-                In->Now - Drive_Cmd->Time < Cfg->Cmd_Time;
+                (is_Board ? !(In->is_Heartbeat_Lost && (RTE->Drive.Flt_Latched & PE_F_LINK)) :
+                 In->Now - Drive_Cmd->Time < Cfg->Cmd_Time);
+            const bool is_New = is_Board ? In->is_Drive_Cmd_New :
+                Drive_Cmd->Sequence != Edge->Sequence && Drive_Cmd->Sequence - Edge->Sequence <= UINT32_MAX/2U;
             if (is_OK && Drive_Cmd->is_Rst && In->is_Rst_Authorized && Edge->is_Low_Rst &&
-                Edge->Owner == Drive_Cmd->Owner && Drive_Cmd->Sequence != Edge->Sequence &&
-                Drive_Cmd->Sequence - Edge->Sequence <= UINT32_MAX/2U) {
+                Edge->Owner == Drive_Cmd->Owner && is_New) {
                 RTE->Drive.Flt_Latched = 0;
                 RTE->Drive.e_Mode = PE_SLEEP;
                 *Edge = (Struct_Drive_Cmd_Edge){0};
@@ -307,8 +313,10 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
                 Out->is_Waiting = true;
                 return PE_WAIT;
             }
+            const bool is_Low = is_OK && !Drive_Cmd->is_Rst &&
+                (!is_Board || is_New || (Edge->Owner == Drive_Cmd->Owner && Edge->is_Low_Rst));
             Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
-            Edge->is_Low_Rst = is_OK && !Drive_Cmd->is_Rst;
+            Edge->is_Low_Rst = is_Low;
             Edge->Owner = Drive_Cmd->Owner;
             Edge->Sequence = Drive_Cmd->Sequence;
             return PE_REJECTED;
@@ -342,7 +350,7 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
     RTE->Sample = In->Sample;
     RTE->Evt = In->Evt;
     Stamp->Ver = In->Ver;
-    if (RTE->Param_Calib.e_Status == PE_READY) Param_Calib_Apply(RTE, In, Flt, &Stamp->Ver);
+    if (RTE->Param_Calib.e_Status == PE_READY) Param_Calib_Apply(RTE, In, Flt, &Stamp->Ver, is_Board);
     RTE->is_Acquired = true;
     Stamp->is_Rst_Authorized = !Flt && In->is_Rst_Authorized;
     RTE->Drive.Flt_Latched |= Flt;
@@ -385,8 +393,13 @@ Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepa
     (void)Prepared;
     if (e_Status != PE_OK) return e_Status;
     if (!Out->Flt && Out->Gate_Req.is_Permit && Window->PWM_Available_Mask == 63) {
-        PWM_Cmp_Prepared_Step(&Out->Gate_Req.Duty, &RTE->PWM);
-        RTE->PWM.is_Inhibit_Cmd = false;
+        if (Out->Gate_Req.e_Gate == PE_GATE_PWM) {
+            PWM_Cmp_Prepared_Step(&Out->Gate_Req.Duty, &RTE->PWM);
+            RTE->PWM.is_Inhibit_Cmd = false;
+        }
+    } else if (Window->PWM_Available_Mask != 63) {
+        RTE->Drive.is_Boot_Run_Pending = false;
+        if (Out->Gate_Req.e_Gate == PE_GATE_BOOT) Out->Gate_Req = Empty_Out.Gate_Req;
     }
     return PE_OK;
 }

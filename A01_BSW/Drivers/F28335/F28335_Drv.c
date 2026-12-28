@@ -10,9 +10,145 @@ static volatile struct EPWM_REGS *const PWM[6] = {
 /* 当前装配仅选择两桥 VFO。TZSEL 的 OSHT1、OSHT4 见 SPRUI07 表 3-38。 */
 enum { ABC_VFO_OST = 1U << 8, UVW_VFO_OST = 1U << 11 };
 
-static uint32_t Timer_Read(void)
+enum { PWM_FORCE_LOW = 5U, PWM_DB_BYPASS = 0U, PWM_DB_COMPLEMENTARY = 0x000bU };
+static uint16_t Boot_Phase;
+
+uint32_t F28335_Timer_Read(void)
 {
     return UINT32_MAX - CpuTimer2Regs.TIM.all;
+}
+
+#define CAN_RX_MASK 2UL
+#define CAN_TX_MASK 0xdf000000UL
+#define CAN_BO (1UL << 18)
+static volatile struct MBOX *const CAN_Tx[PE_CAN_COUNT] = {
+    &ECanaMboxes.MBOX31, &ECanaMboxes.MBOX30, &ECanaMboxes.MBOX28, &ECanaMboxes.MBOX27,
+    &ECanaMboxes.MBOX26, &ECanaMboxes.MBOX25, &ECanaMboxes.MBOX24
+};
+static const uint16_t CAN_Box[PE_CAN_COUNT] = {31,30,28,27,26,25,24};
+
+static bool CAN_CCE_Wait(uint32_t Expected)
+{
+    const uint32_t Start = F28335_Timer_Read();
+    for (uint16_t i = 0; i < 4096U; ++i) {
+#ifdef PE_TEST_REGISTERS_H
+        Test_CAN_CCE();
+#endif
+        if ((ECanaRegs.CANES.all & 16UL) == Expected) return true;
+        if (F28335_Timer_Read() - Start >= 1000UL) break;
+    }
+    return false;
+}
+
+bool F28335_CAN_Init(void)
+{
+    /* SPRUI07 §13，控制寄存器均用 32 位访问。时钟 75 MHz / 5 / (1+8+6)。 */
+    const uint32_t MC = (1UL << 13) | (1UL << 10) | (1UL << 7); /* eCAN、DBO、ABO */
+    EALLOW;
+    SysCtrlRegs.PCLKCR0.bit.ECANAENCLK = 1;
+    GpioCtrlRegs.GPAPUD.all &= ~0xc0000000UL;
+    GpioCtrlRegs.GPAQSEL2.bit.GPIO30 = 3;
+    GpioCtrlRegs.GPAMUX2.bit.GPIO30 = 1;
+    GpioCtrlRegs.GPAMUX2.bit.GPIO31 = 1;
+    ECanaRegs.CANTIOC.all = 8U;
+    ECanaRegs.CANRIOC.all = 8U;
+    ECanaRegs.CANGIM.all = 0;
+    ECanaRegs.CANME.all = 0;
+    ECanaRegs.CANMC.all = MC | (1UL << 12);
+    EDIS;
+    if (!CAN_CCE_Wait(16U)) return false;
+    EALLOW;
+    ECanaRegs.CANBTC.all = (4UL << 16) | (1UL << 8) | (7UL << 3) | 5UL;
+    ECanaRegs.CANMC.all = MC;
+    EDIS;
+    if (!CAN_CCE_Wait(0)) return false;
+    EALLOW;
+    ECanaRegs.CANMD.all = CAN_RX_MASK;
+    ECanaMboxes.MBOX1.MSGID.all = 0x010UL << 18;
+    ECanaMboxes.MBOX1.MSGCTRL.all = 4U;
+    for (uint16_t i = 0; i < PE_CAN_COUNT; ++i) {
+        const uint32_t ID = i < PE_CAN_F0 ? 0xe0UL+i : 0xf0UL+i-PE_CAN_F0;
+        CAN_Tx[i]->MSGID.all = ID << 18;
+        CAN_Tx[i]->MSGCTRL.all = i == PE_CAN_E1 ? 4U : 8U;
+    }
+    ECanaRegs.CANTRR.all = CAN_TX_MASK;
+    ECanaRegs.CANTA.all = CAN_TX_MASK;
+    ECanaRegs.CANRMP.all = CAN_RX_MASK;
+    ECanaRegs.CANRML.all = CAN_RX_MASK;
+#ifdef PE_TEST_REGISTERS_H
+    ECanaRegs.CANRMP.all = ECanaRegs.CANRML.all = 0;
+#endif
+    ECanaRegs.CANOPC.all = 0;
+    ECanaRegs.CANMIL.all = 0;
+    ECanaRegs.CANMIM.all = CAN_RX_MASK;
+    ECanaRegs.CANME.all = CAN_RX_MASK | CAN_TX_MASK;
+    ECanaRegs.CANGIM.all = 1U;
+    EDIS;
+    return true;
+}
+
+void F28335_CAN_Read(volatile Struct_CAN_FIFO *Rx, uint32_t Rx_us)
+{
+    if (!(ECanaRegs.CANRMP.all & CAN_RX_MASK)) return;
+    for (unsigned i = 0; i < 2U; ++i) {
+        if (ECanaRegs.CANRML.all & CAN_RX_MASK) {
+            ++Rx->Lost;
+#ifdef PE_TEST_REGISTERS_H
+            ECanaRegs.CANRML.all &= ~CAN_RX_MASK;
+#else
+            ECanaRegs.CANRML.all = CAN_RX_MASK;
+#endif
+        }
+        /* 仅清本邮箱。复制中被覆盖则重取一次，仍不稳定就留给下一次中断。 */
+#ifdef PE_TEST_REGISTERS_H
+        ECanaRegs.CANRMP.all &= ~CAN_RX_MASK;
+#else
+        ECanaRegs.CANRMP.all = CAN_RX_MASK;
+#endif
+        Struct_CAN_Rx Frame;
+        Frame.Rx_us = i ? F28335_Timer_Read() : Rx_us;
+        Frame.ID = ECanaMboxes.MBOX1.MSGID.all;
+        Frame.Ctrl = ECanaMboxes.MBOX1.MSGCTRL.all;
+        Frame.MDL = ECanaMboxes.MBOX1.MDL.all;
+#if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
+        IT_CAN_Preempt(1, Rx->Write);
+#endif
+#ifdef PE_TEST_REGISTERS_H
+        Test_CAN_Overwrite();
+#endif
+        if (ECanaRegs.CANRMP.all & CAN_RX_MASK) {
+            ++Rx->Unstable;
+            continue;
+        }
+        const uint16_t Write = Rx->Write;
+        if ((uint16_t)(Write - Rx->Read) == 2U) ++Rx->Overflow;
+        else {
+            Rx->Slot[Write & 1U] = Frame;
+#if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
+            IT_CAN_Preempt(2, Rx->Write);
+#endif
+            Rx->Write = (uint16_t)(Write + 1U);
+#if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
+            IT_CAN_Preempt(3, Rx->Write);
+#endif
+        }
+        return;
+    }
+}
+
+bool F28335_CAN_Send(uint16_t Index, const Struct_CAN_Data *Data)
+{
+    const uint32_t Mask = 1UL << CAN_Box[Index];
+    if ((ECanaRegs.CANTRS.all & Mask) || (ECanaRegs.CANES.all & CAN_BO)) return false;
+    CAN_Tx[Index]->MDL.all = Data->MDL;
+    CAN_Tx[Index]->MDH.all = Data->MDH;
+    ECanaRegs.CANTA.all = Mask;
+#ifdef PE_TEST_REGISTERS_H
+    ECanaRegs.CANTRS.all |= Mask;
+#else
+    ECanaRegs.CANTRS.all = Mask;
+#endif
+    return true;
 }
 
 static void ADC_Init(void)
@@ -85,7 +221,7 @@ static void RDC_Pos_Latch(void)
 
 static uint32_t RDC_Pos_Begin(void)
 {
-    const uint32_t Start = Timer_Read();
+    const uint32_t Start = F28335_Timer_Read();
     GpioDataRegs.GPBCLEAR.bit.GPIO57 = 1;
     SpiaRegs.SPITXBUF = 0xfff0U;
     return Start;
@@ -96,7 +232,7 @@ static Enum_RDC_Status RDC_Pos_Read(Struct_F28335_Raw *Raw, uint32_t Start)
     uint16_t High = 0;
     bool is_Second = false;
     /* 两字与重叠取数共享 20 µs，512 轮上限覆盖计时器停转。 */
-    for (uint16_t i = 0; i < 512U && Timer_Read() - Start < 20U; ++i) {
+    for (uint16_t i = 0; i < 512U && F28335_Timer_Read() - Start < 20U; ++i) {
         const union SPISTS_REG State = SpiaRegs.SPISTS;
         if (State.bit.OVERRUN_FLAG) return PE_RDC_OVERRUN;
         if (!State.bit.INT_FLAG) continue;
@@ -115,9 +251,10 @@ static Enum_RDC_Status RDC_Pos_Read(Struct_F28335_Raw *Raw, uint32_t Start)
 static void GPIO_Init(void)
 {
     EALLOW;
-    /* RAM 离线工程隔离 GPIO0..11，不把内部 ePWM 信号引到功率级。 */
-    GpioCtrlRegs.GPADIR.all &= ~0x00000fffUL;
+    /* 时基启动前由普通 GPIO 保持十二路低。先清锁存，再交给输出。 */
+    GpioDataRegs.GPACLEAR.all = 0x00000fffUL;
     GpioCtrlRegs.GPAMUX1.all &= ~0x00ffffffUL;
+    GpioCtrlRegs.GPADIR.all |= 0x00000fffUL;
     /* 两路过热电路未焊接，显式恢复为 GPIO 输入，不将其当作温度正常反馈。 */
     GpioCtrlRegs.GPADIR.bit.GPIO13 = 0;
     GpioCtrlRegs.GPADIR.bit.GPIO16 = 0;
@@ -168,24 +305,69 @@ uint16_t F28335_TZ_Read(void)
     return Mask;
 }
 
-void F28335_ePWM_Inhibit(void)
+void F28335_ePWM_Inhibit(bool is_Normal_Off)
 {
     /* 普通禁止独立于 OST，不清除已有硬件跳闸，也不制造假的硬件故障。 */
     for (int i = 0; i < 6; ++i) {
-        PWM[i]->AQSFRC.bit.RLDCSF = 3; /* 立即强制 */
-        PWM[i]->DBCTL.bit.POLSEL = DB_ACTV_HI;
-        PWM[i]->AQCSFRC.all = 0x0005U; /* A、B 连续强制低 */
+        volatile struct EPWM_REGS *P = PWM[i];
+        /* 先覆盖待装载的解除请求，恢复过零装载后仍保持双低。 */
+        P->AQCSFRC.all = PWM_FORCE_LOW;
+        P->AQSFRC.bit.RLDCSF = 3;
+#ifdef PE_TEST_REGISTERS_H
+        /* 主机替身用两份存储模拟同一地址的影子与活动寄存器。 */
+        const uint16_t Shadow = (uint16_t)P->AQCSFRC.all;
+        P->AQCSFRC.all = P->AQ_Active;
+#endif
+        /* 立即强制在下一 TBCLK 生效，随后才旁路死区，避免露出原始 AQ。 */
+        P->AQCSFRC.all = PWM_FORCE_LOW;
+#ifdef PE_TEST_REGISTERS_H
+        if (P->AQSFRC.bit.RLDCSF == 3) P->AQ_Active = (uint16_t)P->AQCSFRC.all;
+#if PE_INTEGRATION_TEST
+        P->DB_At_Force = P->DBCTL.all;
+#endif
+        P->AQCSFRC.all = Shadow;
+#endif
+        P->DBCTL.all = PWM_DB_BYPASS;
+        P->AQSFRC.bit.RLDCSF = 0;
+    }
+    if (is_Normal_Off) {
+        for (int i = 0; i < 6; ++i) {
+            if (F28335_TZ_Read()) break;
+            PWM[i]->CMPA.half.CMPA = 0;
+        }
     }
 }
 
-static bool GPIO_Isolated(void)
+void ePWM_GPIO_Init(void)
 {
-    return !(GpioCtrlRegs.GPAMUX1.all & 0x00ffffffUL) &&
-           !(GpioCtrlRegs.GPADIR.all & 0x00000fffUL);
+    EALLOW;
+    GpioCtrlRegs.GPAMUX1.all = (GpioCtrlRegs.GPAMUX1.all & ~0x00ffffffUL) | 0x00555555UL;
+    EDIS;
+}
+
+bool F28335_ePWM_Is_Inhibited(void)
+{
+    if (!SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC) return false;
+    for (int i = 0; i < 6; ++i) {
+        volatile struct EPWM_REGS *P = PWM[i];
+        if (P->DBCTL.all != PWM_DB_BYPASS || P->AQSFRC.bit.RLDCSF ||
+            P->AQCSFRC.all != PWM_FORCE_LOW) return false;
+        /* SPRUI07 表 3-32。只读活动强制值，切回过零装载，不写活动值。 */
+        P->AQSFRC.bit.RLDCSF = 3;
+#ifdef PE_TEST_REGISTERS_H
+        const uint16_t Active = P->AQ_Active;
+#else
+        const uint16_t Active = P->AQCSFRC.all;
+#endif
+        P->AQSFRC.bit.RLDCSF = 0;
+        if (Active != PWM_FORCE_LOW) return false;
+    }
+    return true;
 }
 
 bool F28335_Drv_Init(uint16_t Top)
 {
+    GPIO_Init();
     if (Top != 7500U || SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC) return false;
     EALLOW;
     SysCtrlRegs.HISPCP.all = 1;
@@ -194,9 +376,9 @@ bool F28335_Drv_Init(uint16_t Top)
     SysCtrlRegs.PCLKCR0.bit.SPIAENCLK = 1;
     SysCtrlRegs.PCLKCR1.all |= 0x003fU;
     EDIS;
-    GPIO_Init();
     SPI_Init();
     ADC_Init();
+    Boot_Phase = 0;
     for (int i = 0; i < 6; ++i) {
         volatile struct EPWM_REGS *P = PWM[i];
         P->ETSEL.all = 0;
@@ -216,11 +398,10 @@ bool F28335_Drv_Init(uint16_t Top)
         P->AQCTLA.all = 0;
         P->AQCTLA.bit.CAU = AQ_CLEAR;
         P->AQCTLA.bit.CAD = AQ_SET;
-        P->AQCTLB.all = 0;
-        P->AQSFRC.bit.RLDCSF = 3;
-        P->AQCSFRC.all = 5U;
-        P->DBCTL.all = 0;
-        P->DBCTL.bit.OUT_MODE = DB_FULL_ENABLE;
+        P->AQCTLB.all = 0x0108U; /* PRD 置高，CBU 清低，仅自举使用 B 的 AQ 输出 */
+        P->AQSFRC.all = 0;
+        P->AQCSFRC.all = PWM_FORCE_LOW;
+        P->DBCTL.all = PWM_DB_BYPASS;
         P->DBRED = P->DBFED = 300U;
         EALLOW;
         P->TZCTL.bit.TZA = TZ_FORCE_LO;
@@ -233,12 +414,14 @@ bool F28335_Drv_Init(uint16_t Top)
     EPwm1Regs.ETSEL.bit.SOCASEL = ET_CTR_PRD;
     EPwm1Regs.ETPS.bit.SOCAPRD = ET_1ST;
     EPwm1Regs.ETSEL.bit.SOCAEN = 1;
-    return GPIO_Isolated() && AdcRegs.ADCREFSEL.bit.REF_SEL == 1;
+    return AdcRegs.ADCREFSEL.bit.REF_SEL == 1;
 }
 
 void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
 {
-    Raw->IRQ_Time = Timer_Read();
+    Raw->IRQ_Time = F28335_Timer_Read();
+    Raw->is_Bus_Off = (ECanaRegs.CANES.all & CAN_BO) != 0;
+    if (Raw->is_Bus_Off) ECanaRegs.CANTRR.all = CAN_TX_MASK;
     RDC_Pos_Latch();
     const union SPISTS_REG State = SpiaRegs.SPISTS;
     bool is_Taken = false;
@@ -266,20 +449,15 @@ void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
     AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
     EPwm1Regs.ETCLR.bit.SOCA = 1;
     Raw->Trip_Phs_Mask = F28335_TZ_Read();
-    Raw->is_PWM_Inhibited = GPIO_Isolated();
-    /* 离线校零同时要求六路保持连续强制低。这里只能回读 MCU 内部状态。 */
-    for (int i = 0; i < 6; ++i)
-        if (PWM[i]->AQCSFRC.all != 5U || PWM[i]->DBCTL.bit.POLSEL != DB_ACTV_HI)
-            Raw->is_PWM_Inhibited = false;
+    Raw->is_PWM_Inhibited = F28335_ePWM_Is_Inhibited();
 }
 
 void ePWM_Cmp_Write(const uint16_t Cmp[6])
 {
-    if (!GPIO_Isolated() ||
-        Cmp[0] >= EPwm1Regs.TBPRD || Cmp[1] >= EPwm2Regs.TBPRD ||
+    if (Cmp[0] >= EPwm1Regs.TBPRD || Cmp[1] >= EPwm2Regs.TBPRD ||
         Cmp[2] >= EPwm3Regs.TBPRD || Cmp[3] >= EPwm4Regs.TBPRD ||
         Cmp[4] >= EPwm5Regs.TBPRD || Cmp[5] >= EPwm6Regs.TBPRD) {
-        F28335_ePWM_Inhibit();
+        F28335_ePWM_Inhibit(false);
         return;
     }
     /* 异步跳闸停止后续访问，锁存留给紧邻的 ISR 出口处理。 */
@@ -295,10 +473,29 @@ void ePWM_Cmp_Write(const uint16_t Cmp[6])
     EPwm5Regs.CMPA.half.CMPA = Cmp[4];
     if (F28335_TZ_Read()) return;
     EPwm6Regs.CMPA.half.CMPA = Cmp[5];
-    /* 仅允许内部波形。比较值与解除连续强制均在零点装载，GPIO 保持隔离。 */
+    /* 比较值与连续强制解除使用同一零点，死区恢复只在切换时写。 */
+    if (EPwm1Regs.DBCTL.all == PWM_DB_COMPLEMENTARY) return;
     for (int i = 0; i < 6; ++i) {
-        PWM[i]->DBCTL.bit.POLSEL = DB_ACTV_HIC;
-        PWM[i]->AQSFRC.bit.RLDCSF = 0;
+        PWM[i]->DBCTL.all = PWM_DB_COMPLEMENTARY;
         PWM[i]->AQCSFRC.all = 0;
     }
+}
+
+void F28335_ePWM_Boot(void)
+{
+    for (int i = 0; i < 6; ++i) {
+        if (PWM[i]->TBPRD != 7500U) {
+            F28335_ePWM_Inhibit(false);
+            return;
+        }
+    }
+    for (int i = 0; i < 6; ++i) {
+        if (F28335_TZ_Read()) return;
+        PWM[i]->CMPA.half.CMPA = 3750U;
+    }
+    for (int i = 0; i < 6; ++i) {
+        PWM[i]->DBCTL.all = PWM_DB_BYPASS;
+        PWM[i]->AQCSFRC.all = i == Boot_Phase || i == Boot_Phase + 3 ? 1U : PWM_FORCE_LOW;
+    }
+    if (++Boot_Phase == 3U) Boot_Phase = 0;
 }

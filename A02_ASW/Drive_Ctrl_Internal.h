@@ -4,6 +4,11 @@
 
 #include "Drive_Ctrl.h"
 
+#if PE_UNIT_TEST
+typedef struct { uint32_t Inst, Evt; bool is_Start, is_Rst; } Struct_UT_Cmd_Edge;
+extern Struct_UT_Cmd_Edge UT_Cmd_Edge;
+#endif
+
 /* 仅限已构建的控制组、非零实例和独占状态区。 */
 void Drive_State_Init(Struct_Drive_State *State, uint32_t Inst, const Struct_Drive_Param *Param);
 /* ASW 与 RTE 共用。仅在已有故障或锁存时调用，不重建整个实例。 */
@@ -21,7 +26,7 @@ Enum_Status Drive_Ctrl_Active_Step(Struct_Drive_State *State, const Struct_Drive
                                    Enum_Mtr_Path e_Path);
 void Mtr_Ctrl_Rst(Struct_Mtr_Ctrl_State *State);
 void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                        const Struct_Drive_In *In, bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out,
+                        const Struct_Drive_In *In, bool is_Spd_Due, float Old_Spd, bool is_Boot_Run_Entry, Struct_Drive_Out *Out,
                         Enum_Mtr_Path e_Path);
 
 #if PE_INTEGRATION_TEST

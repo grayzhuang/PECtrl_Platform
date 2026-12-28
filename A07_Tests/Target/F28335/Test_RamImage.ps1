@@ -34,6 +34,10 @@ try {
     if (!($archive -match '来源未登记') -or (Test-Path $trace)) { throw '把历史映像当成了正式构建。' }
     $sourceXml = Get-Content -Raw -LiteralPath $xml
     $badXml = [ordered]@{
+        'FAIL 符号缺失或重复。_eCAN0_ISR' = {
+            $link.SelectSingleNode("symbol_table/symbol[name='_eCAN0_ISR']/name").InnerText = '_MissingCan'
+        }
+        '代码符号 _eCAN0_ISR' = { $link.SelectSingleNode("symbol_table/symbol[name='_eCAN0_ISR']/value").InnerText = '0xe000' }
         'FAIL 符号缺失或重复。_ePWM_ISR' = {
             $link.SelectSingleNode("symbol_table/symbol[name='_ePWM_ISR']/name").InnerText = '_MissingIsr'
         }
@@ -89,6 +93,13 @@ try {
     Assert-RamFailure 'ISR 路径.*0x380080' $walk
     $lines[3] = '00008202   3e67   LCR  *XAR7'
     Assert-RamFailure '未解析转移' $walk
+    $lines[1] = '00008200   _eCAN0_ISR:'
+    $canWalk = { & "$tools/F28335/CheckCalls.ps1" -Disassembly $lines -Code $parts -Sections $sections -Isr 0x8200 -Entry _eCAN0_ISR }
+    Assert-RamFailure '未解析转移' $canWalk
+    $lines[3] = '00008202   00f8   FFC  XAR7, 0x380080'
+    Assert-RamFailure 'ISR 路径.*0x380080' $canWalk
+    $lines[3] = '00008202   00c0   FFC  XAR7, 0x008204'
+    if ((& $canWalk) -ne 3) { throw 'CAN ISR 合法调用检查错误。' }
     Write-Output 'RAM 正式映像、历史目录、代码布局、直接调用及产物混用检查通过。'
 
     if ($Make) {

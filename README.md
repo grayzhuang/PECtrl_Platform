@@ -2,7 +2,7 @@
 
 面向电机驱动和数字电源的电力电子控制开发平台。用同一份 C99 控制算法运行 PC 闭环示例，并通过 Simulink C Caller 复用该算法。
 
-公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM 和 Trip Zone。目前只做了离线验证，板端运行及功率输出尚未实测。
+公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路 ePWM 引脚复用、强制锁低、自举交接、Trip Zone、eCAN-A 整机命令及本地 Ovrd。当前证据来自 PC 回归、C28x 编译及 RAM 离线链接，板端运行及功率输出尚未实测。
 
 ## 第一次运行
 
@@ -202,10 +202,12 @@ legend('给定','反馈')
 
 直接维护 [PeDtpF28335 原生工程](A00_Products/DTP/F28335/CCS/)，活动配置为 `RAM`，目标配置为 [F28335 + XDS100v3](A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
 
+板端默认从上位机收取整机命令。无命令可完成校零并在待机等待。本地选源用 `Target.Drive_Cmd_Ovrd.enb`，整机使能用同一结构中的 `is_Enb`。本地转矩 `Trq_Target`（N·m）与机械转速 `Spd_Target`（r/min）独立保存，主控每 100 μs 按 `e_Src` 直接采样，无需额外提交。配置顺序、换源、心跳断联和故障恢复见[板端命令与通信](A08_Doc/Architecture.md#f28335-command)。两种来源均能在满足条件时启动功率输出。主机寄存器替身用于离线测试。
+
 1. 准备 CCStudio IDE 21.1、TI C2000 CGT 22.6.1.LTS 和 C2000Ware 5.02.00.00。确保 CCS 的进程环境能找到 PowerShell 7.2 或以上版本的 `pwsh`。在 **CCStudio IDE Settings → General → Compilers** 确认编译器已被识别。
 2. 在 **File → Import Projects** 选择 `A00_Products/DTP/F28335/CCS`，按 [TI 导入说明](https://software-dl.ti.com/ccs/esd/documents/users_guide_ccs_21.1.0/ccs_getting-started.html#importing-a-ccstudio-ide-project) 保留工程原位置。若工作区仍打开 `Build/ccs` 下的旧同名工程，先将旧工程从工作区移除，保留磁盘文件。
 3. 在 **Project Properties → General → Variables** 核对下表。选择 `PeDtpF28335 / RAM`，首次构建或切换 SDK 后执行 **Re-build Project(s)**。平时直接在 CCS 修改工程、保存并构建。
-4. 普通构建自动检查代码段、PWM ISR 调用路径、数学库及查找表、启动、外设和栈。控制台的 `RAM recorded` 表示新链接结果已登记，`RAM reused` 表示复用原映像和链接时间。可从仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1` 只读复核。
+4. 普通构建自动检查代码段、PWM 与 CAN 两个 ISR 的调用路径、数学库及查找表、启动、外设和栈。控制台的 `RAM recorded` 表示新链接结果已登记，`RAM reused` 表示复用原映像和链接时间。可从仓库根目录运行 `pwsh -File ./A09_Tools/TestF28335Image.ps1` 只读复核。
 
 RAM 工程在 `libc.a` 之前链接 TI FastRTS 整库 `rts2800_fpu32_fast_supplement_coff.lib`。CCS 使用 C2000Ware 的 `libraries/math/FPUfastRTS/c28/lib` 搜索路径。链接器按引用抽取成员，单精度除法、开方、指数、正弦和余弦来自 FastRTS，启动代码及其余未覆盖函数由标准 RTS 提供。PC、Simulink 和离线探针的数学库保持各自配置。
 

@@ -746,7 +746,7 @@ static int Test_Commit_Paths(void)
         Out.PWM_Mod.Duty=(Struct_Phs){{0.2f,0.3f,0.4f,0.5f,0.6f,0.7f}};
         Out.Cur_Reg.Integral_Cand=Next;
         if (k==5) Out.Flt=PE_F_TRIP;
-        Cur_Ctrl_Commit(&State,&In,k==6 ? PE_GATE_OFF : PE_GATE_PWM,&Out);
+        Cur_Ctrl_Commit(&State,&In,k==6 ? PE_GATE_OFF : PE_GATE_PWM,false,&Out);
         CHECK(State.is_Fbk_Pre_Valid==(k<5) && Out.Gate_Req.is_Valid==(k<4) && Out.Gate_Req.is_Permit==(k<4));
         CHECK(Out.is_Ctrl_Limited==(k>0 && k<4));
         for (int j=0;j<4;++j)
@@ -1030,34 +1030,62 @@ static int Test_Spd(void)
 static int Test_Bootstrap(void)
 {
     Struct_Drive_RTE RTE;
-    Struct_Drive_Out Out;
+    Struct_Drive_Out Out={.Flt=PE_F_CONFIG};
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    CHECK(Cfg.Charge_Time == 200000U);
     Cfg.is_Bootstrap = true;
-    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-    for (uint32_t k=0; k<=18; ++k) {
-        Struct_Drive_In In = Test_Frame(&RTE,k);
-        In.Bootstrap_ID = 3;
-        In.Charging_Mask = k>=5 ? 3 : 1;
-        In.Exited_Mask = k>=17 ? 3 : 0;
-        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt);
-        CHECK((Out.Gate_Req.e_Gate==PE_GATE_BOOT)==(k>=3 && k<15));
-        CHECK(Out.Gate_Req.is_Valid==(k==18) && RTE.PWM.is_Inhibit_Cmd==(k!=18));
-    }
-
-    /* 充电总超时、取消后退出超时、错号及缺少禁止确认。 */
-    for (int j=0;j<4;++j) {
-        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-        const uint32_t Last=j==0 ? 19 : j==1 ? 7 : 6;
-        for (uint32_t k=0;k<=Last;++k) {
-            Struct_Drive_In In=Test_Frame(&RTE,k);
-            In.Bootstrap_ID=(!j || (k==5 && j==2)) ? 2 : 3;
-            In.Drive_Cmd.is_Enb=k==3 || (!j && k>3);
-            if (j>=2 && k>=5) In.Exited_Mask=3;
-            if (k==5 && j==3) In.is_PWM_Inhibited=false;
-            CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Gate_Req.is_Valid);
-            if (k>=3 && k<Last) CHECK(Out.e_Mode==PE_BOOTSTRAP && !Out.Flt);
+    /* 入态在第 3 拍。三组速度向量的到时拍余数依次为 0、8、9。 */
+    const uint32_t Duration[] = {200000, 1001, 500, 600, 700};
+    const uint32_t Run[] = {2003, 14, 8, 9, 10};
+    const uint32_t Closed[] = {2004, 15, 9, 10, 19};
+    for (unsigned j=0; j<5; ++j) {
+        Cfg.Charge_Time = Duration[j];
+        const uint32_t Base = j == 1 ? UINT32_MAX-850U : 0;
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,Base,1)==PE_OK);
+        for (uint32_t k=0; k<=Closed[j]; ++k) {
+            Struct_Drive_In In=PC_Frame_Build(&RTE,k,Base+k*100U,Test_Bus,3);
+            In.Drive_Cmd.is_Enb=k>=3;
+            if (j>=2) {
+                In.Drive_Cmd.e_Src=PE_SPEED;
+                In.Drive_Cmd.Target=10;
+            }
+            CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt);
+            CHECK(Out.is_Cur_Ctrl_Called==(k==Closed[j]));
+            CHECK(RTE.PWM.is_Inhibit_Cmd==(k<Run[j]));
+            CHECK(RTE.Drive.is_Boot_Run_Pending==(k>=Run[j] && k<Closed[j]));
+            if (k>=3 && k<Run[j]) {
+                CHECK(Out.e_Mode==PE_BOOTSTRAP && Out.Gate_Req.e_Gate==PE_GATE_BOOT);
+                CHECK(Out.Gate_Req.is_Valid && !Out.is_Spd_Ctrl_Called && !Out.Cur_Cmd.is_Valid);
+            } else if (k>=Run[j]) {
+                CHECK(Out.e_Mode==PE_RUN && Out.Gate_Req.e_Gate==PE_GATE_PWM && Out.Gate_Req.is_Permit);
+                if (k<Closed[j]) for (int i=0; i<6; ++i)
+                    CHECK(Out.Gate_Req.Duty.X[i]==0.5f && RTE.PWM.Cmp[i]==5000U);
+            }
         }
-        CHECK(Out.e_Mode==(j<2 ? PE_FAILURE : PE_STANDBY) && Out.Flt==(j<2 ? PE_F_TIMEOUT : 0));
+    }
+    Cfg.Charge_Time=700;
+    for (unsigned j=0; j<5; ++j) {
+        Cfg.Timeout=j==3 ? 500 : 5000;
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+        const uint32_t Last=j==0 ? 12 : j==1 ? 10 : j==2 ? 13 : j==3 ? 15 : 13;
+        for (uint32_t k=0; k<=Last; ++k) {
+            Struct_Drive_In In=Test_Frame(&RTE,k);
+            In.Drive_Cmd.e_Src=PE_SPEED;
+            In.Drive_Cmd.Target=10;
+            if (j==0 && k==10) In.Drive_Cmd.is_Enb=false;
+            if (j==1 && k==10) In.Trip_Bridge_Mask=2;
+            if (j==2 && k==12) In.Drive_Cmd.is_Enb=false;
+            Struct_Window_State Window=PC_Window_Build(&In);
+            if (j==4 && k==12) Window.PWM_Available_Mask=0x1f;
+            CHECK(Drive_RTE_Step(&RTE,&In,&Window,&Out)==PE_OK);
+            if (k==10 && j==0) CHECK(Out.e_Mode==PE_STANDBY && RTE.PWM.is_Inhibit_Cmd);
+            if (j==3 && k>=10 && k<15) CHECK(Out.Gate_Req.Duty.X[0]==0.5f);
+            if (j==4 && k>=12) CHECK(!RTE.Drive.is_Boot_Run_Pending && RTE.PWM.is_Inhibit_Cmd);
+        }
+        CHECK(RTE.PWM.is_Inhibit_Cmd);
+        if (j==0 || j==2) CHECK(Out.e_Mode==PE_BOOTSTRAP && !Out.Flt && Out.Gate_Req.e_Gate==PE_GATE_BOOT);
+        else if (j<4) CHECK(Out.e_Mode==PE_FAILURE && Out.Flt==(j==1 ? PE_F_TRIP : PE_F_TIMEOUT));
+        else CHECK(Out.e_Mode==PE_RUN && !Out.Flt && !Out.Gate_Req.is_Valid);
     }
     return 0;
 }
@@ -1429,8 +1457,8 @@ static int Test_Cfg_Edge(void)
         case 21: Bad.Instant=Bad.Sustained; break;
         case 22: Bad.Instant=INFINITY; break;
         case 23: Bad.is_Bootstrap=true; Bad.Charge_Time=0; break;
-        case 24: Bad.is_Bootstrap=true; Bad.Bootstrap_Exit_Timeout=0; break;
-        case 25: Bad.is_Bootstrap=true; Bad.Charge_Time=Bad.Total_Time; break;
+        case 24: Bad.is_Bootstrap=true; Bad.Bridge[0].Duty.Low=0.6f; break;
+        case 25: Bad.is_Bootstrap=true; Bad.Bridge[1].Duty.High=0.4f; break;
         case 26: Bad.Bridge[0].Cur_Peak_Max=Bad.Sustained; break;
         case 27: Bad.Bridge[1].Cur_Peak_Max=2e18f; Bad.Sustained=3e18f; Bad.Instant=4e18f; break;
         case 28: Bad.Cur_Cmd_Cfg.Trq_Factor_Min=0.7f; break;

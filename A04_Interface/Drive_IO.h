@@ -11,6 +11,7 @@ typedef enum {
 } Enum_Drive_Mode;
 typedef enum { PE_GATE_OFF, PE_GATE_BOOT, PE_GATE_PWM } Enum_Gate;
 typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } Enum_Drive_Cmd_Src;
+typedef enum { PE_INPUT_OTHER, PE_INPUT_CAN, PE_INPUT_OVRD } Enum_Cmd_Input;
 
 /* 故障字只表示本软件的判据。硬件反馈由集成层单独提供。 */
 #define PE_F_TRIP       (1UL << 0)
@@ -58,6 +59,9 @@ typedef struct {
     uint32_t Inst, Evt, Sample, Now, Ver;
     Struct_Timing Time;
     Struct_Drive_Cmd Drive_Cmd;
+    /* 仅板端原码入口使用。New 表示 CAN 新交付或本地逐拍采样，合法性看 is_Valid。 */
+    Enum_Cmd_Input e_Cmd_Input;
+    bool is_Drive_Cmd_New, is_Heartbeat_Lost;
     Struct_Phs Cur_Phs_Meas;
     uint16_t Identity[6], Cur_Phs_Valid_Mask; /* 相号 0..5，低位在前 */
     uint16_t Trip_Bridge_Mask, Dc_Bus_Volt_Valid_Mask; /* 位 0、1 对应 ABC、UVW */
@@ -65,8 +69,6 @@ typedef struct {
     float Theta_Mech; /* 位置 rad，已校正机械零位 */
     bool is_Present, is_Pos_Valid, is_Self_Test_OK, is_Offs_OK, is_PWM_Inhibited;
     bool is_Rst_Authorized, is_Service_Released;
-    uint32_t Bootstrap_ID; /* 两桥生效和退出凭据对应的请求号 */
-    uint16_t Charging_Mask, Exited_Mask;
     Struct_ADC_Quality ADC;
 } Struct_Drive_In;
 
@@ -75,7 +77,6 @@ typedef struct {
     Enum_Gate e_Gate;
     bool is_Valid, is_Permit;
     Struct_Phs Duty;
-    uint32_t Bootstrap_ID;
 } Struct_Actuation;
 
 #endif

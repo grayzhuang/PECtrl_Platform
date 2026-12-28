@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-/* F28335 RAM 离线入口。采集外设和内部 PWM，功率引脚隔离。 */
+/* F28335 RAM 入口。先建立双低，再接出 ePWM。 */
 #include "DSP28x_Project.h"
 #include "F28335_Target.h"
 
@@ -16,6 +16,7 @@
 static Struct_F28335_Target Target;
 static Struct_F28335_Raw Raw;
 static volatile uint32_t Idle_Cnt;
+enum { PWM_START_WAIT_US = 200U };
 
 __interrupt void ePWM_ISR(void)
 {
@@ -23,15 +24,34 @@ __interrupt void ePWM_ISR(void)
     EPwm1Regs.ETCLR.bit.INT = 1;
     F28335_Drv_Acquire(&Raw);
     const Enum_Status e_Status = F28335_Target_IO_Step(&Target, &Raw);
-    const bool is_Permit = e_Status == PE_OK && !Target.RTE.PWM.is_Inhibit_Cmd;
-    if (is_Permit) ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
-    else F28335_ePWM_Inhibit();
+    const bool is_Ready = e_Status == PE_OK && !Target.Out.Flt;
+    const bool is_PWM = is_Ready && !Target.RTE.PWM.is_Inhibit_Cmd;
+    const bool is_Boot = is_Ready && Target.Out.Gate_Req.e_Gate == PE_GATE_BOOT;
+    if (is_PWM) ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
+    else if (is_Boot) F28335_ePWM_Boot();
+    else F28335_ePWM_Inhibit(is_Ready && !Raw.Trip_Phs_Mask);
 
     /* 写入过程中 OST 可异步置位。两条路径共用出口读取，不清锁存。 */
     const uint16_t Trip_Phs_Mask = F28335_TZ_Read();
-    if (is_Permit && Trip_Phs_Mask) F28335_ePWM_Inhibit();
+    if ((is_PWM || is_Boot) && Trip_Phs_Mask) F28335_ePWM_Inhibit(false);
     F28335_Target_Finish(&Target, Trip_Phs_Mask);
+    DTP_Com_Publish(&Target.Com, &Target.In, &Target.Out, &Target.RTE.Drive, Raw.Pos_Word >> 4);
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
+}
+
+__interrupt void eCAN0_ISR(void)
+{
+    /* 先取本次到达时刻，避免嵌套的主控时长延后心跳截止。 */
+    const uint32_t Rx_us = F28335_Timer_Read();
+    /* 保持 PIE 第 9 组封锁，仅放行第 3 组。IRET 恢复被打断的 IER、INTM 和寄存器。 */
+    IER &= M_INT3;
+#ifndef PE_TEST_REGISTERS_H
+    __asm(" NOP");
+#endif
+    EINT;
+    F28335_CAN_Read(&Target.Com.Rx, Rx_us);
+    DINT;
+    PieCtrlRegs.PIEACK.all = PIEACK_GROUP9;
 }
 
 static void Clk_Init(void)
@@ -56,6 +76,7 @@ static void ePWM_IRQ_Init(void)
 {
     EALLOW;
     PieVectTable.EPWM1_INT = &ePWM_ISR;
+    PieVectTable.ECAN0INTA = &eCAN0_ISR;
     EDIS;
     EPwm1Regs.ETSEL.bit.INTSEL = ET_CTR_ZERO;
     EPwm1Regs.ETPS.bit.INTPRD = ET_1ST;
@@ -63,13 +84,22 @@ static void ePWM_IRQ_Init(void)
     EPwm1Regs.ETSEL.bit.INTEN = 1;
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
     PieCtrlRegs.PIEIER3.bit.INTx1 = 1;
-    IER = M_INT3;
+    PieCtrlRegs.PIEIER9.bit.INTx5 = 1;
+    PieCtrlRegs.PIEACK.all = PIEACK_GROUP9;
+    IER = M_INT3 | M_INT9;
 }
 
 static void Background_Step(void)
 {
-    /* 空闲时准备冻结的请求。无输入源时只读状态，不推进控制。 */
+    DTP_Com_Rx_Step(&Target.Com);
     if (Target.RTE.Param_Calib.e_Status == PE_QUEUED) Param_Calib_Idle_Step(&Target.RTE);
+    DTP_Com_Pack(&Target.Com);
+    Struct_DTP_Tx *Tx = &Target.Com.Tx;
+    for (uint16_t i = 0; Tx->Pending && i < PE_CAN_COUNT; ++i) {
+        if (Tx->Epoch != Target.Com.Tx_Epoch || (i >= PE_CAN_F0 && !Target.Com.is_Scope)) break;
+        if ((Tx->Pending & (1U << i)) && F28335_CAN_Send(i, &Tx->Data[i]))
+            Tx->Pending &= (uint16_t)~(1U << i);
+    }
     ++Idle_Cnt;
 }
 
@@ -82,21 +112,42 @@ int main(void)
     IFR = 0;
     InitPieVectTable();
     Idle_Cnt = 0;
-    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
-    if (F28335_Target_Init(&Target, &Cfg) == PE_OK && F28335_Drv_Init(Target.TBPRD)) {
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Cfg.is_Bootstrap = true;
+    const bool is_Target_Init = F28335_Target_Init(&Target, &Cfg) == PE_OK;
+    const bool is_Drv_Init = F28335_Drv_Init(Target.TBPRD) && is_Target_Init;
+    bool is_Started = false;
+    if (is_Drv_Init) CpuTimer2Regs.TCR.bit.TSS = 0;
+    if (is_Drv_Init && F28335_CAN_Init()) {
         ePWM_IRQ_Init();
-        CpuTimer2Regs.TCR.bit.TSS = 0;
+        const uint32_t Beat_Pre = Target.Entries;
+        const uint32_t Start = F28335_Timer_Read();
         EALLOW;
         SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 1;
         EDIS;
         EINT;
-    } else {
+        while (F28335_Timer_Read() - Start < PWM_START_WAIT_US) {
+            if (Target.Entries == Beat_Pre) continue;
+            /* 主函数独占活动值回读及 MUX 写入，ISR 不能在其间切换请求。 */
+            DINT;
+            if (Target.RTE.PWM.is_Inhibit_Cmd && Target.Out.Gate_Req.e_Gate == PE_GATE_OFF &&
+                F28335_ePWM_Is_Inhibited() && F28335_Timer_Read() - Start < PWM_START_WAIT_US) {
+                ePWM_GPIO_Init();
+                is_Started = true;
+            }
+            EINT;
+            if (is_Started) break;
+        }
+    }
+    if (!is_Started) {
+        DINT;
         Target.e_Status = PE_INVALID;
         Drive_RTE_Inhibit(&Target.RTE, &Target.Out, PE_F_CONFIG, 0);
     }
 #if PE_INTEGRATION_TEST && defined(PE_TEST_REGISTERS_H)
     return IT_Board_Valid(&Target, &Idle_Cnt, Background_Step);
 #else
+    if (!is_Started) for (;;) {}
     for (;;) Background_Step();
 #endif
 }

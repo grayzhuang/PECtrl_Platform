@@ -76,6 +76,8 @@ if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0
 }
 # 启动、硬件绑定和交付边界缺失属于错误。内部入口变化另审实际运算和调用关系。
 $required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable','_ePWM_ISR',
+    '_eCAN0_ISR','_F28335_CAN_Init','_F28335_CAN_Read','_F28335_CAN_Send',
+    '_DTP_Com_Rx_Step','_DTP_Com_Take','_DTP_Com_Publish','_DTP_Com_Pack',
     '_F28335_Target_Init','_F28335_Target_IO_Step','_F28335_Target_Finish','_F28335_Drv_Init',
     '_F28335_Drv_Acquire','_F28335_TZ_Read','_F28335_ePWM_Inhibit','_ePWM_Cmp_Write','_Param_Calib_Idle_Step')
 $internal = @('_RTE_Path_Step','_ADC_Decode','_PWM_Cmp_Prepared_Step','_Drive_Ctrl_Active_Step',
@@ -95,6 +97,7 @@ foreach ($name in '_Drive_RTE_Step','_Drive_Ctrl_Param_Matches','_PI_Reg_Step',
 }
 $registers = @{
     _CpuTimer2Regs = 0xc10; _PieCtrlRegs = 0xce0; _PieVectTable = 0xd00
+    _ECanaRegs = 0x6000; _ECanaMboxes = 0x6100
     _AdcRegs = 0x7100; _SpiaRegs = 0x7040; _GpioCtrlRegs = 0x6f80; _GpioDataRegs = 0x6fc0
     _ADC_cal = 0x380080
 }
@@ -172,9 +175,12 @@ foreach ($name in $required + $internal + @($providers.Keys)) {
     if (!$addresses.ContainsKey($name)) { throw "关键符号未归入 RAM 代码段 $name" }
 }
 $isr = $addresses['_ePWM_ISR']
+$canIsr = $addresses['_eCAN0_ISR']
+$canReachable = $null
 $reachable = if ($CompilerRoot) {
     $dis = & "$CompilerRoot/bin/dis2000.exe" -d -q $image.FullName
     if ($LASTEXITCODE) { throw "dis2000 读取映像失败 $($image.Name)" }
+    $canReachable = & "$PSScriptRoot/CheckCalls.ps1" -Disassembly $dis -Code $code.Values -Sections $sections -Isr $canIsr -Entry _eCAN0_ISR
     & "$PSScriptRoot/CheckCalls.ps1" -Disassembly $dis -Code $code.Values -Sections $sections -Isr $isr
 }
 if ($review) {
@@ -193,5 +199,7 @@ foreach ($file in Get-FileHash -Algorithm SHA256 -LiteralPath "$base.out","$base
     Symbols = $addresses.Count
     Isr = '0x{0:X6}' -f $isr
     ReachableParts = $reachable
+    CanIsr = '0x{0:X6}' -f $canIsr
+    CanReachableParts = $canReachable
     Memory = @(($map -split '\r?\n') | Where-Object { $_ -match '^\s+RAML(0_5|6|7)\s' })
 }

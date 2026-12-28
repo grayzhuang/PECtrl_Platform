@@ -24,10 +24,6 @@ typedef struct {
     Struct_Drive_Cmd Drive_Cmd;
 } Struct_Drive_Cmd_Edge;
 typedef struct {
-    uint32_t ID, Start_Time, Exit_Start_Time;
-    bool is_Charging, is_Exiting, is_Cancelled;
-} Struct_Bootstrap;
-typedef struct {
     float Spd_Ramp, Integral, Trq_Cmd, Trq_Ramp;
     uint32_t Evt, Time;
     bool is_Valid, is_Limited;
@@ -67,11 +63,11 @@ typedef struct {
 
 typedef struct {
     uint32_t Inst, Entered_Time, Flt_Latched, First_Cause, First_Evt;
+    bool is_Boot_Run_Pending; /* 自举转 Run 后仍可在正常首令等待时交付 50% */
     Enum_Drive_Mode e_Mode;
     Enum_Drive_Cmd_Src e_Src;
     uint16_t Owner, Bad_Phs_Mask, Over_Phs_Mask, Trip_Bridge_Mask;
     Struct_Drive_Cmd_Edge Drive_Cmd_Edge;
-    Struct_Bootstrap Bootstrap;
     Struct_Motion_State Motion;
     Struct_Flt_Confirm Cur_Phs_Flt[6];
     Struct_Bus_Flt Bus[2]; /* ABC、UVW 分别计时 */
@@ -123,7 +119,7 @@ bool Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Pa
 /* 独立给定使用本拍运动和诊断结果。提交与收尾仅消费同一次计算的结果。 */
 void Mtr_Ctrl_Cmd_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                        const Struct_Drive_In *In, Enum_Gate e_Gate, Struct_Drive_Out *Out);
-void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate,
+void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out);
 void Mtr_Ctrl_Finish(Struct_Drive_State *State, Enum_Gate e_Gate, Struct_Drive_Out *Out);
 /* 记录分桥首发证据并锁存整拍故障，无故障时同步当前模式。 */

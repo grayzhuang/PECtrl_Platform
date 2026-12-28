@@ -35,6 +35,7 @@ static void Drive_Mode_Set(Struct_Drive_State *State, Enum_Drive_Mode e_Mode, ui
 {
     State->e_Mode = e_Mode;
     State->Entered_Time = Now;
+    State->is_Boot_Run_Pending = false;
 }
 
 void Drive_Flt_Latch(Struct_Drive_State *State, uint32_t Cause, uint32_t Evt, uint32_t Now)
@@ -185,15 +186,17 @@ static bool Drive_Cmd_Payload_Valid(const Struct_Drive_Cmd *Drive_Cmd, Enum_Mtr_
 }
 
 /* 对整机命令识别使能和复位上升沿，重复读取同一序号不得重发沿或刷新年龄。 */
-static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_Cmd *Drive_Cmd, bool is_Fresh,
+static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_In *In, bool is_Fresh, bool is_Board,
                                 bool *is_Start, bool *is_Rst)
 {
+    const Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
+    if (is_Board && !In->is_Drive_Cmd_New) return is_Fresh;
     if (!is_Fresh) {
         *Edge = (Struct_Drive_Cmd_Edge){0};
         return false;
     }
     const bool is_Same_Owner = Edge->Owner == Drive_Cmd->Owner;
-    if (is_Same_Owner) {
+    if (!is_Board && is_Same_Owner) {
         const uint32_t Delta = Drive_Cmd->Sequence - Edge->Sequence;
         if (!Delta) {
             const Struct_Drive_Cmd *Prev = &Edge->Drive_Cmd;
@@ -219,37 +222,21 @@ static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_
     Edge->Sequence = Drive_Cmd->Sequence;
     Edge->is_Seen = true;
     Edge->is_Low_Enb = !Drive_Cmd->is_Enb;
-    Edge->is_Low_Rst = !Drive_Cmd->is_Rst;
-    Edge->Drive_Cmd = *Drive_Cmd;
+    Edge->is_Low_Rst = !Drive_Cmd->is_Rst && (!is_Board || !Drive_Cmd->is_Enb);
+    if (!is_Board) Edge->Drive_Cmd = *Drive_Cmd;
     return true;
 }
 
 static void Bootstrap_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
-                           const Struct_Drive_In *In, bool is_Stop, uint32_t *Flt)
+                           uint32_t Now, bool is_Stop)
 {
-    Struct_Bootstrap *Bootstrap = &State->Bootstrap;
-    const bool is_Match = In->Bootstrap_ID == Bootstrap->ID;
-    const uint32_t Now = In->Now;
-    Bootstrap->is_Cancelled |= is_Stop;
-    if (Flt_Timeout(Now, State->Entered_Time, Cfg->Total_Time) ||
-        (Bootstrap->is_Exiting && Flt_Timeout(Now, Bootstrap->Exit_Start_Time, Cfg->Bootstrap_Exit_Timeout))) {
-        *Flt |= PE_F_TIMEOUT;
-    } else if (Bootstrap->is_Exiting) {
-        if (is_Match && In->Exited_Mask == 3 && In->is_PWM_Inhibited)
-            Drive_Mode_Set(State, Bootstrap->is_Cancelled ? PE_STANDBY : PE_RUN, Now);
-    } else {
-        if (!is_Match || In->Charging_Mask != 3) Bootstrap->is_Charging = false;
-        else if (!Bootstrap->is_Charging) {
-            Bootstrap->is_Charging = true;
-            Bootstrap->Start_Time = Now;
-        }
-        if (is_Stop || (Bootstrap->is_Charging && Flt_Timeout(Now, Bootstrap->Start_Time, Cfg->Charge_Time))) {
-            Bootstrap->is_Exiting = true;
-            Bootstrap->Exit_Start_Time = Now;
-        }
-    }
+    if (is_Stop) Drive_Mode_Set(State, PE_STANDBY, Now);
+    else if (Flt_Timeout(Now, State->Entered_Time, Cfg->Charge_Time)) Drive_Mode_Set(State, PE_RUN, Now);
 }
 
+#if PE_UNIT_TEST
+Struct_UT_Cmd_Edge UT_Cmd_Edge;
+#endif
 static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
                              const Struct_Drive_In *In, bool is_Healthy, Struct_Drive_Out *Out,
                              Enum_Mtr_Path e_Path)
@@ -257,16 +244,21 @@ static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *
     const Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
     const uint32_t Now = In->Now;
     bool is_Start = false, is_Rst = false;
-    const bool is_Fresh = e_Path == PE_PATH_ACTIVE ||
+    const bool is_Board = e_Path == PE_PATH_ACTIVE && In->e_Cmd_Input != PE_INPUT_OTHER;
+    const bool is_Fresh = is_Board ? Drive_Cmd->is_Valid : e_Path == PE_PATH_ACTIVE ||
                        (Drive_Cmd->is_Valid && Drive_Cmd->Owner && Now - Drive_Cmd->Time < Cfg->Cmd_Time);
-    const bool is_Link = Drive_Cmd_Edge_Step(&State->Drive_Cmd_Edge, Drive_Cmd, is_Fresh, &is_Start, &is_Rst);
+    const bool is_Link = Drive_Cmd_Edge_Step(&State->Drive_Cmd_Edge, In, is_Fresh, is_Board, &is_Start, &is_Rst);
+#if PE_UNIT_TEST
+    UT_Cmd_Edge = (Struct_UT_Cmd_Edge){In->Inst, In->Evt, is_Start, is_Rst};
+#endif
     const bool is_Active = State->e_Mode == PE_RUN || State->e_Mode == PE_BOOTSTRAP;
     bool is_Stop = !Drive_Cmd->is_Enb || Drive_Cmd->is_Rst || State->Owner != Drive_Cmd->Owner ||
                       State->e_Src != Drive_Cmd->e_Src;
-    if (is_Active && !is_Link) Out->Flt |= PE_F_LINK;
+    if (!is_Board && is_Active && !is_Link) Out->Flt |= PE_F_LINK;
     /* 协议和载荷分别定责。仅在当前状态要消费载荷时接收一次。 */
     if ((is_Active && !is_Stop) || (State->e_Mode == PE_STANDBY && is_Start && !Drive_Cmd->is_Rst)) {
-        if (!Drive_Cmd_Payload_Valid(Drive_Cmd, e_Path)) {
+        if (is_Board ? Cfg->Cur_Cmd_Cfg.Trq_Lim.Low == Cfg->Cur_Cmd_Cfg.Trq_Lim.High :
+            !Drive_Cmd_Payload_Valid(Drive_Cmd, e_Path)) {
             /* 无效载荷不启动。运行中按已有退运路径撤权，重新启动仍需新使能沿。 */
             is_Start = false;
             is_Stop = true;
@@ -280,14 +272,17 @@ static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *
     if ((is_Startup || (State->e_Mode == PE_RUN && !State->Ctrl.is_Cur_Cmd_Published)) &&
         Flt_Timeout(Now, State->Entered_Time, Time_Lim)) Out->Flt |= PE_F_TIMEOUT;
     if (State->Flt_Latched || Out->Flt) {
+        const bool is_Lost = is_Board && In->is_Heartbeat_Lost && (State->Flt_Latched & PE_F_LINK);
         if (State->e_Mode == PE_FAILURE && !Out->Flt && is_Healthy && is_Rst &&
-            !Drive_Cmd->is_Enb && In->is_Rst_Authorized && In->is_PWM_Inhibited &&
+            !is_Lost && !Drive_Cmd->is_Enb && In->is_Rst_Authorized && In->is_PWM_Inhibited &&
             !(State->Flt_Latched & (PE_F_CONFIG | PE_F_SERVICE))) {
             State->Flt_Latched = 0;
             State->Bus_Latched = 0;
+            /* E0 的相别仅覆盖本次锁存。原首因与真实 OST 证据独立保留。 */
+            if (is_Board) State->Bad_Phs_Mask = State->Over_Phs_Mask = 0;
             State->Drive_Cmd_Edge = (Struct_Drive_Cmd_Edge){0};
             Drive_Mode_Set(State, PE_INIT, Now);
-        } else if (Out->Flt) State->Drive_Cmd_Edge.is_Low_Rst = false;
+        } else if (Out->Flt || is_Lost) State->Drive_Cmd_Edge.is_Low_Rst = false;
         return;
     }
     switch (State->e_Mode) {
@@ -309,13 +304,11 @@ static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *
             }
             State->Owner = Drive_Cmd->Owner;
             State->e_Src = Drive_Cmd->e_Src;
-            State->Bootstrap = (Struct_Bootstrap){0};
-            if (Cfg->is_Bootstrap) State->Bootstrap.ID = In->Evt;
             Drive_Mode_Set(State, Cfg->is_Bootstrap ? PE_BOOTSTRAP : PE_RUN, Now);
         }
         break;
     case PE_BOOTSTRAP:
-        Bootstrap_Step(State, Cfg, In, is_Stop, &Out->Flt);
+        Bootstrap_Step(State, Cfg, Now, is_Stop);
         break;
     case PE_RUN:
         if (is_Stop) Drive_Mode_Set(State, PE_STANDBY, Now);
@@ -336,7 +329,8 @@ Enum_Status Drive_Ctrl_Active_Step(Struct_Drive_State *State, const Struct_Drive
     Out->Flt |= Drive_Fbk_Diag_Step(State, Param, In, &Out->Motion, &is_Healthy, e_Path);
     Drive_State_Step(State, &Param->Cfg, In, is_Healthy, Out, e_Path);
     Out->Flt |= State->Flt_Latched;
-    Mtr_Ctrl_Path_Step(State, Param, In, is_Spd_Due, Old_Spd, Out,
+    const bool is_Boot_Run_Entry = e_Pre == PE_BOOTSTRAP && State->e_Mode == PE_RUN;
+    Mtr_Ctrl_Path_Step(State, Param, In, is_Spd_Due, Old_Spd, is_Boot_Run_Entry, Out,
                 e_Path == PE_PATH_ACTIVE ? PE_PATH_ACTIVE : PE_PATH_FRAME);
     /* 等晚到的计算故障归并后再判定正常停机，保留拍初积分供观察。 */
     Drive_Flt_Finish(State, In, Out);

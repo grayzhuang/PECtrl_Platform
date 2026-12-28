@@ -30,7 +30,7 @@ static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR
 {
     /* 模型零时刻对应第一过零中断，初始锁存值来自静止、无流的前一峰值。 */
     Raw->IRQ_Time = (Evt+1U)*Target->RTE.Active.Cfg.PWM_Period;
-    Raw->is_PWM_Inhibited = Target->RTE.PWM.is_Inhibit_Cmd;
+    Raw->is_PWM_Inhibited = Target->RTE.PWM.is_Inhibit_Cmd && Target->Out.Gate_Req.e_Gate != PE_GATE_BOOT;
     Raw->e_Pos_Status = PE_RDC_TIMEOUT;
     if (isfinite(Samples[6]) && Evt != Opt->RDC_Timeout_At) {
         const double Turn = Samples[6] / 6.2831853071795864769;

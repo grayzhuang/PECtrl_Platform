@@ -29,7 +29,8 @@ try {
         catch { Write-Warning '旧构建清单不可读，将重建全部对象。' }
     }
     $rebuild = !$previous -or $previous.Schema -ne 1 -or $previous.Target -cne "$project/RAM" -or
-               !$previous.Inputs.Files -or !$previous.Objects -or !$previous.Image.Artifacts -or !$previous.Image.ReachableParts
+               !$previous.Inputs.Files -or !$previous.Objects -or !$previous.Image.Artifacts -or !$previous.Image.ReachableParts -or
+               !$previous.Image.CanReachableParts
     $force = @()
     $objects = @($before.Files.Keys -match '\.(c|asm)$' | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) + '.obj' })
     if (!$rebuild) {
@@ -69,7 +70,8 @@ try {
     if ($same) {
         # 产物摘要一致不能证明清单里的链接时间与 ISR 记录仍然正确。
         if ([datetimeoffset]$previous.Image.LinkUtc -ne [datetimeoffset]$image.LinkUtc -or
-            $previous.Image.Isr -cne $image.Isr -or $previous.Image.ReachableParts -ne $image.ReachableParts) {
+            $previous.Image.Isr -cne $image.Isr -or $previous.Image.ReachableParts -ne $image.ReachableParts -or
+            $previous.Image.CanIsr -cne $image.CanIsr -or $previous.Image.CanReachableParts -ne $image.CanReachableParts) {
             throw '构建清单与链接时间或 ISR 不一致，不能复用，请完整重建。'
         }
         Write-Host "RAM reused $($image.LinkUtc)"
@@ -90,7 +92,7 @@ try {
         [IO.File]::Move("$trace.tmp",$trace,$true)
         Write-Host "RAM recorded $($image.LinkUtc) $project.build.json"
     }
-    Write-Host "RAM ISR $($image.Isr), $($image.ReachableParts) reachable code sections, $($image.Symbols) code symbols."
+    Write-Host "RAM PWM $($image.Isr) / $($image.ReachableParts), CAN $($image.CanIsr) / $($image.CanReachableParts) reachable code sections, $($image.Symbols) code symbols."
 } finally {
     $lock.Dispose()
 }

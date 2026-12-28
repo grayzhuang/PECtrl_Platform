@@ -13,6 +13,8 @@ Struct_Drive_Cfg Product_Cfg_Default(void)
     Cfg.Pred_Time = 250;
     Cfg.Skew_Time = 20;
     Cfg.Cmd_Time = 3000;
+    Cfg.Common_Flt.is_F16_Masked = false;
+    Cfg.is_CAN_Rst_Authorized = false;
     Cfg.Spd_Div = 10;
     Cfg.Spd_Phase = 9;
     Cfg.Theta_Mech_Step_Max = 0.1f;
@@ -28,9 +30,7 @@ Struct_Drive_Cfg Product_Cfg_Default(void)
     Cfg.Common_Flt.Dc_Bus_Under_Volt = 25;
     Cfg.Common_Flt.Dc_Bus_Over_Volt = 60;
     Cfg.On_Time = Cfg.Off_Time = 200;
-    Cfg.Charge_Time = 1000;
-    Cfg.Bootstrap_Exit_Timeout = 300;
-    Cfg.Total_Time = 1600;
+    Cfg.Charge_Time = 200000;
     Cfg.Bridge[0] = Cfg.Bridge[1] = (Struct_Bridge){3, {0.1f, 0.9f}};
     Cfg.Cur_Cmd_Cfg.Trq_Lim = (Struct_Range){-3, 3};
     Cfg.Cur_Cmd_Cfg.Min_Dx = -3;
@@ -67,13 +67,13 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
         !isfinite(Cfg->Instant) || !Positive_Valid(Cfg->Common_Flt.Dc_Bus_Under_Volt) ||
         !(Cfg->Common_Flt.Dc_Bus_Under_Volt < Cfg->Common_Flt.Dc_Bus_Over_Volt) ||
         !isfinite(Cfg->Common_Flt.Dc_Bus_Over_Volt) || !Positive_Valid(Cfg->Mod.Dc_Bus_Volt_Min) ||
-        (Cfg->is_Bootstrap && (!Cfg->Charge_Time ||
-            !Cfg->Bootstrap_Exit_Timeout || Cfg->Charge_Time >= Cfg->Total_Time)))
+        (Cfg->is_Bootstrap && !Cfg->Charge_Time))
         return false;
     for (int j = 0; j < 2; ++j) {
         const Struct_Bridge *Bridge = &Cfg->Bridge[j];
         if (!Bridge_Valid(Bridge) || Bridge->Cur_Peak_Max >= Cfg->Sustained ||
-            Bridge->Cur_Peak_Max > 1e18f) return false;
+            Bridge->Cur_Peak_Max > 1e18f ||
+            (Cfg->is_Bootstrap && (Bridge->Duty.Low > 0.5f || Bridge->Duty.High < 0.5f))) return false;
         Param.Base.Duty[j].Width = Bridge->Duty.High - Bridge->Duty.Low;
         Param.Base.Duty[j].Mid = (Bridge->Duty.High + Bridge->Duty.Low)*0.5f;
     }

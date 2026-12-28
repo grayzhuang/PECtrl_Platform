@@ -23,6 +23,9 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     Target->Out = (Struct_Drive_Out){0};
     Target->e_Status = PE_INVALID;
     Target->In = (Struct_Drive_In){0};
+    static const Struct_DTP_Com Empty_Com = {0};
+    Target->Com = Empty_Com;
+    Target->Drive_Cmd_Ovrd = (Struct_Drive_Cmd_Ovrd){0};
     Target->Nominal_Time = Target->Samples = 0;
     Target->ADC_Misses = Target->SPI_Err = 0;
     static const Struct_Target_ADC Empty_ADC = {.is_Recorded = false};
@@ -85,7 +88,13 @@ Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_
     RTE->Drive.ADC_Ver = Next.Ver;
     Target->ADC.Active = Next;
     Target->ADC.Frame = (Struct_ADC_Data){0};
+    const Enum_Cmd_Input Input = Target->In.e_Cmd_Input;
+    const Struct_Drive_Cmd Held = Target->In.Drive_Cmd;
     Target->In = (Struct_Drive_In){0};
+    if (Input != PE_INPUT_OTHER && Held.is_Valid && !Held.is_Enb) {
+        Target->In.e_Cmd_Input = Input;
+        Target->In.Drive_Cmd = Held;
+    }
     Target->Out = (Struct_Drive_Out){0};
     Target->RDC.is_History = false;
     Target->is_Clk_Started = false;
@@ -267,32 +276,28 @@ static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F2
     In->is_PWM_Inhibited = Raw->is_PWM_Inhibited;
     In->is_Service_Released = true;
     In->is_Rst_Authorized = false;
-    In->Bootstrap_ID = 0;
-    In->Charging_Mask = In->Exited_Mask = 0;
     Target->Trip_Phs_Mask |= Raw->Trip_Phs_Mask;
     In->Trip_Bridge_Mask = Trip_Phs_To_Bridge_Mask(Target->Trip_Phs_Mask);
     ADC_Frame_Convert(Target, Raw);
     const uint32_t Flt = RDC_Step(Target, Raw);
     const uint32_t Zero_Flt = ADC_Zero_Step(Target, Flt);
-    /* 离线产品仅有本地禁用命令，没有使能或清锁源。 */
-    Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
-    Drive_Cmd->Owner = 1;
-    Drive_Cmd->is_Valid = true;
-    Drive_Cmd->Sequence = Evt;
-    Drive_Cmd->Time = Now;
-    Drive_Cmd->Trq_Lim = Cfg->Cur_Cmd_Cfg.Trq_Lim;
-    Drive_Cmd->is_Rst = Drive_Cmd->is_Direct_Authorized = false;
-    Drive_Cmd->Direct.Dx = Drive_Cmd->Direct.Qx = 0;
 #if defined(PE_VIRTUAL_IO)
-    Drive_Cmd->e_Src = Simulation ? Simulation->e_Src : PE_TORQUE;
-    Drive_Cmd->Target = Simulation ? Simulation->Target : 0;
-    Drive_Cmd->is_Enb = Simulation && Simulation->is_Enb;
+    if (Simulation) {
+        if (In->e_Cmd_Input != PE_INPUT_OTHER)
+            Target->RTE.Drive.Drive_Cmd_Edge = (Struct_Drive_Cmd_Edge){0};
+        In->e_Cmd_Input = PE_INPUT_OTHER;
+        In->is_Drive_Cmd_New = In->is_Heartbeat_Lost = false;
+        In->Drive_Cmd = (Struct_Drive_Cmd){.Owner=1, .is_Valid=true, .Sequence=Evt, .Time=Now,
+            .Trq_Lim=Cfg->Cur_Cmd_Cfg.Trq_Lim, .e_Src=Simulation->e_Src,
+            .Target=Simulation->Target, .is_Enb=Simulation->is_Enb};
+        return Flt | Zero_Flt;
+    }
 #else
     (void)Simulation;
-    Drive_Cmd->e_Src = PE_TORQUE;
-    Drive_Cmd->Target = 0;
-    Drive_Cmd->is_Enb = false;
 #endif
+    const Enum_Cmd_Input Previous = In->e_Cmd_Input;
+    DTP_Com_Take(&Target->Com, &Target->Drive_Cmd_Ovrd, In, Raw, Cfg);
+    if (Previous != In->e_Cmd_Input) Target->RTE.Drive.Drive_Cmd_Edge = (Struct_Drive_Cmd_Edge){0};
     return Flt | Zero_Flt;
 }
 
@@ -315,6 +320,8 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
         Target->In.Evt = Evt;
         Window.Flt = F28335_Sample_Step(Target, Raw, Evt, Simulation);
     } else {
+        if (Target->In.e_Cmd_Input != PE_INPUT_OTHER)
+            Target->RTE.Drive.Drive_Cmd_Edge = (Struct_Drive_Cmd_Edge){0};
         if (Frame) Target->In = *Frame;
         else {
             static const Struct_Drive_In Missing = {.is_Service_Released = true};
@@ -324,6 +331,8 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
         }
         Target->In.Evt = Evt;
         Target->In.Now = Now;
+        Target->In.e_Cmd_Input = PE_INPUT_OTHER;
+        Target->In.is_Drive_Cmd_New = Target->In.is_Heartbeat_Lost = false;
     }
     Target->e_Status = RTE_Path_Step(&Target->RTE, &Target->In, &Window, &Target->Out,
                             Raw ? PE_PATH_ACTIVE : PE_PATH_FRAME);
@@ -367,5 +376,10 @@ void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
         }
         for (int i = 0; i < 8; ++i) Zero->Offs[i] = Zero->Cand[i];
         Zero->is_Ready = true;
+        if (!Target->Com.is_Calibrated && Target->In.e_Cmd_Input != PE_INPUT_OTHER) {
+            Target->Com.is_Calibrated = true;
+            Target->Com.Calib_us = Target->Com.Now;
+            if (Target->Com.is_Seen) Target->Com.Last_us = Target->Com.Now;
+        }
     }
 }

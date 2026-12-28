@@ -197,7 +197,6 @@ static int Test_Dispatch(void)
     Seed.ADC.Low_Mask=Seed.ADC.Bus_Failed_Mask=Seed.ADC.Sat_Mask=7;
     Seed.Drive_Cmd.is_Rst=Seed.Drive_Cmd.is_Direct_Authorized=Seed.is_Rst_Authorized=true;
     Seed.Drive_Cmd.Direct.Dx=Seed.Drive_Cmd.Direct.Qx=1;
-    Seed.Bootstrap_ID=Seed.Charging_Mask=Seed.Exited_Mask=7;
     Seed.Theta_Mech=1;
     CHECK(F28335_Target_PWM_Step(&Target,0,&Seed)==PE_WAIT);
     Struct_F28335_Raw Raw={.is_PWM_Inhibited=true,.IRQ_Time=100,.e_Pos_Status=PE_RDC_TIMEOUT};
@@ -206,8 +205,8 @@ static int Test_Dispatch(void)
     CHECK(!Target.In.ADC.Low_Mask && !Target.In.ADC.Bus_Failed_Mask && !Target.In.ADC.Sat_Mask);
     CHECK(!Target.In.Drive_Cmd.is_Rst && !Target.In.Drive_Cmd.is_Direct_Authorized && !Target.In.is_Rst_Authorized);
     CHECK(!Target.In.Drive_Cmd.Direct.Dx && !Target.In.Drive_Cmd.Direct.Qx && !Target.In.Drive_Cmd.Target);
-    CHECK(!Target.In.Bootstrap_ID && !Target.In.Charging_Mask && !Target.In.Exited_Mask);
-    CHECK(Target.In.is_Service_Released && Target.In.Drive_Cmd.Owner==1 && !Target.In.Drive_Cmd.is_Enb);
+    CHECK(Target.In.is_Service_Released && !Target.In.Drive_Cmd.Owner && !Target.In.Drive_Cmd.is_Enb);
+    CHECK(!Target.In.Drive_Cmd.is_Valid && Target.In.e_Cmd_Input==PE_INPUT_CAN && !Target.In.is_Drive_Cmd_New);
     CHECK(F28335_Target_PWM_Step(&Target,200,NULL)==PE_REJECTED);
     CHECK(Target.In.Now==200 && !Target.In.Drive_Cmd.is_Valid && !Target.In.ADC.Reason);
     return 0;

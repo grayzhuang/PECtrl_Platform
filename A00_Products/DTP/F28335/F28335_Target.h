@@ -3,6 +3,7 @@
 #define F28335_TARGET_H
 
 #include "Drive_RTE.h"
+#include "DTP_Com.h"
 #include "Drivers/F28335/F28335_Drv.h"
 
 /* 30 MHz 输入，PLL 倍频 10、分频 2。ePWM1 不再分频。 */
@@ -47,6 +48,8 @@ typedef struct {
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     Struct_Drive_In In;
+    Struct_DTP_Com Com;
+    volatile Struct_Drive_Cmd_Ovrd Drive_Cmd_Ovrd;
     uint32_t Nominal_Time, Samples;
     uint32_t ADC_Misses, SPI_Err;
     Struct_ADC_Zero Zero;
@@ -62,7 +65,7 @@ typedef struct {
     volatile uint32_t Entries, Completed, Reentries;
 } Struct_F28335_Target;
 
-/* 仅用于禁止输出的 RAM 工程。每个实例由一个非嵌套的中断源拥有。 */
+/* 每个实例由一个非嵌套的中断源拥有。 */
 Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_Cfg *Cfg);
 /* 独占停机入口。调用方须停触发、排空旧转换并确认禁止。成功后从新首帧重新校零。
  * Base 为当前 ADC 配置版，Now 与采集时基相同，旧控制参数和事件号保留。 */

@@ -229,7 +229,7 @@ void Mtr_Ctrl_Rst(Struct_Mtr_Ctrl_State *State)
     *State = Stopped;
 }
 
-void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate,
+void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out)
 {
     if (Out->Flt || e_Gate != PE_GATE_PWM) {
@@ -237,13 +237,18 @@ void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, En
         return;
     }
     State->is_Fbk_Pre_Valid = true;
-    if (Out->is_Cur_Ctrl_Called) {
+    if (Out->is_Cur_Ctrl_Called || is_Boot_Hold) {
         Struct_Actuation *Gate_Req = &Out->Gate_Req;
         Gate_Req->e_Gate = PE_GATE_PWM;
         Gate_Req->Load_ID = In->Time.Load_ID;
         Gate_Req->Clk = In->Time.Clk;
-        Gate_Req->Duty = Out->PWM_Mod.Duty;
+        if (is_Boot_Hold) {
+            const Struct_Phs Half = {{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}};
+            Gate_Req->Duty = Half;
+        } else Gate_Req->Duty = Out->PWM_Mod.Duty;
         Gate_Req->is_Permit = Gate_Req->is_Valid = true;
+    }
+    if (Out->is_Cur_Ctrl_Called) {
         Out->is_Ctrl_Limited |= Out->Cur_Reg.PI_Lim_Mask != 0;
         /* 任一桥跨度饱和时只保持四轴积分，下一拍仍按有效前拍调节。 */
         if (Out->PWM_Mod.Span_Lim_Mask) Out->is_Ctrl_Limited = true;
@@ -255,7 +260,8 @@ void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, En
 
 /* 仅处理已获准的 PWM。返回提交门极，正式状态由调用者统一写回。 */
 static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_Drive_Param *Param,
-                               const Struct_Drive_In *In, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path)
+                               const Struct_Drive_In *In, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path,
+                               bool is_Boot_Run_Entry)
 {
     Struct_Phs_Ang Ang;
     if (e_Path != PE_PATH_ACTIVE && Out->is_Waiting && !Out->Motion.is_Spd_Ready) return PE_GATE_OFF;
@@ -273,7 +279,7 @@ static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_
 #endif
     if (!Phs_To_Axes_Prepared(&In->Cur_Phs_Meas, Ang.Theta_Sample, is_Same_Sample, &Out->Cur_Fbk)) {
         Out->Flt |= PE_F_SENSOR;
-    } else if (State->is_Fbk_Pre_Valid && !Out->is_Waiting) {
+    } else if (!is_Boot_Run_Entry && State->is_Fbk_Pre_Valid && !Out->is_Waiting) {
         /* 整拍独占输出直到返回。独立入口只在该级成功后覆盖调用者的结果。 */
         const bool is_Unit = e_Path == PE_PATH_UNIT;
         const Struct_Axes *Ref = &Out->Cur_Cmd.Point.Cur;
@@ -331,7 +337,6 @@ void Mtr_Ctrl_Cmd_Step(Struct_Drive_State *State, const Struct_Drive_Param *Para
 
 void Mtr_Ctrl_Finish(Struct_Drive_State *State, Enum_Gate e_Gate, Struct_Drive_Out *Out)
 {
-    Out->Gate_Req.Bootstrap_ID = State->Bootstrap.ID;
     if (e_Gate != PE_GATE_PWM || Out->Flt || (!Out->is_Waiting && !Out->Cur_Cmd.is_Valid)) {
         State->Ctrl.Spd = Stopped.Spd;
         State->Ctrl.is_Cur_Cmd_Published = false;
@@ -342,11 +347,11 @@ void Mtr_Ctrl_Finish(Struct_Drive_State *State, Enum_Gate e_Gate, Struct_Drive_O
 void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out)
 {
-    Mtr_Ctrl_Path_Step(State, Param, In, is_Spd_Due, Old_Spd, Out, PE_PATH_UNIT);
+    Mtr_Ctrl_Path_Step(State, Param, In, is_Spd_Due, Old_Spd, false, Out, PE_PATH_UNIT);
 }
 
 void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                        const Struct_Drive_In *In, bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out,
+                        const Struct_Drive_In *In, bool is_Spd_Due, float Old_Spd, bool is_Boot_Run_Entry, Struct_Drive_Out *Out,
                         Enum_Mtr_Path e_Path)
 {
 #if PE_INTEGRATION_TEST
@@ -366,7 +371,7 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
     }
     Enum_Gate e_Gate = PE_GATE_OFF;
     if (e_Path != PE_PATH_ACTIVE || State->e_Mode != PE_STANDBY) {
-        if (State->e_Mode == PE_BOOTSTRAP && !State->Bootstrap.is_Exiting) e_Gate = PE_GATE_BOOT;
+        if (State->e_Mode == PE_BOOTSTRAP) e_Gate = PE_GATE_BOOT;
         if (State->e_Mode == PE_RUN && !Out->Flt) {
             e_Gate = PE_GATE_PWM;
             if (State->e_Src == PE_SPEED) {
@@ -400,9 +405,15 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
     Out->Cur_Integral_Old = State->Ctrl.Cur.Integral;
     Enum_Gate e_Commit = e_Gate;
     if (!Out->Flt) {
-        if (e_Gate == PE_GATE_PWM) e_Commit = Cur_Loop_Step(&State->Ctrl.Cur, Param, In, Out, e_Path);
+        if (e_Gate == PE_GATE_PWM)
+            e_Commit = Cur_Loop_Step(&State->Ctrl.Cur, Param, In, Out, e_Path, is_Boot_Run_Entry);
         else if (e_Gate == PE_GATE_BOOT) {
-            if (Param->Cfg.is_Bootstrap) Out->Gate_Req.e_Gate = PE_GATE_BOOT;
+            if (Param->Cfg.is_Bootstrap) {
+                Out->Gate_Req.e_Gate = PE_GATE_BOOT;
+                Out->Gate_Req.Load_ID = In->Time.Load_ID;
+                Out->Gate_Req.Clk = In->Time.Clk;
+                Out->Gate_Req.is_Valid = Out->Gate_Req.is_Permit = true;
+            }
             else Out->Flt |= PE_F_CONFIG;
         }
     }
@@ -414,9 +425,12 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
         Out->PWM_Mod = Empty_PWM_Mod;
     }
     /* 预测失效只清电流资格。整拍退出由状态转换统一复位。 */
-    Out->Gate_Req.Bootstrap_ID = State->Bootstrap.ID;
+    const bool is_Boot_Hold = e_Commit == PE_GATE_PWM && !Out->Flt && !Out->is_Cur_Ctrl_Called &&
+        (is_Boot_Run_Entry || (State->is_Boot_Run_Pending && Out->is_Waiting &&
+                              !State->Ctrl.is_Cur_Cmd_Published));
+    State->is_Boot_Run_Pending = is_Boot_Hold;
     if (e_Gate == PE_GATE_PWM && !Out->Flt) {
-        Cur_Ctrl_Commit(&State->Ctrl.Cur, In, e_Commit, Out);
+        Cur_Ctrl_Commit(&State->Ctrl.Cur, In, e_Commit, is_Boot_Hold, Out);
     } else {
         Out->Cur_Cmd.is_Valid = false;
         if (e_Path == PE_PATH_UNIT) Mtr_Ctrl_Rst(&State->Ctrl);

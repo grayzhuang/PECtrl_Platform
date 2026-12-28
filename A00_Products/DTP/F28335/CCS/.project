@@ -134,6 +134,11 @@
 			<locationURI>PE_ROOT/A03_ControlLib/Sig_Proc.c</locationURI>
 		</link>
 		<link>
+			<name>DTP_Com.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A00_Products/DTP/F28335/DTP_Com.c</locationURI>
+		</link>
+		<link>
 			<name>F28335_Target.c</name>
 			<type>1</type>
 			<locationURI>PE_ROOT/A00_Products/DTP/F28335/F28335_Target.c</locationURI>
