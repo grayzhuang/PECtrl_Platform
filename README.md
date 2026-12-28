@@ -4,6 +4,8 @@
 
 公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路 ePWM 引脚复用、强制锁低、自举交接、Trip Zone、eCAN-A 整机命令及本地 Ovrd。当前证据来自 PC 回归、C28x 编译及 RAM 离线链接，板端运行及功率输出尚未实测。
 
+调试双三相驱动时，从 [DTP 配置索引](A00_Products/DTP/README.md) 进入电机参数、控制器整定、故障保护和 CCS 本地 Ovrd。
+
 ## 第一次运行
 
 准备 CMake 3.20 或更高版本、C 编译器、PowerShell 7 和与测试库位数一致的 Python 3.9+。默认入口需要 pytest。用 Conda 时可执行 `conda create -n pectrl -c conda-forge python=3.12 pytest`。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。

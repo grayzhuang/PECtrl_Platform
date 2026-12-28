@@ -7,41 +7,97 @@
 
 Struct_Drive_Cfg Product_Cfg_Default(void)
 {
-    Struct_Drive_Cfg Cfg = {.e_Mtr = CFG_MOTOR};
-    Cfg.PWM_Period = 100;
-    Cfg.Timeout = 5000;
-    Cfg.Pred_Time = 250;
-    Cfg.Skew_Time = 20;
-    Cfg.Cmd_Time = 3000;
-    Cfg.Common_Flt.is_F16_Masked = false;
-    Cfg.is_CAN_Rst_Authorized = false;
-    Cfg.Spd_Div = 10;
-    Cfg.Spd_Phase = 9;
-    Cfg.Theta_Mech_Step_Max = 0.1f;
-    Cfg.Spd_Prot_Fil_Tau = 0.0002f;
-    Cfg.Spd_Kp = 0.05f;
-    Cfg.Spd_Ki = 1;
-    Cfg.Spd_Rate = 10000;
-    Cfg.Spd_Max = 3000;
-    Cfg.Release = 8;
-    Cfg.Sustained = 12;
-    Cfg.Instant = 18;
-    Cfg.Mod.Dc_Bus_Volt_Min = 24;
-    Cfg.Common_Flt.Dc_Bus_Under_Volt = 25;
-    Cfg.Common_Flt.Dc_Bus_Over_Volt = 60;
-    Cfg.On_Time = Cfg.Off_Time = 200;
-    Cfg.Charge_Time = 200000;
-    Cfg.Bridge[0] = Cfg.Bridge[1] = (Struct_Bridge){3, {0.1f, 0.9f}};
-    Cfg.Cur_Cmd_Cfg.Trq_Lim = (Struct_Range){-3, 3};
-    Cfg.Cur_Cmd_Cfg.Min_Dx = -3;
-    Cfg.Cur_Cmd_Cfg.Trq_Factor_Min = 0.001f;
-    Cfg.Kp = (Struct_Axes){{1, 1, 2, 2}};
-    Cfg.Ki = (Struct_Axes){{1000, 1000, 2000, 2000}};
-    Cfg.Cur_PI_Volt_Max = 20;
-    Cfg.is_Decouple = true;
+    /* 合成配置，仅供软件验证。编辑下列原始值，离散系数由 ASW_Param_Build 计算。 */
+    Struct_Drive_Cfg Cfg = {.e_Mtr = CFG_MOTOR}; /* 默认型号在 Product_Cfg.h 选择 */
+
+    /* C01  控制时序 ------------------------------------------------------- */
+    Cfg.PWM_Period = 100U;                /* PWM 与电流环周期，μs */
+    Cfg.Spd_Div    = 10U;                 /* 速度环周期包含的准入拍数 */
+    Cfg.Spd_Phase  = 9U;                  /* 从 0 开始计数，须小于 Spd_Div */
+
+    /* C02  位置反馈 ------------------------------------------------------- */
+    Cfg.Theta_Elec_Offs = 0.0f;           /* 旋变装配电角零偏，rad */
+
+    /* C03  电流环 --------------------------------------------------------- */
+    Cfg.Kp = (Struct_Axes){.X = {         /* 比例增益，V/A */
+        [PE_MD] = 1.0f,                   /* 共模 d 轴 */
+        [PE_MQ] = 1.0f,                   /* 共模 q 轴 */
+        [PE_DD] = 2.0f,                   /* 差模 d 轴 */
+        [PE_DQ] = 2.0f,                   /* 差模 q 轴 */
+    }};
+    Cfg.Ki = (Struct_Axes){.X = {         /* 连续积分增益，V/(A·s)，无需预乘周期 */
+        [PE_MD] = 1000.0f,                /* 共模 d 轴 */
+        [PE_MQ] = 1000.0f,                /* 共模 q 轴 */
+        [PE_DD] = 2000.0f,                /* 差模 d 轴 */
+        [PE_DQ] = 2000.0f,                /* 差模 q 轴 */
+    }};
+    Cfg.Cur_PI_Volt_Max = 20.0f;          /* 各轴 PI 输出的对称限幅，V */
+    Cfg.is_Decouple     = true;           /* true 启用电流环解耦 */
+
+    /* C04  速度环 · 给定限幅与超速保护共用 Spd_Max ------------------------ */
+    Cfg.Spd_Kp   = 0.05f;                 /* 比例增益，N·m/(r/min) */
+    Cfg.Spd_Ki   = 1.0f;                  /* 连续积分增益，N·m/((r/min)·s) */
+    Cfg.Spd_Rate = 10000.0f;              /* 速度给定斜率，(r/min)/s */
+
+    /* C05  转矩给定 ------------------------------------------------------- */
+    Cfg.Trq_Rate = 0.0f;                  /* N·m/s，0 关闭转矩斜坡 */
+    Cfg.Cur_Cmd_Cfg.Trq_Lim = (Struct_Range){
+        .Low  = -3.0f,                    /* 整机负向转矩下限，N·m */
+        .High =  3.0f,                    /* 整机正向转矩上限，N·m */
+    };
+
+    /* C06  电流给定 ------------------------------------------------------- */
+    Cfg.Cur_Cmd_Cfg.Min_Dx              = -3.0f;    /* 直轴电流下限，A */
+    Cfg.Cur_Cmd_Cfg.Trq_Factor_Min      = 0.001f;   /* 转矩系数须严格大于此值，N·m/A */
+    Cfg.Cur_Cmd_Cfg.Harm_Cnt            = 0U;       /* 0 关闭谐波给定，Harm 表留空 */
+    Cfg.Cur_Cmd_Cfg.Harm_Omega_Elec_Max = 0.0f;     /* 启用谐波时须填正的电角速度上限，rad/s */
+
+    /* C07  双桥限幅与调制 · Duty 为无量纲占空比 --------------------------- */
+    Cfg.Bridge[0] = (Struct_Bridge){      /* ABC 桥 */
+        .Cur_Peak_Max = 3.0f,             /* 相电流峰值上限，A */
+        .Duty = {.Low = 0.1f, .High = 0.9f},
+    };
+    Cfg.Bridge[1] = (Struct_Bridge){      /* UVW 桥 */
+        .Cur_Peak_Max = 3.0f,             /* 相电流峰值上限，A */
+        .Duty = {.Low = 0.1f, .High = 0.9f},
+    };
+    Cfg.Mod.Dc_Bus_Volt_Min = 24.0f;      /* 仅用于调制换算，欠压动作值见下方，V */
+
+    /* 保护  相电流 · 六相按绝对值独立判断和计时 --------------------------- */
+    Cfg.Release   =  8.0f;                /* 低于此值才满足电流恢复条件，A */
+    Cfg.Sustained = 12.0f;                /* 达到此值开始持续过流确认，A */
+    Cfg.Instant   = 18.0f;                /* 达到此值立即确认过流，A */
+    Cfg.On_Time   = 200U;                 /* 持续过流确认时间，μs */
+    Cfg.Off_Time  = 200U;                 /* 电流恢复确认时间，μs */
+
+    /* 保护  直流母线 · 两桥共用阈值，分桥、分方向计时 --------------------- */
+    Cfg.Common_Flt.Dc_Bus_Under_Volt = 25.0f;   /* 欠压，低于或等于此值，V */
+    Cfg.Common_Flt.Dc_Bus_Over_Volt  = 60.0f;   /* 过压，高于或等于此值，V */
+    Cfg.Common_Flt.On_Time           = 0U;      /* 动作确认，μs，0 表示首个合格样本即确认 */
+    Cfg.Common_Flt.Off_Time          = 0U;      /* 恢复确认，μs，0 表示首个合格样本即确认 */
+
+    /* 保护  位置与速度 ---------------------------------------------------- */
+    Cfg.Theta_Mech_Step_Max = 0.1f;       /* 单拍机械角增量绝对值上限，rad */
+    Cfg.Spd_Prot_Fil_Tau    = 0.0002f;    /* 超速检测滤波时间常数，s */
+    Cfg.Spd_Max             = 3000.0f;    /* 给定限幅，保护转速绝对值达到即动作，r/min */
+
+    /* 保护  时序与通信 ---------------------------------------------------- */
+    Cfg.Timeout         = 5000U;          /* 首帧及运行首令等待期限，μs */
+    Cfg.Pred_Time       = 250U;           /* 预测时间范围，μs */
+    Cfg.Skew_Time       = 20U;            /* 两桥采样时刻允许的最大偏差，μs */
+    Cfg.Cmd_Time        = 3000U;          /* 通用命令有效期及速度环输出保持期限，μs */
+    Cfg.Common_Flt.is_F16_Masked = false;       /* true 屏蔽 F16 锁存，仍记录断联 */
+
+    /* 启动与权限 ---------------------------------------------------------- */
+    Cfg.Startup_Timeout       = 0U;       /* μs，0 时沿用 Timeout，F28335_Target_Init 补板级值 */
+    Cfg.is_Bootstrap          = false;    /* F28335_Main.c 在板端启动时改为 true */
+    Cfg.Charge_Time           = 200000U;  /* 自举到 Run 的等待时间，μs */
+    Cfg.is_CAN_Rst_Authorized = false;    /* 是否授权 CAN 请求软件复位 */
+
     return Cfg;
 }
 
+/* 参数校验与派生 ---------------------------------------------------------- */
 static bool Positive_Valid(float X)
 {
     return isfinite(X) && X > 0;

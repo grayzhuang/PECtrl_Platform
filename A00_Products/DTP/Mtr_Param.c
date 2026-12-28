@@ -3,14 +3,51 @@
 #include <stddef.h>
 #include <math.h>
 
-/* 两组对称、星点悬浮的合成电机，仅作软件回归。 */
+/* 电机参数库 | 默认型号在 Product_Cfg.h 选择。以下为两组对称、星点悬浮的合成电机。
+ * 每台只填一种电感。未选的字段保持零，Mtr_Param_Convert 统一换算为共差模电感。 */
 static const Struct_Mtr_Param Mtr_Lib[] = {
-    {MTR_DTPPMSM_01, "DTPPMSM_01", 1, 4, 0.1f, 0.05f, PE_PI_DIV_6_F, 0.01f,
-     MTR_MODAL, {{0.002f, 0.002f, 0.001f, 0.001f}}, 0, 0, 0, 0},
-    {MTR_DTPPMSM_02, "DTPPMSM_02", 1, 5, 0.2f, 0.04f, PE_PI_DIV_6_F, 0.015f,
-     MTR_SELF_MUTUAL, {{0}}, 0.002f, 0.003f, 0.0005f, 0.001f}
+    /* 01  DTPPMSM_01 · 共差模电感 ----------------------------------------- */
+    {
+        .e_ID      = MTR_DTPPMSM_01,
+        .Name      = "DTPPMSM_01",        /* 主机选机和快照使用的名称 */
+        .Ver       = 1U,                  /* 电机参数版本 */
+
+        .Np        = 4U,                  /* 极对数 */
+        .Rs        = 0.1f,                /* 每相电阻，Ω */
+        .Psif      = 0.05f,               /* 每组永磁磁链，Wb */
+        .Wdg_Shift = PE_PI_DIV_6_F,       /* 两组绕组的电角偏移，rad */
+        .J         = 0.01f,               /* 转子转动惯量，kg·m² */
+
+        .e_Basis   = MTR_MODAL,
+        .Modal.X   = {
+            [PE_MD] = 0.002f,             /* 共模 d 轴，H */
+            [PE_MQ] = 0.002f,             /* 共模 q 轴，H */
+            [PE_DD] = 0.001f,             /* 差模 d 轴，H */
+            [PE_DQ] = 0.001f,             /* 差模 q 轴，H */
+        },
+    },
+
+    /* 02  DTPPMSM_02 · 自感与互感 ----------------------------------------- */
+    {
+        .e_ID      = MTR_DTPPMSM_02,
+        .Name      = "DTPPMSM_02",        /* 主机选机和快照使用的名称 */
+        .Ver       = 1U,                  /* 电机参数版本 */
+
+        .Np        = 5U,                  /* 极对数 */
+        .Rs        = 0.2f,                /* 每相电阻，Ω */
+        .Psif      = 0.04f,               /* 每组永磁磁链，Wb */
+        .Wdg_Shift = PE_PI_DIV_6_F,       /* 两组绕组的电角偏移，rad */
+        .J         = 0.015f,              /* 转子转动惯量，kg·m² */
+
+        .e_Basis   = MTR_SELF_MUTUAL,
+        .Self_Dx   = 0.002f,              /* d 轴自感，H */
+        .Self_Qx   = 0.003f,              /* q 轴自感，H */
+        .Mutual_Dx = 0.0005f,             /* d 轴互感，H */
+        .Mutual_Qx = 0.001f,              /* q 轴互感，H */
+    },
 };
 
+/* 查找与换算 -------------------------------------------------------------- */
 const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
 {
     const Struct_Mtr_Param *Found = NULL;

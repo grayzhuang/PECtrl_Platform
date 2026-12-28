@@ -12,13 +12,17 @@ typedef struct {
     Enum_Drive_Cmd_Src e_Src;
     bool is_Enb, is_Rst;
 } Struct_DTP_Request;
+
+/* CCS 编辑 Target.Drive_Cmd_Ovrd。每拍独立取字段，只读当前模式的给定。 */
 typedef struct {
-    bool enb; /* 仅选源，真为本地 */
-    bool is_Enb, is_Rst;
-    Enum_Drive_Cmd_Src e_Src;
-    float Trq_Target; /* 整机转矩，N·m */
-    float Spd_Target; /* 机械转速，r/min */
+    bool enb;                   /* 命令源选择，false 选 CAN，true 选本地 */
+    bool is_Enb;                /* 本地电机使能请求，启动需同源新上升沿 */
+    bool is_Rst;                /* 本地软件复位请求 */
+    Enum_Drive_Cmd_Src e_Src;   /* PE_TORQUE 或 PE_SPEED */
+    float Trq_Target;           /* PE_TORQUE 使用的整机转矩，N·m */
+    float Spd_Target;           /* PE_SPEED 使用的机械转速，r/min */
 } Struct_Drive_Cmd_Ovrd;
+
 typedef struct {
     Struct_DTP_Request Request;
     uint32_t Rx_us;

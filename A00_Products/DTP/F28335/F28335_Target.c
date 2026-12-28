@@ -25,7 +25,7 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     Target->In = (Struct_Drive_In){0};
     static const Struct_DTP_Com Empty_Com = {0};
     Target->Com = Empty_Com;
-    Target->Drive_Cmd_Ovrd = (Struct_Drive_Cmd_Ovrd){0};
+    Target->Drive_Cmd_Ovrd = (Struct_Drive_Cmd_Ovrd){0}; /* 选 CAN，本地禁用、无复位，转矩模式，两给定为零 */
     Target->Nominal_Time = Target->Samples = 0;
     Target->ADC_Misses = Target->SPI_Err = 0;
     static const Struct_Target_ADC Empty_ADC = {.is_Recorded = false};
