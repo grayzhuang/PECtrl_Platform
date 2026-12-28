@@ -54,7 +54,16 @@ target_include_directories(test_pc_tools PRIVATE ../A06_Simulation/PC)
 target_link_libraries(test_pc_tools PRIVATE pe_dtp_config pe_rte pe_board_pc)
 pe_case(unknown_motor Integration "Config;FaultInjection" test_pc_tools)
 
-pe_test_program(test_drive Integration/Drive/Test_Drive_Ctrl.c)
+pe_test_program(test_drive Integration/Drive/Test_Drive_Ctrl.c
+    Integration/Drive/Test_Drive_Motion.c
+    Integration/Drive/Test_Drive_Timing.c
+    Integration/Drive/Test_Drive_Admission.c
+    Integration/Drive/Test_Drive_Cmd.c
+    Integration/Drive/Test_Drive_Flt.c
+    Integration/Drive/Test_Drive_Elec.c
+    Integration/Drive/Test_Drive_Dynamic_Lim.c
+    Integration/Drive/Test_Drive_Calib.c
+    Integration/Drive/Test_Drive_Snapshot.c)
 target_link_libraries(test_drive PRIVATE pe_drive_pc)
 pe_case(bus_protection Integration "Drive;ASW;RTE;Config;FaultInjection" test_drive bus_protection)
 pe_case(trace       Integration "Drive;ASW;RTE;FaultInjection"     test_drive trace)
@@ -100,7 +109,10 @@ pe_case(pwm_raw_startup Integration "ISR;RTE;BSW;F28335"            test_isr raw
 
 # 只有这个测试库用寄存器替身编译真实的 F28335 驱动。
 pe_test_program(test_f28335 Integration/BSW/Test_F28335_Drv.c
-    ../A01_BSW/Drivers/F28335/F28335_Drv.c)
+    Integration/BSW/Test_F28335_ADC.c
+    Integration/BSW/Test_F28335_PWM.c
+    ../A01_BSW/Drivers/F28335/F28335_Drv.c
+    ../A01_BSW/Drivers/F28335/F28335_CAN.c)
 target_include_directories(test_f28335 PRIVATE Mock/F28335 Vectors)
 target_link_libraries(test_f28335 PRIVATE pe_drive_pc)
 if(PE_INTEGRATION_TEST)
@@ -123,7 +135,11 @@ pe_case(f28335_pwm         Integration "BSW;F28335;PWM;FaultInjection"      test
 pe_case(f28335_trips       Integration "BSW;F28335;PWM;FaultInjection"      test_f28335 trips)
 
 # 单元用例按被测库链接，不引入主机板卡、仿真 I/O 或寄存器替身。
-pe_test_program(test_control Unit/ControlLib/Test_Ctrl_Lib.c)
+pe_test_program(test_control Unit/ControlLib/Test_Ctrl_Lib.c
+    Unit/ControlLib/Test_DTP_Trans.c
+    Unit/ControlLib/Test_PWM_Mod.c
+    Unit/ControlLib/Test_Cur_Ctrl.c
+    Unit/ControlLib/Test_Cur_Cmd_Gen.c)
 target_link_libraries(test_control PRIVATE pe_control)
 pe_case(diagnostic Unit "ControlLib;FaultInjection"    test_control diagnostic)
 pe_case(signal     Unit "ControlLib;PI;FaultInjection" test_control signal)

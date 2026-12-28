@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""只读定位公开源码中的 C 符号。默认核对 PI 接口、间接调用、端口映射和多实例测试。"""
+"""只读定位公开源码中的 C 符号。默认核对 PI、端口、调用路径、测试分派和多实例隔离。"""
 import argparse
+import csv
 from collections import defaultdict, deque
 import json
 from pathlib import Path
@@ -37,7 +38,7 @@ def sources():
 
 # 掩去注释和字面量，保留偏移和行号。只解析项目常用的 C 函数定义形式。
 IGNORED = re.compile(r"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
-DECL = re.compile(r"[ \t]*(?:(?:static|inline|extern|const)\s+)*([A-Za-z_]\w*)[ \t*]+")
+DECL = re.compile(r"[ \t]*(?:(?:static|inline|extern|const|__interrupt)\s+)*([A-Za-z_]\w*)[ \t*]+")
 FUNCTION = re.compile(r"(?m)^" + DECL.pattern + r"([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 
@@ -148,7 +149,7 @@ def trace(graph, start, target, exclude):
     return []
 
 
-def check_paths(graph, result, review, use_axis, consumers):
+def check_paths(graph, result, review, use_axis, consumers, isolation):
     # 端点来自实际运行和测试入口。按当版 PI 调用者找中间段，重命名不要求恢复包装层。
     tick = ("A05_RTE/Loop_RTE.c", "Loop_RTE_Step")
     board = ("A00_Products/DTP/F28335/F28335_Target.c", "F28335_Target_IO_Step")
@@ -164,10 +165,10 @@ def check_paths(graph, result, review, use_axis, consumers):
     for label, start, file in (
         ("speed", board, MOTOR), ("speed_checked", speed_check, MOTOR),
         ("current", board, DTP), ("current_ref", (DTP, "Cur_Ctrl_Step"), DTP),
-        ("isolation", (DRIVE_TEST, "Test_Isolation"), DTP),
+        ("isolation", (isolation, "Test_Isolation"), DTP),
     ):
         sites = consumers[file]
-        if len(sites) == 1 and sites[0].get("caller"):
+        if start[0] and len(sites) == 1 and sites[0].get("caller"):
             node = (file, sites[0]["caller"])
             routes[label] = (start, terminal) if node == start else (start, node, terminal)
     paths, sites = {}, {}
@@ -242,11 +243,11 @@ def check_pi(refs, review, fail, use_axis):
             if file == PI:
                 valid = args[:8] == INPUTS + OUTPUTS and args[8].startswith("&")
             elif file == MOTOR:
-                valid = args[5:] == ["State->Integral", "&State->Trq", "&State->Integral", "&Raw"]
+                valid = args[5:] == ["State->Integral", "&State->Trq_Cmd", "&State->Integral", "&Raw"]
             else:
-                valid = args[5:] == ["Old->X[i]", "&Volt", "&Out->Next.X[i]", "&Out->Raw.X[i]"]
+                valid = args[5:] == ["Integral_Old->X[i]", "&Volt", "&Out->Integral_Cand.X[i]", "&Out->Volt_PI_Pre_Sat.X[i]"]
             if not valid:
-                swapped = args[7:] in (["&Raw", "&State->Integral"], ["&Out->Raw.X[i]", "&Out->Next.X[i]"])
+                swapped = args[7:] in (["&Raw", "&State->Integral"], ["&Out->Volt_PI_Pre_Sat.X[i]", "&Out->Integral_Cand.X[i]"])
                 issues = fail if swapped or len(set(args[6:])) < 3 else review
                 issues.append(f"{file}:{site['line']} 请复核 {site.get('caller')} 传入 {AXIS} 的参数和输出顺序")
     return consumers
@@ -274,7 +275,122 @@ def check_mapping(files, result, review):
         review.append(f"{importer} 未识别 6 个输入与 3 个输出的检查")
 
 
-def check_tests(files, bodies, result, review):
+DISPATCH = Path(__file__).resolve().parents[1] / "references" / "dispatch.csv"
+BOARD = "A01_BSW/Drivers/F28335/F28335_Main.c"
+
+
+def dispatch_branches(body, file, review):
+    """只识别当前测试库的直接分派。未解析的语句也要送审，防止前置分支截走用例。"""
+    body = IGNORED.sub(lambda m: mask(m) if m[0].startswith("/") else m[0], body)
+    body = re.sub(r'"(?:\\.|[^"\\])*"|\s+', lambda m: m[0] if m[0][0] == '"' else "", body)
+    body = re.sub(r'(strcmp\(\w+,"\w+"\))==0', r'!\1', body)
+    name = "Name" if file.endswith("/Test_DTP_Com.c") else "Case_Name"
+    branches = {}
+    if not body.endswith("return2;"):
+        review.append(f"{file} 的分派末尾未识别未知用例返回 2")
+
+    # 共用启动体的两个选择串必须按 clock_conflict 设置不同初态。
+    board = ('#ifPE_INTEGRATION_TEST'
+             'if(!strcmp(Case_Name,"board")||!strcmp(Case_Name,"clock_conflict")){'
+             'is_Clk_Conflict=!strcmp(Case_Name,"clock_conflict");returnIT_Board_Start();}#endif')
+    if board in body:
+        branches["board"] = branches["clock_conflict"] = "IT_Board_Start"
+        body = body.replace(board, "", 1)
+    elif file.endswith("/Test_F28335_Drv.c"):
+        review.append(f"{file} 需核对 board_start 和 board_clock_conflict 的 IT 条件、时钟初态和共用启动体")
+
+    branch = re.compile(rf'if\(!strcmp\({name},"(\w+)"\)\)return(\w+\(\)(?:\|\|\w+\(\))*);')
+    phase = re.compile(r"#ifPE_UNIT_TEST" + branch.pattern + r"#endif")
+
+    def add(match):
+        selector, calls = match.groups()
+        if selector in branches or (selector == "phase_coefficients") != (match.re is phase):
+            review.append(f"{file} 选择串 {selector} 重复或 UT 条件不符")
+        branches[selector] = calls.replace("()", "")
+        return ""
+
+    body = phase.sub(add, body)
+    body = branch.sub(add, body)
+    if body != "return2;":
+        review.append(f"{file} 的分派存在未识别语句或缺少未知用例返回 2")
+    return branches
+
+
+def test_implementations(cmake, cases, files, bodies, graph, review):
+    """由独立预期核对登记、选择串、分派顺序，再从本库的实际源文件定位实现。"""
+    expected = defaultdict(dict)
+    if not DISPATCH.is_file():
+        review.append("缺少分派预期 references/dispatch.csv")
+        return {}
+    with DISPATCH.open(encoding="utf-8-sig", newline="") as stream:
+        for line, row in enumerate(csv.DictReader(stream), 2):
+            if not all(row.get(field) for field in ("program", "case", "selector", "entry")):
+                review.append(f"dispatch.csv 第 {line} 行缺少分派信息")
+                continue
+            program, case = row["program"], row["case"]
+            if case in expected[program]:
+                review.append(f"dispatch.csv 重复定义 {program} {case}")
+            expected[program][case] = (row["selector"], row["entry"])
+    for program in ("test_drive", "test_control", "test_f28335", "test_com", "pe_tests"):
+        if program not in expected:
+            review.append(f"dispatch.csv 缺少 {program} 分派预期")
+    for flag, gated in (("PE_UNIT_TEST", ("phase_coefficients",)),
+                        ("PE_INTEGRATION_TEST", ("board_start", "board_clock_conflict"))):
+        blocks = re.findall(rf"if\(\s*{flag}\s*\)(.*?)endif\s*\(", cmake, re.S)
+        for case in gated:
+            if not any(re.search(rf"\bpe_case\(\s*{case}\b", block) for block in blocks):
+                review.append(f"{CMAKE} {case} 未找到 {flag} 条件登记")
+    programs = {}
+    for item in re.finditer(r"\bpe_test_program\(\s*(\w+)\s+([^)]*)\)", cmake):
+        if item[1] in programs:
+            review.append(f"{CMAKE} 重复定义测试库 {item[1]}")
+        programs[item[1]] = ["A07_Tests/" + name for name in item[2].split() if name.endswith(".c")]
+
+    found = {}
+    for program, routes in expected.items():
+        sources = programs.get(program, [])
+        first = sources[0] if sources else ""
+        key = (first, "Test_Case_Step")
+        if key not in bodies:
+            review.append(f"{program} 缺少首源或 Test_Case_Step 定义")
+            continue
+        start, end = bodies[key]
+        branches = dispatch_branches(files[first][start:end], first, review)
+        for case, (selector, entry) in routes.items():
+            command = cases.get(case, {}).get("command", "").split()
+            if len(command) == 1:
+                command.append(case)
+            if command != [program, selector]:
+                review.append(f"{CMAKE} {case} 应由 {program} 选择 {selector}")
+            if branches.get(selector) != entry:
+                review.append(f"{first} {case} 的选择串 {selector} 应按 {entry} 分派")
+                continue
+            for fn in entry.split("||"):
+                if fn == "IT_Board_Start":
+                    # main 的别名仅在 IT 寄存器替身下成立，函数定义仍在启动源中。
+                    if not (re.search(r"if\(\s*PE_INTEGRATION_TEST\s*\)\s*target_sources\("
+                                      r"\s*test_f28335\s+PRIVATE\s+\.\./" + re.escape(BOARD) + r"\s*\)", cmake)
+                            and (BOARD, "main") in bodies
+                            and re.search(r"#if\s+PE_INTEGRATION_TEST\s*&&\s*defined\(PE_TEST_REGISTERS_H\)"
+                                          r"\s*#define\s+main\s+IT_Board_Start\b",
+                                          IGNORED.sub(mask, files[BOARD]))):
+                        review.append(f"{case} 需核对 {BOARD} 的 IT 链接和 main 别名")
+                    continue
+                linked = [file for file in sources if (file, fn) in bodies]
+                if len(linked) != 1 or not any(dst == (linked[0], fn) for dst, _ in graph[key]):
+                    review.append(f"{CMAKE} 核对 {program} {case} 中 {fn} 的唯一实现、链接和分派")
+                    continue
+                found[program, fn] = linked[0]
+        extra = set(branches) - {selector for selector, _ in routes.values()}
+        for selector in sorted(extra):
+            review.append(f"{first} 的 {selector} 缺少分派预期")
+        for case, info in cases.items():
+            if info["command"].split()[:1] == [program] and case not in routes:
+                review.append(f"{CMAKE} 的 {program} {case} 缺少分派预期")
+    return found
+
+
+def check_tests(files, bodies, graph, result, review):
     cmake = re.sub(r"(?m)#.*$", "", files.get(CMAKE, ""))
     plants = re.search(r"foreach\(\s*plant\s+IN\s+ITEMS\s+([^)]*)\)", cmake)
     cases = {}
@@ -283,8 +399,11 @@ def check_tests(files, bodies, result, review):
         case, level, tags, cmd = m.groups()
         entries = plants[1].split() if case == "${plant}" and plants else [case]
         for name in entries:
+            if name in cases:
+                review.append(f"{CMAKE} 重复登记 {name}")
             cases[name] = dict(command=" ".join(cmd.split()).replace("${plant}", name),
                                labels=tags.split(";"), level=level, line=cmake.count("\n", 0, m.start()) + 1)
+    implementations = test_implementations(cmake, cases, files, bodies, graph, review)
     result["pi_cases"] = [dict(name=k, command=v["command"]) for k, v in cases.items() if "PI" in v["labels"]]
     groups = {"pi_unit": ["signal", "pi", "invalid"], "loop": ["lifecycle", "independent", "adapter"],
               "plant": ["winding", "buck"], "speed": ["speed", "dynamic_limits"], "current": ["current"], "drive": ["isolation"]}
@@ -301,24 +420,19 @@ def check_tests(files, bodies, result, review):
     # 保留单环查询的旧字段。两级测试分别核对 CTest、程序分派和实际状态变量。
     result["multi_instance"] = dict(file=RTE_TEST, function="Test_Two_Ch", case="independent")
     result["multi_instance_cases"] = []
-    for case, program, file, fn in (("independent", "pe_tests", RTE_TEST, "Test_Two_Ch"),
-                                    ("isolation", "test_drive", DRIVE_TEST, "Test_Isolation")):
+    for case, program, entry, fn in (("independent", "pe_tests", RTE_TEST, "Test_Two_Ch"),
+                                     ("isolation", "test_drive", DRIVE_TEST, "Test_Isolation")):
         registration = cases.get(case, {})
-        if registration.get("level") != "Integration" or registration.get("command") != f"{program} {case}":
+        if registration.get("level") != "Integration":
             review.append(f"{CMAKE} 未找到 {program} {case} 的集成测试调度")
-        source = re.escape(file.removeprefix("A07_Tests/"))
-        if not re.search(rf"pe_test_program\(\s*{program}\s+{source}\s*\)", cmake):
-            review.append(f"{CMAKE} 未找到 {program} 的测试源 {file}")
-        text = files.get(file, "")
-        start, end = bodies.get((file, "Test_Case_Step"), (0, 0))
-        dispatch = IGNORED.sub(lambda m: mask(m) if m[0].startswith("/") else m[0], text[start:end])
-        compare = rf'strcmp\s*\(\s*Case_Name\s*,\s*"{case}"\s*\)'
-        condition = rf"\bif\s*\(\s*(?:!\s*{compare}|{compare}\s*==\s*0)\s*\)"
-        if not re.search(condition + rf"\s*return\s+{fn}\s*\(\s*\)", dispatch):
-            review.append(f"{file} 的 Test_Case_Step 未将 {case} 分派给 {fn}")
+        file = implementations.get((program, fn))
+        if not file:
+            review.append(f"{CMAKE} 未找到 {program} 的测试函数 {fn}")
+            continue
+        text = files[file]
         start, end = bodies.get((file, fn), (0, 0))
         body = re.sub(r"\s+", "", IGNORED.sub(mask, text[start:end]))
-        evidence = dict(case=case, file=file, function=fn, command=registration.get("command"),
+        evidence = dict(case=case, file=file, entry=entry, function=fn, command=registration.get("command"),
                         labels=registration.get("labels", []), cmake_line=registration.get("line"),
                         body_line=text.count("\n", 0, start) + 1 if start else None)
         result["multi_instance_cases"].append(evidence)
@@ -345,8 +459,9 @@ def check_tests(files, bodies, result, review):
                         rf"\b{peer}{integral}=={ref}\1", body)
                     for ref in baseline for peer in peers):
                 review.append(f"{file} 的 {fn} 需核对不同实例 ID、独立运行对照与四轴积分比较")
-            if not all(term in body for term in (".Trip_Mask=", ".Cmd.is_Rst=", ".is_Spd_Called==")):
+            if not all(term in body for term in (".Trip_Bridge_Mask=", ".Drive_Cmd.is_Rst=", ".is_Spd_Ctrl_Called==")):
                 review.append(f"{file} 的 {fn} 需核对故障注入、单路复位与速度环调度断言")
+    return implementations.get(("test_drive", "Test_Isolation"))
 
 
 def inspect(files, symbol=PUBLIC):
@@ -366,9 +481,9 @@ def inspect(files, symbol=PUBLIC):
                            for f in (PI, DTP)))
         result["pi_path"] = "shared_axis" if use_axis else "direct"
         consumers = check_pi(refs, review, fail, use_axis)
-        check_paths(graph, result, review, use_axis, consumers)
+        isolation = check_tests(files, bodies, graph, result, review)
+        check_paths(graph, result, review, use_axis, consumers, isolation)
         check_mapping(files, result, review)
-        check_tests(files, bodies, result, review)
     result["review"] = list(dict.fromkeys(review))
     result["fail"] = list(dict.fromkeys(fail))
     result["status"] = "FAIL" if fail else "REVIEW" if review else "INFO"

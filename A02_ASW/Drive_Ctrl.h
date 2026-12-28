@@ -2,20 +2,10 @@
 #ifndef DRIVE_CTRL_H
 #define DRIVE_CTRL_H
 
-#include "Product_Cfg.h"
+#include "Motion_Fbk.h"
 #include "Drive_IO.h"
 #include "Flt_Diag.h"
 
-typedef struct {
-    bool is_Pos_Seen; /* 已有真实前样，供单拍诊断使用 */
-    uint16_t Index; /* 最近一次有效位置 */
-    uint32_t Time;
-    float Theta_Mech[PE_MOTION_WINDOW]; /* 机械角 rad，冷建及失样后从零开始 */
-    float Spd_Prot, Spd_Ctrl_Fil_1; /* 超速检测、控制第一级，r/min */
-    Struct_Fil Spd_Ctrl_Fil_2; /* 控制第二级，r/min */
-} Struct_Motion_State;
-/* 电角 rad、机械转速 r/min、电角速度 rad/s。速度就绪与位置首样分开。 */
-typedef struct { float Theta_Elec, Spd, Omega_Elec; bool is_Spd_Ready; } Struct_Motion;
 typedef struct { float Theta_Sample[2], Theta_Center[2]; } Struct_Phs_Ang;
 typedef struct {
     uint16_t Owner;
@@ -100,8 +90,6 @@ bool Drive_Ctrl_Param_Matches(const Struct_Drive_State *State, const Struct_Driv
 bool Drive_Ctrl_ADC_Matches(const Struct_Drive_State *State, const Struct_Drive_In *In);
 Enum_Status Drive_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, bool is_Spd_Due, Struct_Drive_Out *Out);
-bool Motion_Fbk_Step(Struct_Motion_State *State, const Struct_Drive_Param *Param, float Theta_Mech,
-                     uint32_t Time, Struct_Motion *Out);
 bool Phs_Ang_Step(const Struct_Drive_Param *Param, const Struct_Timing *Timing, Struct_Motion Motion,
                   Struct_Phs_Ang *Out);
 bool Spd_Ctrl_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,

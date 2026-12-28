@@ -94,9 +94,19 @@
 			<locationURI>PE_ROOT/A05_RTE/Drive_RTE.c</locationURI>
 		</link>
 		<link>
+			<name>Param_Calib.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A05_RTE/Param_Calib.c</locationURI>
+		</link>
+		<link>
 			<name>DTP_Ctrl.c</name>
 			<type>1</type>
 			<locationURI>PE_ROOT/A03_ControlLib/DTP_Ctrl.c</locationURI>
+		</link>
+		<link>
+			<name>PWM_Mod.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A03_ControlLib/PWM_Mod.c</locationURI>
 		</link>
 		<link>
 			<name>Flt_Diag.c</name>
@@ -109,9 +119,19 @@
 			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/F28335_Drv.c</locationURI>
 		</link>
 		<link>
+			<name>F28335_CAN.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/F28335_CAN.c</locationURI>
+		</link>
+		<link>
 			<name>F28335_Main.c</name>
 			<type>1</type>
 			<locationURI>PE_ROOT/A01_BSW/Drivers/F28335/F28335_Main.c</locationURI>
+		</link>
+		<link>
+			<name>Motion_Fbk.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A02_ASW/Motion_Fbk.c</locationURI>
 		</link>
 		<link>
 			<name>Mtr_Ctrl.c</name>

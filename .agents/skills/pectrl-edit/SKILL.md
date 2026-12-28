@@ -41,9 +41,12 @@ description: 审阅或修改 PECtrl_Platform 的 C 接口、控制实现、产�
 $impact = './.agents/skills/pectrl-edit/scripts/impact.py'
 python -B $impact
 python -B $impact --symbol Cur_Ctrl_Prepared_Step
+python -B ./.agents/skills/pectrl-edit/scripts/test_impact.py
 ```
 
 先读 `status`、`fail` 和 `review`。硬错误和待审均非零退出，结构变化先查新调用证据。按 `references` 的位置、调用者和实参回查，PI 专项再查路径、端口及两级隔离。标签 PI 不涵盖全部控制环。
+
+默认按[分派预期](references/dispatch.csv)核对 `test_drive`、`test_control`、`test_f28335`、`test_com` 和 `pe_tests`。结合库名看选择参数，`admission` 保留短路顺序，两个 IT 启动用例共用入口但时钟初态不同。预期来自用例设计，勿从当前分派自动回填。[工具反例](scripts/test_impact.py)在内存副本中检查错库、错分派、漏编和中断识别。查询 TI 中断时，`definition` 定位入口，`reference` 可定位向量赋值，查被调函数的 `caller` 可回溯 ISR。
 
 脚本按源码静态定位，不能推断宏、条件编译、函数指针或二进制模型的实际行为。路径可达只表示找到了调用关系。即使 `review` 为空，仍需按任务区分契约审核、编译和运行验证。
 

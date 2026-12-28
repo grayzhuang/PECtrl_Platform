@@ -13,7 +13,8 @@ else()
 endif()
 
 add_library(pe_control STATIC A03_ControlLib/PI_Reg.c A03_ControlLib/Flt_Diag.c
-    A03_ControlLib/Sig_Proc.c A03_ControlLib/DTP_Ctrl.c A03_ControlLib/Cur_Cmd_Gen.c)
+    A03_ControlLib/Sig_Proc.c A03_ControlLib/DTP_Ctrl.c
+    A03_ControlLib/PWM_Mod.c A03_ControlLib/Cur_Cmd_Gen.c)
 target_include_directories(pe_control PUBLIC A03_ControlLib)
 if(MSVC)
     target_compile_options(pe_control PRIVATE /fp:strict)
@@ -43,11 +44,11 @@ add_library(pe_services STATIC A01_BSW/BSW_Service.c)
 target_include_directories(pe_services PUBLIC A01_BSW)
 target_link_libraries(pe_services PUBLIC pe_control pe_interface)
 
-add_library(pe_drive STATIC A02_ASW/Drive_Ctrl.c A02_ASW/Mtr_Ctrl.c)
+add_library(pe_drive STATIC A02_ASW/Drive_Ctrl.c A02_ASW/Motion_Fbk.c A02_ASW/Mtr_Ctrl.c)
 target_include_directories(pe_drive PUBLIC A02_ASW)
 target_link_libraries(pe_drive PUBLIC pe_dtp_config pe_interface)
 
-add_library(pe_drive_rte STATIC A05_RTE/Drive_RTE.c)
+add_library(pe_drive_rte STATIC A05_RTE/Drive_RTE.c A05_RTE/Param_Calib.c)
 target_include_directories(pe_drive_rte PUBLIC A05_RTE)
 target_link_libraries(pe_drive_rte PUBLIC pe_drive pe_services)
 

@@ -26,8 +26,10 @@ foreach ($dir in 'A00_Products/DTP', 'A01_BSW', 'A03_ControlLib', 'A02_ASW', 'A0
 $objects = @()
 foreach ($unit in 'A03_ControlLib/PI_Reg.c', 'A02_ASW/Loop_Ctrl.c', 'A05_RTE/Loop_RTE.c',
     'A03_ControlLib/Sig_Proc.c', 'A03_ControlLib/Flt_Diag.c', 'A03_ControlLib/DTP_Ctrl.c',
+    'A03_ControlLib/PWM_Mod.c',
     'A03_ControlLib/Cur_Cmd_Gen.c', 'A00_Products/DTP/Mtr_Param.c', 'A00_Products/DTP/Product_Cfg.c',
-    'A01_BSW/BSW_Service.c', 'A02_ASW/Drive_Ctrl.c', 'A02_ASW/Mtr_Ctrl.c', 'A05_RTE/Drive_RTE.c') {
+    'A01_BSW/BSW_Service.c', 'A02_ASW/Drive_Ctrl.c', 'A02_ASW/Motion_Fbk.c',
+    'A02_ASW/Mtr_Ctrl.c', 'A05_RTE/Drive_RTE.c', 'A05_RTE/Param_Calib.c') {
     & $compiler @flags (Join-Path $root $unit)
     if ($LASTEXITCODE) { throw "$unit 编译失败。" }
     $obj = Join-Path $dest ([IO.Path]::GetFileNameWithoutExtension($unit) + '.obj')

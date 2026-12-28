@@ -6,9 +6,9 @@
 
 | 层级 | 声明和实现 | 调用规则 |
 |---|---|---|
-| 数值算法 | [坐标与调制](../A03_ControlLib/DTP_Ctrl.h)、[给定](../A03_ControlLib/Cur_Cmd_Gen.h)、[诊断](../A03_ControlLib/Flt_Diag.h)、[信号](../A03_ControlLib/Sig_Proc.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
+| 数值算法 | [坐标变换与电流调节](../A03_ControlLib/DTP_Ctrl.h)、[调制](../A03_ControlLib/PWM_Mod.h)、[给定](../A03_ControlLib/Cur_Cmd_Gen.h)、[诊断](../A03_ControlLib/Flt_Diag.h)、[信号](../A03_ControlLib/Sig_Proc.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
 | 配置 | [Mtr_Param.c](../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../A00_Products/DTP/Product_Cfg.c) | `Product_Cfg_Default` 取合成参数，`ASW_Param_Build` 生成离散系数。默认 ID 由 [CFG_MOTOR](../A00_Products/DTP/Product_Cfg.h) 选择。 |
-| 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `Drive_Ctrl_Init` 与 `Drive_Ctrl_Step`。调用者提供新鲜快照与到期标志。`Mtr_Ctrl_Step` 可单独回放电机控制，调用方提供诊断和运动结果。两条路径均在本拍生成并消费四轴给定。 |
+| 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[运动反馈](../A02_ASW/Motion_Fbk.h)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `Drive_Ctrl_Init` 与 `Drive_Ctrl_Step`。调用者提供新鲜快照与到期标志。`Mtr_Ctrl_Step` 可单独回放电机控制，调用方提供诊断和运动结果。两条路径均在本拍生成并消费四轴给定。 |
 | 接口 | [Drive_IO.h](../A04_Interface/Drive_IO.h)、[换算服务](../A01_BSW/BSW_Service.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。双位命令适配只处理已经解码、来源明确的电平和整机量。 |
 | 整机 | [Drive_RTE.h](../A05_RTE/Drive_RTE.h)、[同步交接](../A05_RTE/Drive_RTE.c) | 冷启动用 `Drive_RTE_Init`。独立快照经 `Drive_RTE_Step` 进入，产品调度直接调用内部 `RTE_Path_Step`。每个采样事件仅执行一次控制。 |
 | 仿真 | [虚拟帧](../A06_Simulation/PC/Drive_PC.c)、[回放接口](../A06_Simulation/PC/Drive_Replay.h)、[双三相电路](../A06_Simulation/Simulink/PeDualPlant.slx) | PC 和 Simulink 复用 C99 控制库。固定顶层的 `Controller` 按 PWM 事件调用一个 C Caller，用 Unit Delay 独立保存控制状态。Simscape 求解电气和机械状态。 |
@@ -55,7 +55,7 @@ $$
 
 ## 旋变测速与保护
 
-[Motion_Fbk_Step](../A02_ASW/Mtr_Ctrl.c) 按每个有效位置样本更新本实例的历史。测量电角度 `Theta_Elec` 由当前机械角、极对数和电零偏得到，单位 rad。它不经过速度低通。
+[Motion_Fbk_Step](../A02_ASW/Motion_Fbk.c) 按每个有效位置样本更新本实例的历史。测量电角度 `Theta_Elec` 由当前机械角、极对数和电零偏得到，单位 rad。它不经过速度低通。
 
 | 消费位置 | 采用的速度及更新时刻 |
 |---|---|
@@ -127,6 +127,17 @@ $$
 
 ## 控制和执行时序
 
+### 速度反馈和调节入口
+
+[Drive_Ctrl_Active_Step](../A02_ASW/Drive_Ctrl.c#L322) 先保存上次提交的 `Old_Spd`，再由 [Drive_Fbk_Diag_Step](../A02_ASW/Drive_Ctrl.c#L72) 调用 [Motion_Fbk_Step](../A02_ASW/Motion_Fbk.c#L5) 更新本拍角度和速度。失样后的历史清理由 `Drive_Ctrl.c` 负责。
+
+[Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中有两处调用文件内的 [Spd_Reg_Step](../A02_ASW/Mtr_Ctrl.c#L80)。整机每个合格速度拍只调节一次。
+
+| 调用者 | 谁提供反馈、何时调用 | 对应用例 |
+|---|---|---|
+| [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L104) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
+| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L315) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
+
 <a id="pwm-counts"></a>
 
 ### PWM 计数范围
@@ -139,7 +150,7 @@ $$
 
 独立 `PWM_Cmp_Step` 自行检查请求和桥配置，现场求界。有限越界取对应的端计数，任一相为 NaN 或无穷大时保留六路旧比较值。驱动使用绑定后的非零下界。写第一相之前对照六个实际 TBPRD，任一比较值达到或超过实测周期均整组禁止。每相写前检查跳闸锁存位 OST，发现跳闸立即停止后续写入。ISR 出口复核跳闸，若已锁存则撤销两桥许可。
 
-Clarke 变换的两个分量分别乘[公共数学常量](../A03_ControlLib/Math_Const.h)中的 `PE_INV_3_F` 和 `PE_INV_SQRT3_F`。倒数和乘积各舍入一次，结果可能与直接相除相差一个单精度末位，见[坐标往返及舍入用例](../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c)。
+Clarke 变换的两个分量分别乘[公共数学常量](../A03_ControlLib/Math_Const.h)中的 `PE_INV_3_F` 和 `PE_INV_SQRT3_F`。倒数和乘积各舍入一次，结果可能与直接相除相差一个单精度末位，见[坐标往返及舍入用例](../A07_Tests/Unit/ControlLib/Test_DTP_Trans.c)。
 
 ### 母线反馈、保护和调制
 
@@ -154,7 +165,7 @@ Clarke 变换的两个分量分别乘[公共数学常量](../A03_ControlLib/Math
 
 两路共用标定，各自计时、记录首个确认事件并锁存。任一确认故障禁止两桥。分路恢复后仍需整机健康且收到授权复位沿。PC 激励 `10 48 3` 可验证 ABC 欠压。电压大于 24 V 且不高于 25 V 时，独立调制按实测计算，整机保护仍会动作。
 
-[三相函数](../A03_ControlLib/DTP_Ctrl.c) 先求本桥三相最大值与最小值的中点和跨度。计算电压取实测与调制下限的较大值。若跨度严格大于计算电压乘占空区间宽度，增益取区间宽度乘跨度倒数，电压比例取计算电压乘增益。其余情况增益取计算电压倒数，电压比例为 1。每桥只对选中的分母求一次倒数。三相各自减去本桥电压中点，乘增益，再加占空区间中点。
+[三相调制函数 `PWM_3Phs_Step`](../A03_ControlLib/PWM_Mod.c) 先求本桥三相最大值与最小值的中点和跨度。计算电压取实测与调制下限的较大值。若跨度严格大于计算电压乘占空区间宽度，增益取区间宽度乘跨度倒数，电压比例取计算电压乘增益。其余情况增益取计算电压倒数，电压比例为 1。每桥只对选中的分母求一次倒数。三相各自减去本桥电压中点，乘增益，再加占空区间中点。
 
 1. 虚拟输入按 A、B、C、U、V、W 排列，低六位逐相标记有效性，电流取流入绕组的相峰值，单位 A。两个母线量单位 V。机械角用 rad，转速给定用 r/min，目标转矩为整机 N·m。时间戳为同源无符号微秒计数，真实间隔须小于一次回绕。
 2. 默认每 100 μs 一次采样。首个完整且确认禁止的样本作为第 0 拍。依次检查自检、固定零偏核验、待机与启动沿。F28335 RAM 入口默认启用两桥同步自举，从入态起按产品参数 `Cfg.Charge_Time` 计时，默认 200 ms。到时且许可有效的控制拍直接交付六相 50% 互补 PWM 请求，不插入封波，不触发软件 CBC。[板端开波](Architecture.md#f28335-pwm-on)先恢复互补死区，再过零解除强制。静止启动允许下管在本相恢复死区后、目标零点前导通。带速启动暂不在本轮范围内。启用自举时，两桥占空比窗口均须包含 50%。退运当拍回待机。确认故障后先禁用，再检查原因、健康证据与新的授权复位沿。复位拍不启动。ASW 只对同一来源的 `is_Enb` 本身判断上升沿。待机时在该拍另查非零目标和启动许可。若因目标为零未启动，保持使能再增大目标也不会启动。复位后须重新见到有效禁用，再于待机给出新的使能上升沿。
@@ -174,10 +185,10 @@ PC 默认编译和回归不生成或检查快照。Simulink 的 `pe_sim_host` �
 
 使用 [RAM 标定接口](../A05_RTE/Drive_RTE.h) 时，先将 `Struct_Param_Calib` 清零，填写实例号、授权、递增请求号、活动基准版本以及本次操作的字段。
 
-1. 同一后台写者调用 `Param_Calib_Req` 冻结一个请求，返回 `PE_QUEUED` 后由 `Param_Calib_Idle_Step` 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 `Param_Calib_Step` 合并这两步。
+1. 同一后台写者调用 [Param_Calib_Req](../A05_RTE/Param_Calib.c#L6) 冻结一个请求，返回 `PE_QUEUED` 后由 [Param_Calib_Idle_Step](../A05_RTE/Param_Calib.c#L35) 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 [Param_Calib_Step](../A05_RTE/Param_Calib.c#L99) 合并这两步。
 2. `PE_EDIT` 编辑相电阻和四轴比例增益，`PE_DEFAULTS` 恢复默认，`PE_DISCARD` 放弃编辑。另发 `PE_APPLY` 才能在待机且确认禁止时采用。保存到 Flash 返回 `PE_UNSUPPORTED`。
 3. 速度运行时只接受独立的 `PE_SPEED_RATE`，单位为 (r/min)/s。新值必须为正且不超过现值，电阻与比例增益字段必须为零。仅在原速度任务到期拍采用，延续斜坡和积分，不重排分频。此操作共用候选区，会替代未提交的编辑。
-4. `PE_READY` 期间继续使用旧版，快环不等待。入队时校验授权、实例、请求号与基准版。后台核准编辑或速度斜率，合格的停机草稿仅重新绑定版本。ISR 在分频前只看本拍模式、命令、采样、已知故障和采用时机。拒绝时保留活动组，整组生效后才返回 `PE_APPLIED` 并记录 `Applied_Evt`。其后发生的跳闸仍撤权，保留已生效版本。
+4. `PE_READY` 期间继续使用旧版，快环不等待。入队时校验授权、实例、请求号与基准版。后台核准编辑或速度斜率，合格的停机草稿仅重新绑定版本。ISR 在分频前由 [Param_Calib_Apply](../A05_RTE/Drive_RTE.c#L110) 复核本拍模式、命令、采样、已知故障和采用时机。拒绝时保留活动组，整组生效后才返回 `PE_APPLIED` 并记录 `Applied_Evt`。其后发生的跳闸仍撤权，保留已生效版本。
 
 应用不得直接改写活动组、就绪候选或资格字段。快环不承担越权内存改写检测。分阶段入口和出口之间不允许其他写者。独立调用者须保证参数归属，参数组本身没有实例号。
 
@@ -233,7 +244,7 @@ PC 默认编译和回归不生成或检查快照。Simulink 的 `pe_sim_host` �
 
 ## 复现与判据
 
-打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元向量见 [Test_Ctrl_Lib.c](../A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c)，整机向量见 [Test_Drive_Ctrl.c](../A07_Tests/Integration/Drive/Test_Drive_Ctrl.c)。默认工况由 `plant.Dc_Bus_Volt_Set` 为两桥各设置 48 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
+打开工程后执行 `driveFolder = TestPeDrive();` 即可运行 PC 测试及两种模式的回归。单元与整机向量见[测试组织](Architecture.md#测试组织)。[电流调节](../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c)核对候选值，[整机电气测试](../A07_Tests/Integration/Drive/Test_Drive_Elec.c)核对跨拍提交。默认工况由 `plant.Dc_Bus_Volt_Set` 为两桥各设置 48 V，初始电角、速度、电流与积分为零。第一台合成电机接收 1.2 N·m 时，共模交轴给定为 2 A。首个调节拍请求 2 V，下一拍积分为 0.2 V。保持零测量的第二拍请求为 2.2 V。若改为 W 相失效，应在该拍停止调节并撤销六路。
 
 [TestPeDrive](../A06_Simulation/Simulink/TestPeDrive.m) 通过 `Simulink.SimulationInput` 临时覆盖模型变量和块参数，使用固定的 [PePlantProbe.slx](../A06_Simulation/Simulink/PePlantProbe.slx) 单独检查差模与机械负载。测试结束后保留顶层原有的模式与参数，在 `driveFolder` 中为每个闭环工况保存输入文本、PC 输出 CSV 和 MAT。MAT 中的 `D`、`E` 是具名诊断与事件表，`u`、`y` 是逐拍输入与控制输出，`shaft` 两列分别为机械角速度和电磁转矩，`p` 为工况参数，`err` 为回放最大绝对误差。也可在 MATLAB 外把每行 14 个空格分隔量送入 `pe_replay 1` 或 `pe_replay 2` 的标准输入，每行得到 19 个输出。字段顺序见 [Drive_Replay.h](../A06_Simulation/PC/Drive_Replay.h)。
 

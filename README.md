@@ -88,7 +88,7 @@ cmake --build Build/ut_it --config Release
 python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut_it --pe-profile 11
 ```
 
-四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。入口和观察时点见[测试组织](A08_Doc/Architecture.md#测试组织)。
+按 [测试库和场景索引](A08_Doc/Architecture.md#测试组织)查找分派函数及用例实现。四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。
 
 ### PC 工具与分支覆盖
 
@@ -188,7 +188,9 @@ legend('给定','反馈')
 
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
 - 双三相算法可用 [`Cur_Ctrl_By_Ref_Step`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`Cur_Cmd_Gen_Range_Step`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
-- 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
+- 双三相调制入口 [`PWM_Mod_Step`](A03_ControlLib/PWM_Mod.h) 由 [PWM_Mod.c](A03_ControlLib/PWM_Mod.c) 实现。已有调用者可继续包含 [DTP_Ctrl.h](A03_ControlLib/DTP_Ctrl.h)。手工维护源清单的工程需同时编入 `DTP_Ctrl.c` 和 `PWM_Mod.c`，CMake 仍链接 `pe_control`。
+- 运动反馈入口 [`Motion_Fbk_Step`](A02_ASW/Motion_Fbk.h) 由 [Motion_Fbk.c](A02_ASW/Motion_Fbk.c) 实现。原有调用者可继续包含 [Drive_Ctrl.h](A02_ASW/Drive_Ctrl.h)。手工维护源清单的工程需在 `Mtr_Ctrl.c` 之外编入 `Motion_Fbk.c`。
+- 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。手工维护源文件清单时，整机需同时编入 [Drive_RTE.c](A05_RTE/Drive_RTE.c) 和 [Param_Calib.c](A05_RTE/Param_Calib.c)。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。`Struct_Drive_Param` 新增[快环派生量](A08_Doc/DualThreePhase.md#入口和所有权)，升级时重新编译全部调用方并初始化整机状态，旧版二进制状态不能复用。
 - [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。有限占空比和舍入后的计数分别按桥限幅，六路整组交付。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `Struct_PWM` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。
@@ -201,6 +203,8 @@ legend('给定','反馈')
 ## 构建 F28335 双三相 CCS 工程
 
 直接维护 [PeDtpF28335 原生工程](A00_Products/DTP/F28335/CCS/)，活动配置为 `RAM`，目标配置为 [F28335 + XDS100v3](A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
+
+[eCAN 邮箱驱动](A01_BSW/Drivers/F28335/F28335_CAN.c)负责配置和收发，[外设采集](A01_BSW/Drivers/F28335/F28335_Drv.c#L287)在 Bus-Off 时取消待发请求。手工维护源清单时，两份驱动都要编入板端工程。
 
 板端默认从上位机收取整机命令。无命令可完成校零并在待机等待。本地选源用 `Target.Drive_Cmd_Ovrd.enb`，整机使能用同一结构中的 `is_Enb`。本地转矩 `Trq_Target`（N·m）与机械转速 `Spd_Target`（r/min）独立保存，主控每 100 μs 按 `e_Src` 直接采样，无需额外提交。配置顺序、换源、心跳断联和故障恢复见[板端命令与通信](A08_Doc/Architecture.md#f28335-command)。两种来源均能在满足条件时启动功率输出。主机寄存器替身用于离线测试。
 
