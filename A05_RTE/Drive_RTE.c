@@ -64,9 +64,10 @@ Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, b
     const Struct_Mtr_Param *Record = Mtr_Param_Find(e_Mtr);
     Struct_Mtr Mtr;
     if (!Mtr_Param_Convert(Record, &Mtr)) return PE_INVALID;
-    /* 只重算与新机组合的零直轴系数。失败前不改活动组。 */
+    /* 按原桥峰值和退磁界核对新机系数。失败前不改活动组。 */
     float Trq_Factor_Zero_Dx;
-    if (!Trq_Factor_Zero_Dx_Bind(&Mtr, &RTE->Active.Cfg.Cur_Cmd_Cfg, &Trq_Factor_Zero_Dx)) return PE_INVALID;
+    if (!Trq_Factor_Zero_Dx_Bind(&Mtr, &RTE->Active.Cfg.Cur_Cmd_Cfg, RTE->Active.Base.Cur_Peak_Max,
+                                 &Trq_Factor_Zero_Dx)) return PE_INVALID;
     RTE->Active.Mtr = Mtr;
     RTE->Active.Base.Trq_Factor_Zero_Dx = Trq_Factor_Zero_Dx;
     RTE->Active.Cfg.e_Mtr = e_Mtr;

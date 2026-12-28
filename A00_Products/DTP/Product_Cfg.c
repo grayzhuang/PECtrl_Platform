@@ -79,8 +79,9 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
     }
     Param.Base.Cur_Peak_Max = Cfg->Bridge[0].Cur_Peak_Max < Cfg->Bridge[1].Cur_Peak_Max ?
                               Cfg->Bridge[0].Cur_Peak_Max : Cfg->Bridge[1].Cur_Peak_Max;
-    /* 零直轴转矩系数在绑定时确认，运行时直接用于换算。 */
-    if (!Trq_Factor_Zero_Dx_Bind(&Param.Mtr, &Cfg->Cur_Cmd_Cfg, &Param.Base.Trq_Factor_Zero_Dx)) return false;
+    /* 绑定时确认直给区间内的系数，保存零直轴换算值。 */
+    if (!Trq_Factor_Zero_Dx_Bind(&Param.Mtr, &Cfg->Cur_Cmd_Cfg, Param.Base.Cur_Peak_Max,
+                                 &Param.Base.Trq_Factor_Zero_Dx)) return false;
     Param.Cfg = *Cfg;
     Param.Ver = Ver;
     Param.Wdg_Shift = Record->Wdg_Shift;

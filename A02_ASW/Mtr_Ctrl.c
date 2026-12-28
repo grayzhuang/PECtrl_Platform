@@ -179,8 +179,9 @@ static bool Cur_Cmd_Path_Step(const Struct_Drive_Param *Param, const Struct_Driv
     float Trq = 0, Trq_Req = 0;
     const Struct_Dq *Direct = NULL;
     if (Drive_Cmd->e_Src == PE_DIRECT) {
-        if (e_Path == PE_PATH_UNIT && !Drive_Cmd->is_Direct_Authorized) return false;
         Direct = &Drive_Cmd->Direct;
+        if (e_Path == PE_PATH_UNIT && (!Drive_Cmd->is_Direct_Authorized ||
+            !isfinite(Direct->Dx) || !isfinite(Direct->Qx))) return false;
     } else {
         if (Drive_Cmd->e_Src == PE_SPEED) {
             if (e_Path == PE_PATH_UNIT && (!State->is_Valid ||
@@ -200,9 +201,8 @@ static bool Cur_Cmd_Path_Step(const Struct_Drive_Param *Param, const Struct_Driv
     if (e_Path == PE_PATH_UNIT) {
         if (!isfinite(Motion.Omega_Elec) || !(fabsf(Motion.Theta_Elec) <= 128.0f*PE_TAU_F)) return false;
     }
-    if (!Cur_Cmd_Gen_Prepared_Step(&Param->Mtr, &Param->Cfg.Cur_Cmd_Cfg, Trq_Lim, Param->Cfg.Bridge,
-                                  &Param->Base, Motion.Omega_Elec, Motion.Theta_Elec, Trq, Direct, &Out->Point))
-        return false;
+    Cur_Cmd_Gen_Prepared_Step(&Param->Mtr, &Param->Cfg.Cur_Cmd_Cfg, Trq_Lim, Param->Cfg.Bridge,
+                              &Param->Base, Motion.Omega_Elec, Motion.Theta_Elec, Trq, Direct, &Out->Point);
     Out->Point.is_Derated |= Trq != Trq_Req;
     Out->Trq_Read = Trq_Req;
     Out->Origin = Origin;

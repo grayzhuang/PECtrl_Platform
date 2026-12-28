@@ -28,7 +28,8 @@ typedef struct {
 
 bool Cur_Cmd_Cfg_Valid(const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg);
 float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur);
-/* Direct 非空时仅接受授权的共模 d、q (A)，否则按总转矩换算并限流。
+/* Direct 非空时调用方已授权共模 d、q (A)，先限直轴，再按剩余峰值和限矩限交轴。
+ * 否则先限总转矩（N·m），再换算并限流。有限请求越界时返回有效给定并置 is_Derated。
  * 各组输入和输出不重叠。电角速度 rad/s，电角 rad。失败时不得使用旧结果。 */
 bool Cur_Cmd_Gen_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                       const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,

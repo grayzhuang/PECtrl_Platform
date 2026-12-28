@@ -524,9 +524,26 @@ static int Test_Drive_Cmd_Edge(void)
         CHECK(Test_Step(&RTE_A,In,&Out)==PE_OK && !Out.Flt);
         CHECK(Out.e_Mode==(j<2 ? PE_RUN : PE_STANDBY) && Out.Cur_Cmd.is_Valid==(j<2));
     }
+    /* 首令和持续越界都按新鲜命令发布。首次调节仍需前拍反馈资格。 */
+    Struct_Drive_RTE Sustained=RTE;
+    for (uint32_t k=3;k<=57;++k) {
+        Struct_Drive_In In=Test_Frame(&Sustained,k);
+        In.Drive_Cmd.e_Src=PE_DIRECT;
+        In.Drive_Cmd.is_Direct_Authorized=true;
+        In.Drive_Cmd.Direct.Qx=3.1f;
+        if (k==57) In.Trip_Bridge_Mask=1;
+        CHECK(Test_Step(&Sustained,In,&Out)==PE_OK);
+        if (k==57) {
+            CHECK(Out.Flt==PE_F_TRIP && !Out.Gate_Req.is_Permit && Sustained.PWM.is_Inhibit_Cmd);
+            continue;
+        }
+        CHECK(Out.e_Mode==PE_RUN && !Out.Flt && Out.Cur_Cmd.is_Valid && Out.Cur_Cmd.Evt==k);
+        CHECK(Out.Cur_Cmd.Point.is_Derated && Out.Cur_Cmd.Point.Cur.X[PE_MQ]==3 && Out.is_Ctrl_Limited);
+        CHECK(Out.is_Cur_Ctrl_Called==(k>3) && Out.Gate_Req.is_Permit==(k>3));
+    }
     CHECK(Test_Step(&RTE,Launch,&Out)==PE_OK && Out.e_Mode==PE_RUN);
-    /* 先形成有效请求。越界直给撤销当拍输出，恢复后重建电流调节资格。 */
-    Struct_Drive_RTE Trial=RTE;
+    /* 同一前态，第 5 拍限幅和直接请求 3 A 应得到完全相同的调节结果。 */
+    Struct_Drive_RTE Trial=RTE, Ref=RTE;
     for (uint32_t k=4;k<=7;++k) {
         Struct_Drive_In In=Test_Frame(&Trial,k);
         In.Drive_Cmd.e_Src=PE_DIRECT;
@@ -534,13 +551,31 @@ static int Test_Drive_Cmd_Edge(void)
         In.Drive_Cmd.Direct.Qx=k==5 ? 3.1f : 1;
         CHECK(Test_Step(&Trial,In,&Out)==PE_OK && Out.e_Mode==PE_RUN);
         CHECK(!Out.Flt && !Trial.Drive.Flt_Latched && !Trial.Drive.First_Cause);
-        CHECK(Out.Cur_Cmd.is_Valid==(k!=5) && Trial.Drive.Ctrl.Cur.is_Fbk_Pre_Valid==(k!=5));
-        CHECK(Out.is_Cur_Ctrl_Called==(k==4 || k==7) && Out.Gate_Req.is_Permit==Out.is_Cur_Ctrl_Called);
-        CHECK(Trial.PWM.is_Inhibit_Cmd==!Out.is_Cur_Ctrl_Called);
-        if (k==5) {
-            CHECK(!Out.Gate_Req.is_Valid && !Out.Cur_Cmd.Evt && !Out.Cur_Cmd.Point.Cur.X[PE_MQ]);
-            for (int j=0;j<4;++j) CHECK(!Trial.Drive.Ctrl.Cur.Integral.X[j]);
-        }
+        CHECK(Out.Cur_Cmd.is_Valid && Out.Cur_Cmd.Evt==k && Trial.Drive.Ctrl.Cur.is_Fbk_Pre_Valid);
+        CHECK(Out.is_Cur_Ctrl_Called && Out.Gate_Req.is_Valid && Out.Gate_Req.is_Permit && !Trial.PWM.is_Inhibit_Cmd);
+        CHECK(Out.Cur_Cmd.Point.is_Derated==(k==5) && Out.is_Ctrl_Limited==(k==5));
+        const float Qx=k==5 ? 3.0f : 1.0f;
+        CHECK(Out.Cur_Cmd.Point.Cur.X[PE_MQ]==Qx && NEAR(Out.Cur_Cmd.Point.Trq_Est,0.6*Qx));
+        In.Drive_Cmd.Direct.Qx=Qx;
+        Struct_Drive_Out Expected;
+        CHECK(Test_Step(&Ref,In,&Expected)==PE_OK && !Expected.Cur_Cmd.Point.is_Derated && Expected.Gate_Req.is_Permit);
+        CHECK(!memcmp(Trial.Drive.Ctrl.Cur.Integral.X,Ref.Drive.Ctrl.Cur.Integral.X,sizeof Ref.Drive.Ctrl.Cur.Integral.X));
+        CHECK(!memcmp(Out.Gate_Req.Duty.X,Expected.Gate_Req.Duty.X,sizeof Expected.Gate_Req.Duty.X));
+        CHECK(!memcmp(Trial.PWM.Cmp,Ref.PWM.Cmp,sizeof Ref.PWM.Cmp));
+        if (k==5) CHECK(NEAR(Out.Cur_Integral_Old.X[PE_MQ],0.1) && NEAR(Trial.Drive.Ctrl.Cur.Integral.X[PE_MQ],0.4));
+        if (k==6) CHECK(NEAR(Out.Cur_Integral_Old.X[PE_MQ],0.4));
+    }
+    /* 新命令撤销直给授权，或带错活动版本时，即使幅值相同也不能继续调节。 */
+    for (int j=0;j<2;++j) {
+        Struct_Drive_RTE Running=Trial;
+        Struct_Drive_In In=Test_Frame(&Running,8);
+        In.Drive_Cmd.e_Src=PE_DIRECT;
+        In.Drive_Cmd.is_Direct_Authorized=j!=0;
+        In.Drive_Cmd.Direct.Qx=3.1f;
+        if (j) ++In.Ver;
+        CHECK(Test_Step(&Running,In,&Out)==PE_OK && Out.Flt==(j ? PE_F_FRAME : 0));
+        CHECK(!Out.Cur_Cmd.is_Valid && !Out.Gate_Req.is_Permit && Running.PWM.is_Inhibit_Cmd);
+        CHECK(Out.e_Mode==(j ? PE_FAILURE : PE_STANDBY));
     }
     /* 时间戳和序号相同，逐字段检查重发内容。半周序号差单独检查。 */
     for (int j=0;j<10;++j) {
@@ -1097,6 +1132,17 @@ static int Test_Param_Calib_Edges(void)
             CHECK(Param_Calib_Step(&RTE_X,Retry)==PE_DENIED && RTE_X.Param_Calib.ID==Retry.ID);
         }
     }
+    /* 02 号机零点系数合格，+3 A 时仅 0.5325 N·m/A。失败不能改动原活动组和控制状态。 */
+    Cfg=Product_Cfg_Default();
+    Cfg.Cur_Cmd_Cfg.Trq_Factor_Min=0.55f;
+    Cfg.e_Mtr=e_Mtr_ID;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID);
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
+    Struct_Drive_RTE Old;
+    memcpy(&Old,&RTE,sizeof Old);
+    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,true)==PE_INVALID && !memcmp(&RTE,&Old,sizeof Old));
     /* 两种机器的首点因子相差一个单精度间隔。 */
     Cfg.e_Mtr=MTR_DTPPMSM_01;
     Cfg.Cur_Cmd_Cfg.Trq_Factor_Min=0.5999999642372131f;
@@ -1277,8 +1323,9 @@ static int Test_Snapshot(void)
     In.Drive_Cmd.is_Direct_Authorized = true;
     In.Drive_Cmd.Direct = (Struct_Dq){0,2};
     In.Drive_Cmd.Trq_Lim = (Struct_Range){-1,1};
-    CHECK(!Cur_Cmd_Step(&RTE.Active,&In,Motion,&Spd_State,&Out.Cur_Cmd));
-    CHECK(!Out.Cur_Cmd.is_Valid && !Out.Cur_Cmd.Evt && !Out.Cur_Cmd.Point.Trq_Est);
+    CHECK(Cur_Cmd_Step(&RTE.Active,&In,Motion,&Spd_State,&Out.Cur_Cmd));
+    CHECK(Out.Cur_Cmd.is_Valid && Out.Cur_Cmd.Evt==In.Evt && Out.Cur_Cmd.Point.is_Derated);
+    CHECK(NEAR(Out.Cur_Cmd.Point.Trq_Est,1) && NEAR(Out.Cur_Cmd.Point.Cur.X[PE_MQ],5.0/3));
     CHECK(RTE.Active.Cfg.Cur_Cmd_Cfg.Trq_Lim.High==Cfg.Cur_Cmd_Cfg.Trq_Lim.High);
     In = Test_Frame(&RTE,6);
     In.Drive_Cmd.is_Enb = false;
@@ -1944,6 +1991,16 @@ static int Test_Dynamic_Lim(void)
     Direct.Drive_Cmd.e_Src=PE_DIRECT;
     Struct_Spd_State Idle={0};
     CHECK(!Cur_Cmd_Step(&Ramp,&Direct,Motion,&Idle,&Given) && !Given.is_Valid && Idle.Trq_Ramp==0);
+    Direct.Drive_Cmd.is_Direct_Authorized=true;
+    Direct.Drive_Cmd.Target=NAN;
+    Direct.Drive_Cmd.Direct=(Struct_Dq){0,3.1f};
+    CHECK(Cur_Cmd_Step(&Ramp,&Direct,Motion,&Idle,&Given) && Given.is_Valid && Given.Point.is_Derated);
+    CHECK(Given.Point.Cur.X[PE_MQ]==3 && Idle.Trq_Ramp==0);
+    const Struct_Dq Bad_Direct[]={{NAN,1},{0,NAN},{INFINITY,1},{0,-INFINITY}};
+    for (int j=0;j<4;++j) {
+        Direct.Drive_Cmd.Direct=Bad_Direct[j];
+        CHECK(!Cur_Cmd_Step(&Ramp,&Direct,Motion,&Idle,&Given) && !Given.is_Valid && !Given.Evt && !Given.Point.Trq_Est);
+    }
     /* 独立单元校验外来保持时效。整拍内部按分频保持，仅实际命令受通信时限约束。 */
     for (int j=0;j<3;++j) {
         Struct_Drive_In In_V=Test_Frame(&RTE,4);

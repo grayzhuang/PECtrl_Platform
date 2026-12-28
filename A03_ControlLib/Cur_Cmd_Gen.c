@@ -27,10 +27,18 @@ static float Trq_Factor(const Struct_Mtr *Mtr, float Dx)
     return 3.0f*Mtr->Np*(Mtr->Psif + (Inductance[PE_MD] - Inductance[PE_MQ])*Dx);
 }
 
-bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, float *Trq_Factor_Zero_Dx)
+bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
+                             float Dx_Max, float *Trq_Factor_Zero_Dx)
 {
     const float Factor = 3.0f*Mtr->Np*Mtr->Psif;
     if (!(Factor > Cur_Cmd_Cfg->Trq_Factor_Min) || !isfinite(Factor)) return false;
+    /* 系数对直轴电流呈线性，凸极机只需在绑定时核对允许区间的两端。 */
+    if (Dx_Max > 0 && Mtr->Inductance.X[PE_MD] != Mtr->Inductance.X[PE_MQ]) {
+        const float At_Min = Trq_Factor(Mtr, fmaxf(Cur_Cmd_Cfg->Min_Dx, -Dx_Max));
+        const float At_Max = Trq_Factor(Mtr, Dx_Max);
+        if (!(At_Min > Cur_Cmd_Cfg->Trq_Factor_Min) || !isfinite(At_Min) ||
+            !(At_Max > Cur_Cmd_Cfg->Trq_Factor_Min) || !isfinite(At_Max)) return false;
+    }
     *Trq_Factor_Zero_Dx = Factor;
     return true;
 }
@@ -67,28 +75,39 @@ bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur
         if (!(Bridge[j].Cur_Peak_Max > 0 && Bridge[j].Cur_Peak_Max <= 1e18f)) return false;
     Struct_Base_Lim Base;
     Base.Cur_Peak_Max = fminf(Bridge[0].Cur_Peak_Max, Bridge[1].Cur_Peak_Max);
-    if (!Direct && (!(Trq >= Trq_Lim.Low && Trq <= Trq_Lim.High) ||
-                    !Trq_Factor_Zero_Dx_Bind(Mtr, Cur_Cmd_Cfg, &Base.Trq_Factor_Zero_Dx))) return false;
-    return Cur_Cmd_Gen_Prepared_Step(Mtr, Cur_Cmd_Cfg, Trq_Lim,
-           Bridge, &Base, Omega_Elec, Theta_Elec, Trq, Direct, Out);
+    if (Direct ? (!isfinite(Direct->Dx) || !isfinite(Direct->Qx)) : !isfinite(Trq)) return false;
+    if (!Trq_Factor_Zero_Dx_Bind(Mtr, Cur_Cmd_Cfg, Direct ? Base.Cur_Peak_Max : 0,
+                                 &Base.Trq_Factor_Zero_Dx)) return false;
+    const float Target = Direct ? 0 : Trq;
+    const float Limited = Target < Trq_Lim.Low ? Trq_Lim.Low : Target > Trq_Lim.High ? Trq_Lim.High : Target;
+    Cur_Cmd_Gen_Prepared_Step(Mtr, Cur_Cmd_Cfg, Trq_Lim, Bridge, &Base,
+                              Omega_Elec, Theta_Elec, Limited, Direct, Out);
+    Out->is_Derated |= Limited != Target;
+    return true;
 }
 
-bool Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
+void Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                                Struct_Range Trq_Lim, const Struct_Bridge Bridge[2],
                                const Struct_Base_Lim *Base, float Omega_Elec, float Theta_Elec, float Trq,
                                const Struct_Dq *Direct, Struct_Cur_Point *Out)
 {
     Struct_Cur_Point Point = {0};
     if (Direct) {
-        /* 授权直给不改写外来电流。核对退磁界、两桥峰值和本拍限矩。 */
-        const float Dx = Direct->Dx, Qx = Direct->Qx;
-        if (!(Dx >= Cur_Cmd_Cfg->Min_Dx && Dx*Dx + Qx*Qx <= Base->Cur_Peak_Max*Base->Cur_Peak_Max)) return false;
+        const float Peak = Base->Cur_Peak_Max;
+        const float Min_Dx = fmaxf(Cur_Cmd_Cfg->Min_Dx, -Peak);
+        const float Dx = Direct->Dx < Min_Dx ? Min_Dx : Direct->Dx > Peak ? Peak : Direct->Dx;
+        /* 直轴已限至 ±Peak，两因子非负，占满峰值时乘积为零。 */
+        const float Qx_Max = sqrtf((Peak - Dx)*(Peak + Dx));
+        float Qx = Direct->Qx < -Qx_Max ? -Qx_Max : Direct->Qx > Qx_Max ? Qx_Max : Direct->Qx;
+        Point.Trq_Factor = Trq_Factor(Mtr, Dx);
+        Point.Trq_Est = Point.Trq_Factor*Qx;
+        if (Point.Trq_Est > Trq_Lim.High || Point.Trq_Est < Trq_Lim.Low) {
+            Qx = (Point.Trq_Est > Trq_Lim.High ? Trq_Lim.High : Trq_Lim.Low)/Point.Trq_Factor;
+            Point.Trq_Est = Point.Trq_Factor*Qx;
+        }
         Point.Cur.X[PE_MD] = Dx;
         Point.Cur.X[PE_MQ] = Qx;
-        Point.Trq_Factor = Trq_Factor(Mtr, Dx);
-        if (!(Point.Trq_Factor > Cur_Cmd_Cfg->Trq_Factor_Min) || !isfinite(Point.Trq_Factor)) return false;
-        Point.Trq_Est = Point.Trq_Factor*Qx;
-        if (!(Point.Trq_Est >= Trq_Lim.Low && Point.Trq_Est <= Trq_Lim.High)) return false;
+        Point.is_Derated = Dx != Direct->Dx || Qx != Direct->Qx;
     } else {
         /* 零直轴给定只受电流限幅。电压饱和由调节器和分桥调制处理。 */
         Point.Trq_Factor = Base->Trq_Factor_Zero_Dx;
@@ -130,5 +149,4 @@ bool Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *
         Point.is_Injection_Removed = !is_OK;
     }
     *Out = Point;
-    return true;
 }

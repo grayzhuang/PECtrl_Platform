@@ -613,20 +613,26 @@ static int Test_Allocation_Edges(void)
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,NULL,0,0,0,NULL,&Point));
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,NAN,0,0,NULL,&Point));
     CHECK(!Cur_Cmd_Gen_Step(NULL,&Cur_Cmd_Cfg,Bridge_B,0,0,0,NULL,&Point));
-    const Struct_Range Trq_Lim[]={{-1,-0.1f},{-1,4},{-1,1}};
+    const Struct_Range Trq_Lim[]={{-1,-0.1f},{-1,4},{1,-1}};
     for (int k=0;k<3;++k)
         CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Trq_Lim[k],Bridge_B,0,0,-2,NULL,&Point));
     Mtr.Psif=FLT_MAX;
-    CHECK(!Trq_Factor_Zero_Dx_Bind(&Mtr,&Cur_Cmd_Cfg,&Factor) && Factor==7);
+    CHECK(!Trq_Factor_Zero_Dx_Bind(&Mtr,&Cur_Cmd_Cfg,0,&Factor) && Factor==7);
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,NULL,&Point));
     Mtr.Psif=0.0001f;
     Struct_Dq Direct={0,-2};
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,NULL,&Point));
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Point));
     Mtr=Nominal_Mtr;
-    CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Trq_Lim[2],Bridge_B,0,0,0,&Direct,&Point));
+    Struct_Cur_Point Limited;
+    const Struct_Range Narrow={-1,1};
+    CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,-2,NULL,&Limited));
+    CHECK(Limited.is_Derated && NEAR(Limited.Cur.X[PE_MQ],-5.0/3) && NEAR(Limited.Trq_Est,-1));
+    CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,0,&Direct,&Limited));
+    CHECK(Limited.is_Derated && NEAR(Limited.Cur.X[PE_MQ],-5.0/3) && NEAR(Limited.Trq_Est,-1));
     Direct.Dx=-4;
-    CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Point));
+    CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Limited));
+    CHECK(Limited.is_Derated && Limited.Cur.X[PE_MD]==-3 && Limited.Cur.X[PE_MQ]==0);
     Direct.Dx=-2;
     Mtr.Inductance.X[PE_MQ]=FLT_MAX;
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Point));
@@ -662,6 +668,105 @@ static int Test_Allocation_Edges(void)
     CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,NULL,&Point) && Point.is_Injection_Removed);
     return 0;
 }
+static int Test_Cmd_Limits(void)
+{
+    Struct_Cur_Cmd_Cfg Cfg={.Trq_Lim={-3,3},.Min_Dx=-3,.Trq_Factor_Min=0.001f};
+    Struct_Mtr Mtr=Nominal_Mtr;
+    Mtr.Inductance.X[PE_MQ]=Mtr.Inductance.X[PE_MD];
+    Struct_Bridge Bridge[2]={Standard,Standard};
+    const Struct_Range Tight={-0.6f,0.9f}, Zero={0,0};
+    Struct_Cur_Point P;
+    for (int Sign=-1;Sign<=1;Sign+=2) {
+        const float Expected=Sign>0 ? 1.5f : -1.0f;
+        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,4.0f*Sign,NULL,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MQ]==3*Sign && NEAR(P.Trq_Est,1.8*Sign));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Cfg.Trq_Lim,Bridge,0,0,4.0f*Sign,NULL,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MQ]==3*Sign && NEAR(P.Trq_Est,1.8*Sign));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Tight,Bridge,0,0,2.0f*Sign,NULL,&P));
+        CHECK(P.is_Derated && NEAR(P.Cur.X[PE_MQ],Expected) && NEAR(P.Trq_Est,0.6*Expected));
+        const float Magnitude[]={nextafterf(3,0),3,nextafterf(3,4),3.1f,FLT_MAX};
+        for (int k=0;k<5;++k) {
+            const Struct_Dq In={0,Sign*Magnitude[k]};
+            CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,NAN,&In,&P));
+            CHECK(P.is_Derated==(k>=2) && P.Cur.X[PE_MQ]==(k>=2 ? Sign*3 : In.Qx));
+            CHECK(In.Qx==Sign*Magnitude[k] && !P.Cur.X[PE_MD] && !P.Cur.X[PE_DD] && !P.Cur.X[PE_DQ]);
+        }
+        Struct_Dq In={-2,3.0f*Sign};
+        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MD]==-2 && NEAR(P.Cur.X[PE_MQ],Sign*sqrt(5.0)));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Tight,Bridge,0,0,0,&In,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MD]==-2 && NEAR(P.Cur.X[PE_MQ],Expected) && NEAR(P.Trq_Est,0.6*Expected));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Zero,Bridge,0,0,0,&In,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MD]==-2 && !P.Cur.X[PE_MQ] && !P.Trq_Est);
+        In=(Struct_Dq){4.0f*Sign,-2.0f*Sign};
+        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P));
+        CHECK(P.is_Derated && P.Cur.X[PE_MD]==3*Sign && !P.Cur.X[PE_MQ]);
+        for (int j=0;j<2;++j) {
+            Bridge[j].Cur_Peak_Max=1.5f;
+            In=(Struct_Dq){0,3.1f*Sign};
+            CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P));
+            CHECK(P.is_Derated && P.Cur.X[PE_MQ]==1.5f*Sign && NEAR(P.Trq_Est,0.9*Sign));
+            Bridge[j]=Standard;
+        }
+        /* 2.6 的单精度平方需要舍入。用双精度平方差独立核对两端及其相邻值。 */
+        const float Peak=2.6f, D[]={nextafterf(Peak,0),Peak,nextafterf(Peak,3),FLT_MAX};
+        Bridge[0].Cur_Peak_Max=Bridge[1].Cur_Peak_Max=Peak;
+        for (int k=0;k<4;++k) {
+            In=(Struct_Dq){D[k]*Sign,1};
+            CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P));
+            CHECK(P.is_Derated && P.Cur.X[PE_MD]==Sign*(k ? Peak : D[k]) && isfinite(P.Trq_Est));
+            if (k) CHECK(P.Cur.X[PE_MQ]==0);
+            else CHECK(P.Cur.X[PE_MQ]>0 && NEAR(P.Cur.X[PE_MQ],sqrt((double)Peak*Peak-(double)D[k]*D[k])));
+        }
+        In=(Struct_Dq){Sign*Peak,0};
+        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P) && !P.is_Derated && !P.Cur.X[PE_MQ]);
+        Bridge[0]=Bridge[1]=Standard;
+    }
+    const float Bad[]={NAN,INFINITY,-INFINITY};
+    P.Trq_Est=7;
+    for (int j=0;j<3;++j) {
+        Struct_Dq In={Bad[j],1};
+        CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,Bad[j],NULL,&P) && P.Trq_Est==7);
+        CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P) && P.Trq_Est==7);
+        In=(Struct_Dq){0,Bad[j]};
+        CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P) && P.Trq_Est==7);
+    }
+    /* 02 号机按退磁界截断后的直轴值计算系数。 */
+    Mtr.Np=5; Mtr.Psif=0.04f;
+    Mtr.Inductance.X[PE_MD]=0.0025f; Mtr.Inductance.X[PE_MQ]=0.004f;
+    const double K[]={0.6675,0.6,0.5325};
+    for (int j=0;j<3;++j) {
+        const Struct_Dq End={3.0f*(j-1),0};
+        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&End,&P) && NEAR(P.Trq_Factor,K[j]) && !P.is_Derated);
+    }
+    Cfg.Min_Dx=-1;
+    const Struct_Dq In={-4,2};
+    CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P));
+    CHECK(P.is_Derated && P.Cur.X[PE_MD]==-1 && P.Cur.X[PE_MQ]==2 && NEAR(P.Trq_Factor,0.6225) && NEAR(P.Trq_Est,1.245));
+    CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,(Struct_Range){-3,0.93375f},Bridge,0,0,0,&In,&P));
+    CHECK(P.is_Derated && P.Cur.X[PE_MD]==-1 && NEAR(P.Cur.X[PE_MQ],1.5) && NEAR(P.Trq_Est,0.93375));
+    Cfg.Trq_Factor_Min=0.55f;
+    CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,1,NULL,&P) && NEAR(P.Trq_Factor,0.6));
+    CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P) && NEAR(P.Trq_Est,1));
+    /* 两种电感顺序的最小系数分别出现在正、负端点。 */
+    Mtr.Np=1; Mtr.Psif=0.25f;
+    Cfg.Min_Dx=-3;
+    const float Min[]={nextafterf(0.46875f,0),0.46875f,nextafterf(0.46875f,1)};
+    for (int j=0;j<2;++j) {
+        Mtr.Inductance.X[PE_MD]=j ? 0.0625f : 0.03125f;
+        Mtr.Inductance.X[PE_MQ]=j ? 0.03125f : 0.0625f;
+        for (int k=0;k<3;++k) {
+            Cfg.Trq_Factor_Min=Min[k];
+            float Factor=7;
+            CHECK(Trq_Factor_Zero_Dx_Bind(&Mtr,&Cfg,3,&Factor)==(k==0));
+            CHECK(Factor==(k ? 7 : 0.75f));
+        }
+    }
+    Cfg.Min_Dx=-1; Cfg.Trq_Factor_Min=0.46875f;
+    CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,0,&In,&P) && P.Trq_Factor==0.65625f);
+    return 0;
+}
+
 static int Test_Allocation(void)
 {
     Struct_Mtr Mtr = Nominal_Mtr;
@@ -677,7 +782,7 @@ static int Test_Allocation(void)
         CHECK(isnan(Trq_Est_Step(NULL,Cur)));
     }
     float First=-1;
-    CHECK(Trq_Factor_Zero_Dx_Bind(&Mtr,&Cur_Cmd_Cfg,&First) && NEAR(First,0.6));
+    CHECK(Trq_Factor_Zero_Dx_Bind(&Mtr,&Cur_Cmd_Cfg,0,&First) && NEAR(First,0.6));
     /* 48 V 历史反例、反转和超过稳态电压边界均采用零直轴换算。 */
     const float Omega_Elec[]={0,438.25f,438.34738f,460,-438.34738f,-460};
     for (int j=0;j<6;++j) {
@@ -707,8 +812,10 @@ static int Test_Allocation(void)
     CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Full,Bridge_B,0,0,1.2f,NULL,&Point_P));
     const Struct_Range Narrow = {-1,1};
     const Struct_Dq Outside = {0,2};
-    CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,1.2f,NULL,&Point_P));
-    CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,0,&Outside,&Point_P));
+    CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,1.2f,NULL,&Point_P));
+    CHECK(Point_P.is_Derated && NEAR(Point_P.Cur.X[PE_MQ],5.0/3) && NEAR(Point_P.Trq_Est,1));
+    CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,0,&Outside,&Point_P));
+    CHECK(Point_P.is_Derated && NEAR(Point_P.Cur.X[PE_MQ],5.0/3) && NEAR(Point_P.Trq_Est,1));
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,(Struct_Range){-4,3},Bridge_B,0,0,0,NULL,&Point_P));
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,(Struct_Range){1,2},Bridge_B,0,0,1,NULL,&Point_P));
     CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Narrow,Bridge_B,0,0,-0.6f,NULL,&Point_P));
@@ -721,7 +828,8 @@ static int Test_Allocation(void)
     CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,1.2f,NULL,&Point_P) &&
           Point_P.is_Derated && NEAR(Point_P.Trq_Est,0.9));
     Struct_Dq Direct = {0,2};
-    CHECK(!Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Point_P));
+    CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,0,0,&Direct,&Point_P));
+    CHECK(Point_P.is_Derated && Point_P.Cur.X[PE_MQ]==1.5f && NEAR(Point_P.Trq_Est,0.9));
     Bridge_B[1]=Standard;
     CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,2000,0,0,&Direct,&Point_P) && Point_P.Cur.X[PE_MQ]==2);
     Cur_Cmd_Cfg.Harm_Cnt = 1; Cur_Cmd_Cfg.Harm_Omega_Elec_Max = 200;
@@ -737,6 +845,7 @@ static int Test_Allocation(void)
     Bridge_B[1].Cur_Peak_Max = 2.1f;
     CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cur_Cmd_Cfg,Bridge_B,0,PE_PI_F/4,1.2f,NULL,&Point_P) && Point_P.is_Injection_Removed);
     CHECK(!Test_Allocation_Edges());
+    CHECK(!Test_Cmd_Limits());
     return 0;
 }
 

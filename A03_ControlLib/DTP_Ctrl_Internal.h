@@ -17,13 +17,14 @@ bool Dual_Dq_iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2]);
 /* 独立输入在边界分担校验。电压和桥配置按相同桥号取用。 */
 bool PWM_Bridge_Valid(const Struct_Bridge *Bridge, float Vdc);
 bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Integral_Old);
-/* 机器和给定配置已校验，绑定零直轴转矩系数。 */
-bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, float *Trq_Factor_Zero_Dx);
+/* 机器和给定配置已校验。Dx_Max 为两桥较小峰值（A），仅用零直轴时传 0。 */
+bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
+                             float Dx_Max, float *Trq_Factor_Zero_Dx);
 
 /* 活动组或独立边界已确认机器、静态域、运动量和各自的实时输入。
  * Trq_Lim 是含零的交集，转矩已限幅。角度可回绕，谐波仍按原输入角计算。
- * Base 提供两桥较小峰值和转矩模式的零直轴系数。 */
-bool Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
+ * Base 提供两桥较小峰值和零直轴系数。直给已授权且有限，系数在允许区间内合格。 */
+void Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                                Struct_Range Trq_Lim, const Struct_Bridge Bridge[2],
                                const Struct_Base_Lim *Base, float Omega_Elec, float Theta_Elec, float Trq,
                                const Struct_Dq *Direct, Struct_Cur_Point *Out);

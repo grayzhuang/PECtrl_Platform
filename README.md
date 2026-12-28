@@ -39,7 +39,7 @@ pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Case 'pi,invalid'
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Case 'motion_feedback,timing,asw_limits'
 ```
 
-旧筛选名 `motion_division` 已改为 `motion_feedback`，用于固定十拍测速和单拍保护。角度预测归入 `timing`。原码启动时序用 `pwm_raw_startup`，独立控制单元的数值边界用 `asw_limits`，整机限矩与撤权用 `dynamic_limits`。
+旧筛选名 `motion_division` 已改为 `motion_feedback`，用于固定十拍测速和单拍保护。角度预测归入 `timing`。原码启动时序用 `pwm_raw_startup`，独立控制单元的数值边界用 `asw_limits`，整机限矩与撤权用 `dynamic_limits`。`allocation` 检查有限转矩超限、直给的[直轴优先限幅](A08_Doc/DualThreePhase.md#direct-current)和系数边界，`commands` 对照限幅前后的给定、积分及 PWM 许可。
 
 多个标签取交集，`-Case` 接受一个或多个完整登记名，大小写均须匹配。筛选为空或指定名称未全部命中时失败。筛选运行不更新两份 CSV。每轮结果位于 `Build/TestResults/<本轮目录>/`，包含 `summary.json`、`junit.xml` 和 `cases/<用例名>/` 的输出与错误日志。脚本在 `Build/pc/TestResult.json` 保留最近一轮的状态。目录职责见[测试组织](A08_Doc/Architecture.md#测试组织)。
 
