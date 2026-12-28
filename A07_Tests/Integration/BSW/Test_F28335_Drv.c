@@ -535,6 +535,8 @@ static int Test_PWM(void)
         const struct EPWM_REGS *P = Phs[i];
         CHECK(P->TBPRD == 7500 && P->CMPA.half.CMPA == 3750 && P->DBRED == 300 && P->DBFED == 300);
         CHECK(P->AQCTLB.all == 0x108 && P->CMPB == 3750 && !P->DBCTL.all);
+        CHECK(!P->CMPCTL.all && !P->AQSFRC.bit.RLDCSF);
+        CHECK(P->AQCTLA.bit.CAU == AQ_CLEAR && P->AQCTLA.bit.CAD == AQ_SET);
         CHECK(P->TZSEL.all == (i < 3 ? 0x0100U : 0x0800U) && P->TZCTL.bit.TZA == TZ_FORCE_LO &&
               P->TZCTL.bit.TZB == TZ_FORCE_LO && P->AQCSFRC.all == 5);
         CHECK(P->ETSEL.bit.SOCAEN == (i == 0));
@@ -552,6 +554,30 @@ static int Test_PWM(void)
     GpioCtrlRegs.GPAMUX1.all = 0x41000000UL;
     ePWM_GPIO_Init();
     CHECK(GpioCtrlRegs.GPAMUX1.all == 0x41555555UL);
+    /* 方案一。从 OFF 分别以 A/U、B/V、C/W 收尾。未装载时仍是末拍强制。 */
+    const uint16_t Half[6] = {3750,3750,3750,3750,3750,3750};
+    const uint16_t Last[3][6] = {{1,5,5,1,5,5}, {5,1,5,5,1,5}, {5,5,1,5,5,1}};
+    for (int k = 0; k < 3; ++k) {
+        CHECK(F28335_ePWM_Is_Inhibited());
+        F28335_ePWM_Boot();
+        for (int i = 0; i < 6; ++i) {
+            CHECK(Phs[i]->AQ_Active == 5 && Phs[i]->AQCSFRC.all == Last[k][i]);
+            CHECK(!Phs[i]->DBCTL.all && !Phs[i]->AQSFRC.bit.RLDCSF);
+        }
+        Test_PWM_Zero_Load();
+        ePWM_Cmp_Write(Half);
+        for (int i = 0; i < 6; ++i) {
+            const struct EPWM_REGS *P = Phs[i];
+            CHECK(P->CMPA.half.CMPA == 3750 && P->DBCTL.all == 0xb);
+            CHECK(!P->AQSFRC.bit.RLDCSF && !P->AQCSFRC.all && P->AQ_Active == Last[k][i]);
+        }
+        Test_PWM_Zero_Load();
+        for (int i = 0; i < 6; ++i)
+            CHECK(!Phs[i]->AQ_Active && Phs[i]->DBCTL.all == 0xb);
+        F28335_ePWM_Inhibit(true);
+        Test_PWM_Zero_Load();
+    }
+    /* 持续自举跨过轮换边界，在下一轮 A/U 请求解除后、装载前撤权。 */
     for (int k = 0; k < 4; ++k) {
         F28335_ePWM_Boot();
         for (int i = 0; i < 6; ++i) {
@@ -559,10 +585,18 @@ static int Test_PWM(void)
             CHECK(Phs[i]->CMPA.half.CMPA == 3750 && Phs[i]->CMPB == 3750 && !Phs[i]->DBCTL.all);
         }
     }
-    const uint16_t Half[6] = {3750,3750,3750,3750,3750,3750};
+    Test_PWM_Zero_Load();
     ePWM_Cmp_Write(Half);
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 6; ++i) {
         CHECK(Phs[i]->CMPA.half.CMPA == 3750 && Phs[i]->DBCTL.all == 0xb && !Phs[i]->AQCSFRC.all);
+        CHECK(Phs[i]->AQ_Active == Last[0][i]);
+    }
+    F28335_ePWM_Inhibit(false);
+    CHECK(F28335_ePWM_Is_Inhibited());
+    Test_PWM_Zero_Load();
+    CHECK(F28335_ePWM_Is_Inhibited());
+    for (int i = 0; i < 6; ++i) CHECK(Phs[i]->CMPA.half.CMPA == 3750);
+    ePWM_Cmp_Write(Half);
     Test_PWM_Zero_Load();
     /* RUN 中撤权，不插入零点。活动双低、影子双低与旁路须同时成立。 */
     for (int i = 0; i < 6; ++i) CHECK(Phs[i]->AQ_Active == 0);
@@ -645,16 +679,31 @@ static int Test_PWM(void)
         Struct_Drive_In In = PC_Frame_Build(&Target.RTE, k, 100*k,Test_Bus,3);
         In.Drive_Cmd.is_Enb = k >= 3;
         CHECK(F28335_Target_PWM_Step(&Target, 100*k, &In) == PE_OK && !Target.Out.Flt);
+        if (k == 3) {
+            /* 免自举直入 Run，首拍没有普通 PWM 许可。 */
+            CHECK(Target.Out.e_Mode == PE_RUN && Target.RTE.PWM.is_Inhibit_Cmd);
+            CHECK(!Target.Out.Gate_Req.is_Permit && !Target.Out.is_Cur_Ctrl_Called);
+            CHECK(F28335_ePWM_Is_Inhibited());
+        }
     }
     CHECK(!Target.RTE.PWM.is_Inhibit_Cmd && Target.Out.Gate_Req.is_Valid);
+    CHECK(Target.Out.Gate_Req.is_Permit && Target.Out.is_Cur_Ctrl_Called);
     for (int i = 0; i < 6; ++i) {
         CHECK(Phs[i]->CMPA.half.CMPA == 11*(i+1));
-        Phs[i]->AQCSFRC.all = 0;
+        CHECK(Phs[i]->AQ_Active == 5 && Phs[i]->AQCSFRC.all == 5 && !Phs[i]->DBCTL.all);
     }
     ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
     CHECK(!F28335_TZ_Read() && !Target.RTE.PWM.is_Inhibit_Cmd);
+    bool is_Different = false;
     for (int i = 0; i < 6; ++i) {
+        if (Target.RTE.PWM.Cmp[i] != 3750) is_Different = true;
         CHECK(Phs[i]->CMPA.half.CMPA == Target.RTE.PWM.Cmp[i] && !Phs[i]->AQCSFRC.all);
+        CHECK(Phs[i]->AQ_Active == 5 && Phs[i]->DBCTL.all == 0xb && !Phs[i]->AQSFRC.bit.RLDCSF);
+    }
+    CHECK(is_Different);
+    Test_PWM_Zero_Load();
+    for (int i = 0; i < 6; ++i) {
+        CHECK(!Phs[i]->AQ_Active && Phs[i]->DBCTL.all == 0xb);
         Phs[i]->CMPA.half.CMPA=(uint16_t)(11*(i+1));
     }
     /* 与 ISR 相同的出口协议。外部调试器可在此调用内注入异步事件。 */
@@ -1314,14 +1363,21 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
         for (unsigned i=0;i<6;++i) {
             CHECK(Phs[i]->CMPA.half.CMPA==3750);
             if (k<2000) CHECK(Phs[i]->AQCSFRC.all==(i%3==k%3?1U:5U) && !Phs[i]->DBCTL.all);
-            else CHECK(!Phs[i]->AQCSFRC.all && Phs[i]->DBCTL.all==11U);
+            else {
+                /* 第 2000 个自举请求选中 B/V。ISR 已切 DB，旧强制须保留到下一零点。 */
+                CHECK(Phs[i]->AQ_Active == ((i==1 || i==4) ? 1U : 5U));
+                CHECK(!Phs[i]->AQCSFRC.all && Phs[i]->DBCTL.all==11U && !Phs[i]->AQSFRC.bit.RLDCSF);
+                CHECK(Target->Out.Gate_Req.Duty.X[i]==0.5f);
+            }
         }
         Background();
         if(k>100 && !(Target->Com.Ticks%10)) CHECK((ECanaRegs.CANTRS.all&0x1f000000UL)==0x1f000000UL);
         ECanaRegs.CANTRS.all=0;
     }
     CHECK(!Target->Out.is_Cur_Ctrl_Called && Target->Out.Gate_Req.is_Permit);
-    /* 最后一次自举后的零点先装载 RUN 解除，确保从真实互补输出撤权。 */
+    CHECK(Target->Out.Gate_Req.e_Gate==PE_GATE_PWM && Target->Out.Gate_Req.is_Valid);
+    CHECK(!Target->RTE.PWM.is_Inhibit_Cmd && Target->Out.Gate_Req.Load_ID==Target->In.Time.Load_ID);
+    /* 寄存器替身只模拟零点装载，不能证明引脚翻转时刻。 */
     Test_PWM_Zero_Load();
     for (int i=0;i<6;++i) CHECK(!Phs[i]->AQ_Active && Phs[i]->DBCTL.all==0xb);
     /* 新心跳改变模式，收回使能。保持高电平不能再次启动。 */
