@@ -53,7 +53,7 @@ $$
 
 给定入口 `Cur_Cmd_Gen_Range_Step` 只读借用 `Struct_Cur_Cmd_Cfg`，本拍转矩交集（N·m）单独传入，必须包含零且位于配置范围内。基础给定、直接电流的转矩估计和谐波注入后的回算共用该交集。需要完整范围时第三个参数传 `Cfg.Trq_Lim`。在转矩换算前限矩，直给模式忽略转矩目标。参数、区间或所用输入不合格时返回 `false`，不改写输出。`Cur_Ctrl_By_Ref_Step` 只读借用四轴参考、反馈和拍初积分，允许多个只读输入共用同一对象。四轴全部通过后才交付候选，积分提交仍由电流单元负责。
 
-旧的 `Cur_Cmd_Gen_Step` 和 `Cur_Ctrl_Step` 已移至[内部头文件](../A03_ControlLib/DTP_Ctrl_Internal.h)的单元测试区。正式调用示例中，`Cfg` 为有效配置，`Ref`、`Fbk`、`Integral_Old` 为只读四轴对象。仅在各自返回成功时使用输出。
+`Cur_Cmd_Gen_Step` 和 `Cur_Ctrl_Step` 已删除。单元测试与外部调用使用相同的范围入口和引用入口。正式调用示例中，`Cfg` 为有效配置，`Ref`、`Fbk`、`Integral_Old` 为只读四轴对象。仅在各自返回成功时使用输出。
 
 ```c
 bool cmd_ok = Cur_Cmd_Gen_Range_Step(&Mtr, &Cfg, Cfg.Trq_Lim, Bridge, Omega_Elec, Theta_Elec, Trq, NULL, &Point);

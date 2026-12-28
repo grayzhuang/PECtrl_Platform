@@ -35,9 +35,6 @@ static int Test_Allocation_Edges(void)
     }
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Cur_Cmd_Cfg.Trq_Lim,Bridge_B,0,0,0,NULL,NULL));
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,NULL,Valid.Trq_Lim,Bridge_B,0,0,0,NULL,&Point));
-#if PE_UNIT_TEST
-    CHECK(!Cur_Cmd_Gen_Step(&Mtr,NULL,Bridge_B,0,0,0,NULL,&Point));
-#endif
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Cur_Cmd_Cfg.Trq_Lim,NULL,0,0,0,NULL,&Point));
     CHECK(!Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Cur_Cmd_Cfg.Trq_Lim,Bridge_B,NAN,0,0,NULL,&Point));
     CHECK(!Cur_Cmd_Gen_Range_Step(NULL,&Cur_Cmd_Cfg,Cur_Cmd_Cfg.Trq_Lim,Bridge_B,0,0,0,NULL,&Point));
@@ -106,15 +103,11 @@ static int Test_Cmd_Limits(void)
     Struct_Cur_Point P;
     for (int Sign=-1;Sign<=1;Sign+=2) {
         const float Expected=Sign>0 ? 1.5f : -1.0f;
-#if PE_UNIT_TEST
-        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Cfg,Bridge,0,0,4.0f*Sign,NULL,&P));
-        CHECK(P.is_Derated && P.Cur.X[PE_MQ]==3*Sign && NEAR(P.Trq_Est,1.8*Sign));
         /* 配置限矩比峰值约束更紧，区分正、负两个端点。 */
         Struct_Cur_Cmd_Cfg Bounded=Cfg;
         Bounded.Trq_Lim=Tight;
-        CHECK(Cur_Cmd_Gen_Step(&Mtr,&Bounded,Bridge,0,0,2.0f*Sign,NULL,&P));
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Bounded,Bounded.Trq_Lim,Bridge,0,0,2.0f*Sign,NULL,&P));
         CHECK(P.is_Derated && NEAR(P.Cur.X[PE_MQ],Expected) && NEAR(P.Trq_Est,0.6*Expected));
-#endif
         CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Cfg.Trq_Lim,Bridge,0,0,4.0f*Sign,NULL,&P));
         CHECK(P.is_Derated && P.Cur.X[PE_MQ]==3*Sign && NEAR(P.Trq_Est,1.8*Sign));
         CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cfg,Tight,Bridge,0,0,2.0f*Sign,NULL,&P));

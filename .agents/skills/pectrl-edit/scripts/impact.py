@@ -164,7 +164,7 @@ def check_paths(graph, result, review, use_axis, consumers, isolation):
     }
     for label, start, file in (
         ("speed", board, MOTOR), ("speed_checked", speed_check, MOTOR),
-        ("current", board, DTP), ("current_ref", (DTP, "Cur_Ctrl_Step"), DTP),
+        ("current", board, DTP), ("current_ref", (DTP, "Cur_Ctrl_By_Ref_Step"), DTP),
         ("isolation", (isolation, "Test_Isolation"), DTP),
     ):
         sites = consumers[file]

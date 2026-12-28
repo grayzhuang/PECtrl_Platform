@@ -55,16 +55,6 @@ float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur)
     return Mtr_Valid(Mtr) ? Trq_Est_Core(Mtr, &Cur, Trq_Factor(Mtr, Cur.X[PE_MD])) : NAN;
 }
 
-#if PE_UNIT_TEST
-bool Cur_Cmd_Gen_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
-                      const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
-                      const Struct_Dq *Direct, Struct_Cur_Point *Out)
-{
-    return Cur_Cmd_Cfg && Cur_Cmd_Gen_Range_Step(Mtr, Cur_Cmd_Cfg,
-           Cur_Cmd_Cfg->Trq_Lim, Bridge, Omega_Elec, Theta_Elec, Trq, Direct, Out);
-}
-#endif
-
 bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, Struct_Range Trq_Lim,
                             const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
                             const Struct_Dq *Direct, Struct_Cur_Point *Out)

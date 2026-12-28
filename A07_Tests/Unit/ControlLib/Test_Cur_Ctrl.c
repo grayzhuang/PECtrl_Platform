@@ -25,32 +25,34 @@ int Test_Cur(void)
     CHECK(iTransCmdm(&Reg.Volt_Cmd,Dq) && Dq[0].Qx==1 && Dq[1].Qx==-1);
     Struct_Cur_Reg Cand;
     Gain.is_Decouple = true;
-    /* 已构建组直调，区分比例原值、轴限幅、解耦后命令和积分候选。 */
     const Struct_Axes Actual={{-1,2,1,-2}}, Initial={{4,-0.5f,1,0}};
     const double Volt_PI_Pre_Sat[4]={6,-4.5,-1,4}, Volt_Cmd[4]={4.4,0.3,-0.7,4.1}, Integral_Cand[4]={4,-0.9,0.8,0.4};
+    /* 引用入口和已构建组各自与独立预期比较，避免共同的计算错误被掩盖。 */
     CHECK(Cur_Ctrl_Prepared_Step(&Nominal_Mtr,&Gain,&Zero,&Actual,100,&Initial,&Cand));
-    CHECK(Cand.PI_Lim_Mask==1);
-    for (int j=0;j<4;++j) {
-        CHECK(NEAR(Cand.Volt_PI_Pre_Sat.X[j],Volt_PI_Pre_Sat[j]) && NEAR(Cand.Integral_Cand.X[j],Integral_Cand[j]));
-        CHECK(NEAR(Cand.Volt_Ff.X[j],Ref[j]) && NEAR(Cand.Volt_Cmd.X[j],Volt_Cmd[j]));
+    CHECK(Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Actual,100,&Initial,&Reg));
+    const Struct_Cur_Reg *Results[]={&Cand,&Reg};
+    for (int i=0;i<2;++i) {
+        const Struct_Cur_Reg *Result=Results[i];
+        CHECK(Result->PI_Lim_Mask==1);
+        for (int j=0;j<PE_AXES;++j) {
+            CHECK(NEAR(Result->Volt_PI_Pre_Sat.X[j],Volt_PI_Pre_Sat[j]));
+            CHECK(NEAR(Result->Integral_Cand.X[j],Integral_Cand[j]));
+            CHECK(NEAR(Result->Volt_Ff.X[j],Ref[j]) && NEAR(Result->Volt_Cmd.X[j],Volt_Cmd[j]));
+        }
     }
+    /* 仅差模 q 轴反馈非零，区分磁链前馈、交叉耦合与 PI 输出。 */
     CHECK(Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Fbk,100,&Zero,&Cand));
-#if PE_UNIT_TEST
-    CHECK(Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,100,Zero,&Reg));
-    CHECK(Cand.PI_Lim_Mask==Reg.PI_Lim_Mask);
-    for (int i=0; i<PE_AXES; ++i) {
-        CHECK(Cand.Volt_PI_Pre_Sat.X[i]==Reg.Volt_PI_Pre_Sat.X[i] && Cand.Integral_Cand.X[i]==Reg.Integral_Cand.X[i]);
-        CHECK(Cand.Volt_Cmd.X[i]==Reg.Volt_Cmd.X[i]);
-        CHECK(Cand.Volt_Ff.X[i]==Reg.Volt_Ff.X[i]);
+    CHECK(!Cand.PI_Lim_Mask);
+    const float Expected_Ff[]={0,5,-0.075f,0}, Expected_Cmd[]={0,5,-0.075f,-1};
+    for (int j=0;j<PE_AXES;++j) {
+        CHECK(Cand.Volt_PI_Pre_Sat.X[j]==(j==PE_DQ ? -1 : 0));
+        CHECK(NEAR(Cand.Integral_Cand.X[j],j==PE_DQ ? -0.1f : 0));
+        CHECK(NEAR(Cand.Volt_Ff.X[j],Expected_Ff[j]) && NEAR(Cand.Volt_Cmd.X[j],Expected_Cmd[j]));
     }
-#endif
     CHECK(!Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,NULL,0,&Zero,&Cand));
     /* 最后一轴失败，前面三轴的候选也不得交付。 */
     Cand.Integral_Cand = (Struct_Axes){{1,2,3,4}};
     Gain.Kp.X[3] = NAN;
-#if PE_UNIT_TEST
-    CHECK(!Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,0,Zero,&Reg));
-#endif
     CHECK(!Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Fbk,0,&Zero,&Cand));
     for (int i=0; i<PE_AXES; ++i) CHECK(Cand.Integral_Cand.X[i]==i+1);
     /* 先区分静态域错误，再让合法增益在前三轴完成后才溢出。 */

@@ -75,7 +75,7 @@
 
 - [反馈诊断测试入口](../A02_ASW/Drive_Ctrl_Internal.h)和[实现](../A02_ASW/Drive_Ctrl.c)仅在 `#if PE_UNIT_TEST` 下提供 `UT_Drive_Ctrl_Fbk_Step`。`electrical` 用独立状态调用一次诊断核心，同时核对当拍故障和恢复资格。正式路径经 `Drive_Ctrl_Step` 或 RTE 整拍完成诊断与锁存。同一实例不得再用测试入口推进同一帧。
 - `PE_UNIT_TEST` 在 [DTP_Ctrl.c](../A03_ControlLib/DTP_Ctrl.c) 中编入 `UT_Phs_Trig`，转交给正式计算，供测试直接比较两组旋转系数。
-- [内部头文件](../A03_ControlLib/DTP_Ctrl_Internal.h)仅在 `#if PE_UNIT_TEST` 下声明 `Cur_Ctrl_Step` 和 `Cur_Cmd_Gen_Step`。[电流调节](../A03_ControlLib/DTP_Ctrl.c)和[给定](../A03_ControlLib/Cur_Cmd_Gen.c)在同一条件下编入实现。`current` 对照按值和引用传参，`allocation` 验证采用配置限矩及空配置拒绝。四种构建都直接测试正式的引用和范围入口。两项旧符号没有 `UT_` 前缀，检查正式库与固件时需要按全名核对。
+- 四种测试配置共用正式接口。[current](../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c) 通过 `Cur_Ctrl_By_Ref_Step` 核对四轴限幅前电压、前馈、合成电压、积分候选和限幅掩码，检查失败时原输出保持。[allocation](../A07_Tests/Unit/ControlLib/Test_Cur_Cmd_Gen.c) 通过 `Cur_Cmd_Gen_Range_Step` 分别检查配置本身的非对称限矩和配置内收紧的本拍范围。
 - `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_Cur`。仅供 PC 单线程在本次 `Mtr_Ctrl_Path_Step` 返回后、下次调用前读取。先匹配实例和事件，再按 `is_Sampled` 读取 `Theta_Sample`、`Theta_Center` 和采样共享标志，按 `is_Transformed` 读取作用中心共享标志及六相电压 `Volt_Phs_Cmd`。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
 - 同一集成开关只在 [test_f28335](../A07_Tests/CMakeLists.txt) 中配合 [PC 寄存器替身](../A07_Tests/Mock/F28335/DSP28x_Project.h) 编译 [F28335_Main.c](../A01_BSW/Drivers/F28335/F28335_Main.c)。`IT_Board_Start` 复用启动体。启动后由 [IT_Board_Valid](../A07_Tests/Integration/BSW/Test_F28335_Drv.c) 通过已登记的向量触发两次中断，并在中断外调用后台函数。正常启动核对计时、事件确认、禁止、请求消费及跳闸锁存。时钟冲突则检查不会启用中断。
 

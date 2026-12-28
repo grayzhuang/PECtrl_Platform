@@ -25,6 +25,12 @@ class ImpactTest(unittest.TestCase):
         self.assertEqual([item["case"] for item in report["multi_instance_cases"]],
                          ["independent", "isolation"])
 
+    def test_current_ref(self):
+        # 断开公开引用入口，其他电流路径仍然存在，不能用它们代替这条调用链。
+        self.check_change(impact.DTP,
+                          "return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega_Elec, Integral_Old, Out);",
+                          "return false;", "Cur_Ctrl_By_Ref_Step")
+
     def test_registration(self):
         for old, new, case in [
             ("if(PE_UNIT_TEST)", "if(PE_INTEGRATION_TEST)", "phase_coefficients"),

@@ -88,7 +88,7 @@ foreach ($name in @('code_start') + $required + $internal) {
     if ($count -eq 0 -and $name -cin $internal) { $review += $name; continue }
     if ($count -ne 1) { throw "FAIL 符号缺失或重复。$name" }
 }
-$testAccess = @($symbols.name -cmatch '^_?(?:UT_|IT_|Cur_Ctrl_Step$|Cur_Cmd_Gen_Step$)')
+$testAccess = @($symbols.name -cmatch '^_?(?:UT_|IT_)')
 if ($testAccess) { throw "FAIL 正式 RAM 意外链接测试访问代码或存储 $testAccess" }
 # 独立原始接口不参与本板 ISR，检查实际运算入口和被排除的包装。
 foreach ($name in '_Drive_RTE_Step','_Drive_Ctrl_Param_Matches','_PI_Reg_Step',
