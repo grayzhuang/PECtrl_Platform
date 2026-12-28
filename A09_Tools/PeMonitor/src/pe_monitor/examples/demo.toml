@@ -1,0 +1,11 @@
+name = "合成演示"
+dbc = "demo.dbc"
+heartbeat = "Beat"
+fault = "Fault"
+plots = [["Ramp","Reference"]]
+[labels]
+Ramp = "反馈"
+Reference = "参考"
+Beat = "心跳"
+Status = "状态"
+Fault = "故障字"

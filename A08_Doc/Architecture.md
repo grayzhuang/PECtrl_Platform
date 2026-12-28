@@ -187,6 +187,12 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 **当前 RAM 代码的接入范围**　[GPIO 初始化](../A01_BSW/Drivers/F28335/F28335_Drv.c)先将 GPIO0～11 以普通输出拉低，[主函数](../A01_BSW/Drivers/F28335/F28335_Main.c)确认禁止后才一次性切换为 ePWM。板端的整机命令现可从待机启动，经自举进入运行。PC 虚拟命令、外部回放与实际板端输入分别验证。
 
+### PC 端只读采集
+
+[PECtrl Monitor](../A09_Tools/PeMonitor/README.md) 是独立的 Windows 上位机，不加入控制器构建。一个[采集会话](../A09_Tools/PeMonitor/src/pe_monitor/core/session.py)拥有一个物理通道。接收线程按批复制驱动缓冲区并分配顺序号，处理线程发布信号与统计，记录线程独立将原始帧写入 SQLite。监控数值的过期只影响 PC 显示。记录按接收批次划定边界，不能把 PC 收到报文的时刻当作 DSP 采样拍。
+
+GUI 和 CLI 通过[本机服务](../A09_Tools/PeMonitor/src/pe_monitor/service/server.py)分别查询同一会话，按各自的游标取历史。关闭客户端保留采集和记录，显式断开才会释放通道。上位机不发送应用帧。CAN 控制器在正常模式仍参与总线应答。离线回放只读文件，不连接设备。
+
 <a id="f28335-command"></a>
 
 ### F28335 板端命令与通信

@@ -1,0 +1,14 @@
+VERSION "Synthetic"
+
+NS_ :
+
+BS_:
+
+BU_: Test Host
+
+BO_ 320 Example: 8 Test
+ SG_ Ramp : 0|16@1- (0.01,0) [-327.68|327.67] "A" Host
+ SG_ Reference : 16|16@1- (0.01,0) [-327.68|327.67] "A" Host
+ SG_ Beat : 32|8@1+ (1,0) [0|255] "" Host
+ SG_ Status : 40|8@1+ (1,0) [0|255] "" Host
+ SG_ Fault : 48|16@1+ (1,0) [0|65535] "" Host

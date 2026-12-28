@@ -6,6 +6,8 @@
 
 调试双三相驱动时，从 [DTP 配置索引](A00_Products/DTP/README.md) 进入电机参数、控制器整定、故障保护和 CCS 本地 Ovrd。
 
+[PECtrl Monitor](A09_Tools/PeMonitor/README.md) 是独立的 Python 只读 CAN 监控工具。GUI 与 CLI 共享本机采集服务，支持 SQLite 记录、CSV 导出和离线波形回放。常规 C 构建不依赖该工具。
+
 ## 第一次运行
 
 准备 CMake 3.20 或更高版本、C 编译器、PowerShell 7 和与测试库位数一致的 Python 3.9+。默认入口需要 pytest。用 Conda 时可执行 `conda create -n pectrl -c conda-forge python=3.12 pytest`。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。

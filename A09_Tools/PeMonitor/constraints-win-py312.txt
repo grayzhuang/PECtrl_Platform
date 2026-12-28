@@ -1,0 +1,8 @@
+# Windows x64 / Python 3.12 已验证的直接依赖
+PySide6==6.12.1
+numpy==2.5.5
+pyqtgraph==0.14.0
+cantools==42.0.3
+pywin32==312
+pytest==9.2.0
+pytest-qt==4.5.0

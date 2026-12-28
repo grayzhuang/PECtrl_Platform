@@ -1,0 +1,149 @@
+"""管理请求由服务串行处理，接收线程独占设备和批次边界。"""
+
+import threading
+import time
+import uuid
+from datetime import UTC, datetime
+
+from ..config import MonitorError
+from ..storage.recorder import BatchQueue, Recorder
+from .monitor import Monitor
+
+
+class Session:
+    def __init__(self, profile, source, options):
+        self.id = uuid.uuid4().hex
+        self.profile, self.source, self.options = profile, source, options
+        self.monitor = Monitor(profile)
+        self.queue = BatchQueue()
+        self.ready, self.stop, self.done = (threading.Event() for _ in range(3))
+        self.rx = threading.Thread(target=self.receive_loop, name="CAN")
+        self.process = threading.Thread(target=self.process_loop, name="Decode")
+        self.boundary = threading.Lock()
+        self.rec = self.error = None
+        self.stopping = False
+        self.received = 0
+        self.state = "Opening"
+        self.info = dict(
+            options,
+            session_id=self.id,
+            source="device",
+            utc=datetime.now(UTC).isoformat(),
+            host_origin_ns=time.monotonic_ns(),
+        )
+
+    def connect(self):
+        self.process.start()
+        self.rx.start()
+        if not self.ready.wait(5):
+            self.stop.set()
+            raise MonitorError("设备打开超时，正在清理", 3)
+        if self.error:
+            raise MonitorError(self.error, 3)
+
+    def disconnect(self):
+        if self.record_active():
+            raise MonitorError("请先结束活动记录", 8)
+        self.stop.set()
+        self.rx.join(5)
+        self.process.join(5)
+        if self.rx.is_alive() or self.process.is_alive():
+            raise MonitorError("尚未完成关闭", 8)
+
+    def record_active(self):
+        return self.rec is not None and self.rec.thread.is_alive()
+
+    def start_record(self, output, duration=None, origin="CLI", notes=""):
+        if self.state != "Monitoring" or self.record_active():
+            raise MonitorError("当前不可开始新记录", 8)
+        if duration is not None and not 0 < duration < 1e8:
+            raise MonitorError("记录时长无效")
+        rec = Recorder(output, self.profile, dict(self.info, origin=origin, notes=notes), duration)
+        rec.thread.start()
+        if not rec.ready.wait(5):
+            rec.finish(self.received, "建库超时")
+            raise MonitorError("建库超时", 5)
+        if rec.error:
+            raise MonitorError(rec.error, 5)
+        with self.boundary:
+            if self.done.is_set():
+                rec.finish(self.received, "设备已断开")
+                raise MonitorError("已断开", 3)
+            self.rec = rec
+        return rec.status()
+
+    def stop_record(self, record_id):
+        with self.boundary:
+            if not self.rec or self.rec.id != record_id:
+                raise MonitorError("记录编号已失效", 8)
+            if self.rec.state in ("Recording", "Starting"):
+                self.stopping = True
+        return self.rec.status()
+
+    def receive_loop(self):
+        try:
+            self.info.update(
+                self.source.open(**{k: self.options[k] for k in ("channel", "mode", "index")})
+            )
+            self.monitor.tick_ns = self.info.get("tick_ns")
+            self.state = "Monitoring"
+            self.ready.set()
+            while not self.stop.is_set():
+                with self.boundary:
+                    r = self.rec
+                    now = time.monotonic_ns()
+                    if r and r.state in ("Incomplete", "Complete"):
+                        self.stopping = False
+                    if r and r.state == "Starting":
+                        r.begin(self.received + 1, now)
+                    if r and (self.stopping or (r.deadline and now >= r.deadline)):
+                        r.finish(self.received)
+                        self.stopping = False
+                batch = self.source.receive(self.received + 1)
+                if batch:
+                    self.received += len(batch)
+                    if r and r.state == "Recording" and not r.queue.put(batch):
+                        r.finish(self.received, "记录队列溢出")
+                    if not self.queue.put(batch) and r and r.state == "Recording":
+                        if r.diagnostics and r.diagnostics[-1][0] + 1 == batch[0].seq:
+                            _, start, _ = r.diagnostics[-1]
+                            r.diagnostics[-1] = (self.received, start, "处理队列连续缺口，原始记录独立")
+                        else:
+                            r.diagnostics.append(
+                                (self.received, batch[0].ns, "处理队列缺口，原始记录独立")
+                            )
+        except Exception as exc:  # noqa: BLE001  线程边界必须上报终态，不能让客户端继续相信旧数据。
+            self.error = str(exc)
+        finally:
+            self.state = "Closing"
+            with self.boundary:
+                self.done.set()
+                if self.rec and self.rec.state in ("Starting", "Recording"):
+                    self.rec.finish(self.received, self.error or "采集中断")
+            try:
+                self.source.close()
+            except Exception as exc:  # noqa: BLE001  线程边界必须上报终态，不能让客户端继续相信旧数据。
+                self.error = str(exc)
+            self.state = "Error" if self.error else "Idle"
+            self.ready.set()
+
+    def process_loop(self):
+        try:
+            while not self.done.is_set() or self.queue.size:
+                batch = self.queue.get()
+                if batch:
+                    self.monitor.update(batch)
+        except Exception as exc:  # noqa: BLE001  线程边界必须上报终态，不能让客户端继续相信旧数据。
+            self.error = str(exc)
+            self.stop.set()
+
+    def status(self):
+        return dict(
+            self.info,
+            state=self.state,
+            error=self.error,
+            received=self.received,
+            process_queue=self.queue.status(),
+            record=self.rec.status() if self.rec else None,
+            **self.monitor.snapshot(disconnected=self.state != "Monitoring"),
+        )
