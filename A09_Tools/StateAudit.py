@@ -27,7 +27,7 @@ def parse(root, files, profile):
     """一次审查翻译单元。PC 寄存器替身只用于观察板端实例，不冒充目标编译。"""
     unit, integration, virtual = PROFILES[profile]
     args = ["clang", "-x", "c", "-std=c99", "-fsyntax-only", "-Xclang", "-ast-dump=json",
-            "-IA07_Tests/Mock/F28335", '-DPE_PARAM_SOURCE="host"',
+            "-IA07_Tests/Mock/F28335", "-IA03_ControlLib", '-DPE_PARAM_SOURCE="host"',
             f"-DPE_UNIT_TEST={unit}", f"-DPE_INTEGRATION_TEST={integration}"]
     if virtual:
         args.append("-DPE_VIRTUAL_IO=1")

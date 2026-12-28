@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[4]
 TREES = ("A00_Products", "A01_BSW", "A02_ASW", "A03_ControlLib", "A04_Interface",
          "A05_RTE", "A06_Simulation", "A07_Tests", "A09_Tools")
 PUBLIC, AXIS = "PI_Reg_Step", "PI_Axis_Step"
-AXIS_HEADER = "A03_ControlLib/PI_Reg_Internal.h"
-PI, DTP = "A03_ControlLib/PI_Reg.c", "A03_ControlLib/DTP_Ctrl.c"
+AXIS_HEADER = "A03_ControlLib/Common/Regulator/PI_Reg_Internal.h"
+PI, DTP = "A03_ControlLib/Common/Regulator/PI_Reg.c", "A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c"
 LOOP, MOTOR = "A02_ASW/Loop_Ctrl.c", "A02_ASW/Mtr_Ctrl.c"
 RTE_TEST, DRIVE_TEST = "A07_Tests/Integration/RTE/Test_Loop_RTE.c", "A07_Tests/Integration/Drive/Test_Drive_Ctrl.c"
 CMAKE = "A07_Tests/CMakeLists.txt"
@@ -190,7 +190,7 @@ def check_paths(graph, result, review, use_axis, consumers, isolation):
 
 def check_pi(refs, review, fail, use_axis):
     params = ["float " + name for name in INPUTS] + ["float *" + name for name in OUTPUTS]
-    signatures = [(PUBLIC, "A03_ControlLib/PI_Reg.h")]
+    signatures = [(PUBLIC, "A03_ControlLib/Common/Regulator/PI_Reg.h")]
     if use_axis:
         signatures.append((AXIS, AXIS_HEADER))
     for name, header in signatures:
@@ -263,7 +263,8 @@ def check_mapping(files, result, review):
     result["mapping"] = {"file": importer, "argument_order": names}
     if names != INPUTS + OUTPUTS:
         review.append(f"{importer} 的 expected 参数顺序与 PI 约定不符")
-    for part in ("InterfaceHeaders='PI_Reg.h'", "SourceFiles=fullfile(source,'PI_Reg.c')",
+    for part in ("source=fullfile(root,'A03_ControlLib','Common','Regulator')", "IncludePaths=source",
+                 "InterfaceHeaders='PI_Reg.h'", "SourceFiles=fullfile(source,'PI_Reg.c')",
                  "getFunctions(importer.ParseInfo,'PI_Reg_Step')", "isequal({args.Name},expected)",
                  "forindex=7:8", "args(index).Scope='Output'", "args(index).Size='1'",
                  "ReturnArgument.Label='is_Valid'", "importer.import('Functions',{'PI_Reg_Step'})"):
@@ -480,7 +481,7 @@ def inspect(files, symbol=PUBLIC):
         result[AXIS] = refs[AXIS]
         # 只要共享轴实现留下任一标志，就检查完整声明、定义和两处调用，避免半迁移退回旧规则。
         use_axis = (AXIS_HEADER in files or any(r["kind"] != "matlab" for r in refs[AXIS])
-                    or any(re.search(r'(?m)^\s*#\s*include\s*[<"]PI_Reg_Internal\.h[>"]', files.get(f, ""))
+                    or any(re.search(r'(?m)^\s*#\s*include\s*[<"](?:Common/Regulator/)?PI_Reg_Internal\.h[>"]', files.get(f, ""))
                            for f in (PI, DTP)))
         result["pi_path"] = "shared_axis" if use_axis else "direct"
         consumers = check_pi(refs, review, fail, use_axis)

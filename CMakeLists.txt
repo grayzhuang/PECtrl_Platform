@@ -12,9 +12,14 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-add_library(pe_control STATIC A03_ControlLib/PI_Reg.c A03_ControlLib/Flt_Diag.c
-    A03_ControlLib/Sig_Proc.c A03_ControlLib/DTP_Ctrl.c
-    A03_ControlLib/PWM_Mod.c A03_ControlLib/Cur_Cmd_Gen.c)
+add_library(pe_control STATIC
+    A03_ControlLib/Common/Regulator/PI_Reg.c
+    A03_ControlLib/Common/Diagnostic/Flt_Diag.c
+    A03_ControlLib/Common/Signal/Sig_Proc.c
+    A03_ControlLib/Common/Filter/LPF.c
+    A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c
+    A03_ControlLib/DTP/DTP_PWM_Mod.c
+    A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.c)
 target_include_directories(pe_control PUBLIC A03_ControlLib)
 if(MSVC)
     target_compile_options(pe_control PRIVATE /fp:strict)

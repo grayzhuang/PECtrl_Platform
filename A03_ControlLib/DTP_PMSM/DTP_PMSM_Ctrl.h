@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file DTP_Ctrl.h
+ * @file DTP_PMSM_Ctrl.h
  * @brief 双三相坐标变换、四轴电压解耦与电流 PI 调节接口。
  *
  * 所有指针必须有效，输入与输出分离。false 时丢弃整组。
  * 变换角为已扣除对应绕组偏移的电角，rad。电角速度单位为 rad/s。
  */
 
-#ifndef DTP_CTRL_H
-#define DTP_CTRL_H
+#ifndef DTP_PMSM_CTRL_H
+#define DTP_PMSM_CTRL_H
 
-#include "PWM_Mod.h"
+#include "DTP/DTP_PWM_Mod.h"
 #include <stdint.h>
 
 /* 两组相轴均已对齐。轴序固定，电流取相峰值 A，电压取 V。 */

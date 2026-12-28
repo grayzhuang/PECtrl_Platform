@@ -1,12 +1,12 @@
 # 工程文件名迁移对照
 
-文件仍在原目录。按下表更新外部工程的头文件引用、源文件清单和链接资源。文件名区分大小写，旧路径没有兼容副本。
+控制库已按算法适用范围调整目录。按下表更新外部工程的头文件引用、源文件清单和链接资源。文件名区分大小写，旧路径没有兼容副本。
 
 C 符号迁移表按文件列出改名前后的自研函数、类型、结构体成员、形参和文件级变量。查成员时同时核对所属类型，查形参时同时核对函数。旧名没有兼容别名。表中不含单元测试辅助代码和函数体内的局部变量。
 
 ## 接入已有工程
 
-1. 按文件名更新 `#include` 和编译单元，例如将 `#include "pe_pi.h"` 改为 `#include "PI_Reg.h"`，对应实现为 `PI_Reg.c`。头文件保护宏由新文件名转成大写并把点替换为下划线，例如 `PI_REG_H`。
+1. 按文件名更新 `#include` 和编译单元，例如将 `#include "pe_pi.h"` 改为 `#include "Common/Regulator/PI_Reg.h"`，对应实现为 `Common/Regulator/PI_Reg.c`。头文件保护宏由新文件名转成大写并把点替换为下划线，例如 `PI_REG_H`。
 2. 重新配置 CMake 或刷新 CCS 的链接资源，再重新构建。CMake 目标名和 CTest 用例名保持不变。按 [C 符号迁移表](Symbol_Names.csv)更新函数、类型、成员和形参。例如，PI 仍链接 `pe_control`，原 `pe_pi_step` 改为 `PI_Reg_Step`。不要同时编入改名前后的对象文件。
 3. 使用 Simulink 时，重新打开工程并重新生成引用旧源码路径的自定义库。固定顶层仍为 `PeDualHarness.slx`，C Caller 从 `pe_sim_pwm_isr` 改为 `Sim_PWM_ISR`，端口名见 [Sim_PWM_ISR.h](../A06_Simulation/Simulink/Sim_PWM_ISR.h)。仿真主机重新导出参数快照，避免沿用旧的源码版本标识。
 
@@ -58,18 +58,31 @@ C 符号迁移表按文件列出改名前后的自研函数、类型、结构体
 
 ### 控制库 `A03_ControlLib`
 
-| 相对目录 | 原文件名 | 新文件名 |
+以 `A03_ControlLib` 为包含根。下表列出旧平台名、上一版平铺文件名和现行路径。已有入口、状态类型和 CMake 目标 `pe_control` 保持不变。按新路径修改包含语句及手工源清单，不保留旧目录转发头。
+
+| 早期名称 | 平铺名称 | 现行相对路径 |
 |---|---|---|
-| 本目录 | `pe_command.c`<br>`pe_command.h` | [`Cur_Cmd_Gen.c`](../A03_ControlLib/Cur_Cmd_Gen.c)<br>[`Cur_Cmd_Gen.h`](../A03_ControlLib/Cur_Cmd_Gen.h) |
-| 本目录 | `pe_dtp.c` | [`DTP_Ctrl.c`](../A03_ControlLib/DTP_Ctrl.c) 与 [`PWM_Mod.c`](../A03_ControlLib/PWM_Mod.c) 均需编入 |
-| 本目录 | `pe_dtp.h` | [`DTP_Ctrl.h`](../A03_ControlLib/DTP_Ctrl.h) 包含 [`PWM_Mod.h`](../A03_ControlLib/PWM_Mod.h)，两者共用 [`DTP_Types.h`](../A03_ControlLib/DTP_Types.h) |
-| 本目录 | `pe_dtp_internal.h` | [`DTP_Ctrl_Internal.h`](../A03_ControlLib/DTP_Ctrl_Internal.h) |
-| 本目录 | `pe_fault.c`<br>`pe_fault.h` | [`Flt_Diag.c`](../A03_ControlLib/Flt_Diag.c)<br>[`Flt_Diag.h`](../A03_ControlLib/Flt_Diag.h) |
-| 本目录 | `pe_fault_internal.h` | [`Flt_Diag_Internal.h`](../A03_ControlLib/Flt_Diag_Internal.h) |
-| 本目录 | `pe_math_const.h` | [`Math_Const.h`](../A03_ControlLib/Math_Const.h) |
-| 本目录 | `pe_pi.c`<br>`pe_pi.h` | [`PI_Reg.c`](../A03_ControlLib/PI_Reg.c)<br>[`PI_Reg.h`](../A03_ControlLib/PI_Reg.h) |
-| 本目录 | `pe_pi_internal.h` | [`PI_Reg_Internal.h`](../A03_ControlLib/PI_Reg_Internal.h) |
-| 本目录 | `pe_signal.c`<br>`pe_signal.h` | [`Sig_Proc.c`](../A03_ControlLib/Sig_Proc.c)<br>[`Sig_Proc.h`](../A03_ControlLib/Sig_Proc.h) |
+| `pe_math_const.h` | `Math_Const.h` | [`Common/Math/Math_Const.h`](../A03_ControlLib/Common/Math/Math_Const.h) |
+| `pe_signal.h` | `Sig_Proc.h` | [`Common/Signal/Sig_Proc.h`](../A03_ControlLib/Common/Signal/Sig_Proc.h) |
+| `pe_signal.c` | `Sig_Proc.c` | [`Common/Signal/Sig_Proc.c`](../A03_ControlLib/Common/Signal/Sig_Proc.c) |
+| `pe_signal.h` | `Sig_Proc.h` 中的低通 | [`Common/Filter/LPF.h`](../A03_ControlLib/Common/Filter/LPF.h) |
+| `pe_signal.c` | `Sig_Proc.c` 中的低通 | [`Common/Filter/LPF.c`](../A03_ControlLib/Common/Filter/LPF.c) |
+| `pe_pi.h` | `PI_Reg.h` | [`Common/Regulator/PI_Reg.h`](../A03_ControlLib/Common/Regulator/PI_Reg.h) |
+| `pe_pi.c` | `PI_Reg.c` | [`Common/Regulator/PI_Reg.c`](../A03_ControlLib/Common/Regulator/PI_Reg.c) |
+| `pe_pi_internal.h` | `PI_Reg_Internal.h` | [`Common/Regulator/PI_Reg_Internal.h`](../A03_ControlLib/Common/Regulator/PI_Reg_Internal.h) |
+| `pe_fault.h` | `Flt_Diag.h` | [`Common/Diagnostic/Flt_Diag.h`](../A03_ControlLib/Common/Diagnostic/Flt_Diag.h) |
+| `pe_fault.c` | `Flt_Diag.c` | [`Common/Diagnostic/Flt_Diag.c`](../A03_ControlLib/Common/Diagnostic/Flt_Diag.c) |
+| `pe_fault_internal.h` | `Flt_Diag_Internal.h` | [`Common/Diagnostic/Flt_Diag_Internal.h`](../A03_ControlLib/Common/Diagnostic/Flt_Diag_Internal.h) |
+| `pe_dtp.h` | `DTP_Types.h` | [`DTP/DTP_Types.h`](../A03_ControlLib/DTP/DTP_Types.h) |
+| `pe_dtp.h` | `PWM_Mod.h` | [`DTP/DTP_PWM_Mod.h`](../A03_ControlLib/DTP/DTP_PWM_Mod.h) |
+| `pe_dtp.c` | `PWM_Mod.c` | [`DTP/DTP_PWM_Mod.c`](../A03_ControlLib/DTP/DTP_PWM_Mod.c) |
+| `pe_dtp.h` | `DTP_Ctrl.h` | [`DTP_PMSM/DTP_PMSM_Ctrl.h`](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.h) |
+| `pe_dtp.c` | `DTP_Ctrl.c` | [`DTP_PMSM/DTP_PMSM_Ctrl.c`](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c) |
+| `pe_dtp_internal.h` | `DTP_Ctrl_Internal.h` | [`DTP_PMSM/DTP_PMSM_Ctrl_Internal.h`](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl_Internal.h) |
+| `pe_command.h` | `Cur_Cmd_Gen.h` | [`DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h`](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h) |
+| `pe_command.c` | `Cur_Cmd_Gen.c` | [`DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.c`](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.c) |
+
+单独使用一阶低通时显式包含 `Common/Filter/LPF.h`，该头单向引用 `Common/Signal/Sig_Proc.h` 中的标量与滤波历史类型。双三相整机的手工源清单见 [CMake](../CMakeLists.txt#L15) 和 [CCS](../A00_Products/DTP/F28335/CCS/.project)。双桥调制沿用 `PWM_Mod_Step`，电流给定沿用 `Cur_Cmd_Gen_Range_Step`。更改基名后须同步头文件保护宏，避免把同一实现重复编入。
 
 ### 接口 `A04_Interface`
 

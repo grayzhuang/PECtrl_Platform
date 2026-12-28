@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file PWM_Mod.h
+ * @file DTP_PWM_Mod.h
  * @brief 双桥独立的三相电压居中、跨度限制与占空比生成接口。
  */
 
-#ifndef PWM_MOD_H
-#define PWM_MOD_H
+#ifndef DTP_PWM_MOD_H
+#define DTP_PWM_MOD_H
 
 #include "DTP_Types.h"
 #include <stdint.h>

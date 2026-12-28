@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file PWM_Mod.c
+ * @file DTP_PWM_Mod.c
  * @brief 双桥独立的三相电压居中、跨度限制与占空比生成。
  */
 
-#include "DTP_Ctrl_Internal.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
 #include <math.h>
 #include <float.h>
 

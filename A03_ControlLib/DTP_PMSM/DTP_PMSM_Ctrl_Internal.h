@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file DTP_Ctrl_Internal.h
+ * @file DTP_PMSM_Ctrl_Internal.h
  * @brief 双三相给定、变换、调节与调制的分阶段计算接口。
  *
  * 除注明可空的参数外，输入指针均须有效。候选区与输入分离。采样角与作用角已扣相移并归一化。
  * 直接写入候选区的调用失败时须丢弃整组，不发布中间结果。
  */
 
-#ifndef DTP_CTRL_INTERNAL_H
-#define DTP_CTRL_INTERNAL_H
+#ifndef DTP_PMSM_CTRL_INTERNAL_H
+#define DTP_PMSM_CTRL_INTERNAL_H
 
-#include "Cur_Cmd_Gen.h"
+#include "DTP_PMSM_Cur_Cmd_Gen.h"
 
 /**
  * @brief 使用采样电角将两组三相量变换到共差模坐标系。

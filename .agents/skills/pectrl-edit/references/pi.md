@@ -4,7 +4,7 @@
 
 ## 当前接口基线
 
-核对[正式头文件](../../../../A03_ControlLib/PI_Reg.h)中的单位、输入顺序、输出指针、有效返回值和[轴计算声明](../../../../A03_ControlLib/PI_Reg_Internal.h)。区分本拍输出、限幅前原值、候选积分、最终提交和下一拍读值。按实际版本核对周期换算与输出地址互异。共享轴的声明、定义和调用缺项须独立核实。
+核对[正式头文件](../../../../A03_ControlLib/Common/Regulator/PI_Reg.h)中的单位、输入顺序、输出指针、有效返回值和[轴计算声明](../../../../A03_ControlLib/Common/Regulator/PI_Reg_Internal.h)。区分本拍输出、限幅前原值、候选积分、最终提交和下一拍读值。按实际版本核对周期换算与输出地址互异。共享轴的声明、定义和调用缺项须独立核实。
 
 用[影响脚本](../scripts/impact.py)的 `mapping` 对照 [BuildPeLibrary.m](../../../../A06_Simulation/Simulink/BuildPeLibrary.m) 与公开声明，核对输入顺序、输出方向、返回标签、端口尺寸和数量。生成的库块还需核对使用者接线、延迟、初值与实例周期。
 
@@ -34,7 +34,7 @@
 | 速度环、四轴电流环或整机状态 | 取 `test_scope` 的适用项。接管要同时核整拍 [speed](../../../../A07_Tests/Integration/Drive/Test_Drive_Motion.c) 和独立预置反例 [dynamic_limits](../../../../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c)，改动配置或重启时补查 `rate_update`、`admission`。四轴查 [current](../../../../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c)，整机查 [isolation](../../../../A07_Tests/Integration/Drive/Test_Drive_Snapshot.c) 单路复位后另一实例的调度和积分。 |
 | 共享轴计算 | 合并上述范围，保留公开接口、四轴原值与候选积分、两级实例隔离的独立判据。 |
 
-- 文件归属有疑问时，用 `pectrl-project` 的 `inspect.ps1 -Target PC -Source 'A03_ControlLib/PI_Reg.c'` 检查 `pe_control`。检查模型主机时将目标改为 `Simulink`。涉及目标代码时另查 [C28x 编译清单](../../../../A09_Tools/TestC28x.ps1) 和 [CCS 工程](../../../../A00_Products/DTP/F28335/CCS/.project)。
+- 文件归属有疑问时，用 `pectrl-project` 的 `inspect.ps1 -Target PC -Source 'A03_ControlLib/Common/Regulator/PI_Reg.c'` 检查 `pe_control`。检查模型主机时将目标改为 `Simulink`。涉及目标代码时另查 [C28x 编译清单](../../../../A09_Tools/TestC28x.ps1) 和 [CCS 工程](../../../../A00_Products/DTP/F28335/CCS/.project)。
 - 获准运行测试时，选取与变更范围相符的入口。下例仅运行 PI 标签用例，未覆盖 `current`、`speed`、`isolation`，也不会重新导出参考 CSV。共享计算或整机路径变动时可省略 `-Label PI` 做完整 PC 回归。执行完整 PC 回归后才复用同一检出的主机库和波形。
 
 ```powershell

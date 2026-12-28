@@ -132,7 +132,7 @@ libraryFile = BuildPeLibrary();
 open_system(libraryFile);
 ```
 
-[BuildPeLibrary](A06_Simulation/Simulink/BuildPeLibrary.m) 从 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c) 生成 `PeControlLib.slx`。每次输出到 `Build/Simulink` 下的新目录。重新生成前先保存并关闭同名库。将 `Next_Integral` 通过单精度 Unit Delay 接回 `Integral`，初值设为 0，延迟块周期与控制周期一致。用 `is_Valid` 判断本拍结果是否有效。
+[BuildPeLibrary](A06_Simulation/Simulink/BuildPeLibrary.m) 从 [PI_Reg.h](A03_ControlLib/Common/Regulator/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/Common/Regulator/PI_Reg.c) 生成 `PeControlLib.slx`。每次输出到 `Build/Simulink` 下的新目录。重新生成前先保存并关闭同名库。将 `Next_Integral` 通过单精度 Unit Delay 接回 `Integral`，初值设为 0，延迟块周期与控制周期一致。用 `is_Valid` 判断本拍结果是否有效。
 
 ### 双三相闭环仿真
 
@@ -190,11 +190,12 @@ legend('给定','反馈')
 
 双三相速度与转矩给定按零直轴换算并限流，电压限制在调节和调制中处理。`Cur_Cmd_Gen_Range_Step` 已移除母线电压数组形参。`Struct_Bridge` 移除预留电压，给定配置与结果移除候选表、弱磁与投影选项。故障字位 16 留空，其他位号保持。升级时同步调整初始化、调用和故障解码，重新编译全部使用方。见[双三相接口说明](A08_Doc/DualThreePhase.md)。
 
-从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c)，仍链接 CMake 目标 `pe_control`。按 [C 符号迁移表](A08_Doc/Symbol_Names.csv)更新函数、类型和成员引用。原 `pe_pi_step` 改为 `PI_Reg_Step`，未保留旧名别名，所有调用方须一起重编。
+从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/Common/Regulator/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/Common/Regulator/PI_Reg.c)，仍链接 CMake 目标 `pe_control`。按 [C 符号迁移表](A08_Doc/Symbol_Names.csv)更新函数、类型和成员引用。原 `pe_pi_step` 改为 `PI_Reg_Step`，未保留旧名别名，所有调用方须一起重编。
 
-- 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
-- 双三相算法可用 [`Cur_Ctrl_By_Ref_Step`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`Cur_Cmd_Gen_Range_Step`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。旧入口 `Cur_Ctrl_Step` 和 `Cur_Cmd_Gen_Step` 已删除。原调用方分别改传 `&Ref`、`&Fbk`、`&Integral_Old`，或在给定配置后增加第三个参数 `Cfg.Trq_Lim`，然后与控制库一起重编。
-- 双三相调制入口 [`PWM_Mod_Step`](A03_ControlLib/PWM_Mod.h) 由 [PWM_Mod.c](A03_ControlLib/PWM_Mod.c) 实现。已有调用者可继续包含 [DTP_Ctrl.h](A03_ControlLib/DTP_Ctrl.h)。手工维护源清单的工程需同时编入 `DTP_Ctrl.c` 和 `PWM_Mod.c`，CMake 仍链接 `pe_control`。
+- 保留 `A03_ControlLib` 作为包含根。跨目录引用写成 `#include "Common/Regulator/PI_Reg.h"`。每个回路独立保存积分状态。
+- 一阶低通 [`LPF_Step`](A03_ControlLib/Common/Filter/LPF.h) 使用 `Common/Filter/LPF.h`，手工维护源清单时编入 `Common/Filter/LPF.c`。共享状态类型 `Struct_Fil` 仍在 [Sig_Proc.h](A03_ControlLib/Common/Signal/Sig_Proc.h)。
+- 双三相算法可用 [`Cur_Ctrl_By_Ref_Step`](A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.h) 只读传入四轴量，用 [`Cur_Cmd_Gen_Range_Step`](A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h) 单独传入本拍转矩范围。旧入口 `Cur_Ctrl_Step` 和 `Cur_Cmd_Gen_Step` 已删除。原调用方分别改传 `&Ref`、`&Fbk`、`&Integral_Old`，或在给定配置后增加第三个参数 `Cfg.Trq_Lim`，然后与控制库一起重编。
+- 双桥调制 [`PWM_Mod_Step`](A03_ControlLib/DTP/DTP_PWM_Mod.h) 使用 `DTP/DTP_PWM_Mod.h`。手工维护源清单时，同时保留 [双三相控制](A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c)和[双桥调制](A03_ControlLib/DTP/DTP_PWM_Mod.c)两个编译单元。完整清单见 [pe_control](CMakeLists.txt#L15)。
 - 运动反馈入口 [`Motion_Fbk_Step`](A02_ASW/Motion_Fbk.h) 由 [Motion_Fbk.c](A02_ASW/Motion_Fbk.c) 实现。原有调用者可继续包含 [Drive_Ctrl.h](A02_ASW/Drive_Ctrl.h)。手工维护源清单的工程需在 `Mtr_Ctrl.c` 之外编入 `Motion_Fbk.c`。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。手工维护源文件清单时，整机需同时编入 [Drive_RTE.c](A05_RTE/Drive_RTE.c) 和 [Param_Calib.c](A05_RTE/Param_Calib.c)。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。`Struct_Drive_Param` 新增[快环派生量](A08_Doc/DualThreePhase.md#入口和所有权)，升级时重新编译全部调用方并初始化整机状态，旧版二进制状态不能复用。

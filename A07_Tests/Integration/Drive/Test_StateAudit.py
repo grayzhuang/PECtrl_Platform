@@ -38,7 +38,7 @@ class StateAuditTest(unittest.TestCase):
 
     def test_parameter_name_drift(self):
         with self.assertRaisesRegex(ValueError, "PI_Reg_Step"):
-            self.mutate("A03_ControlLib/PI_Reg.h", b"float Err,", b"float Other_Err,")
+            self.mutate("A03_ControlLib/Common/Regulator/PI_Reg.h", b"float Err,", b"float Other_Err,")
         # 同一份旧声明可用于 --base 定位状态差异，不影响当前版本的严格检查。
         files = audit.sources(self.root)
         records, info = audit.collect(audit.parse(self.root, files, "formal"), files, baseline=True)

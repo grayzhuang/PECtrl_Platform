@@ -7,7 +7,7 @@
 #ifndef DRIVE_IO_H
 #define DRIVE_IO_H
 
-#include "DTP_Ctrl.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl.h"
 #include "Loop_IO.h"
 
 typedef enum {

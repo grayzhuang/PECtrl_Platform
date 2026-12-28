@@ -52,7 +52,7 @@ python -B ./.agents/skills/pectrl-edit/scripts/test_impact.py
 
 | 改动对象 | 从哪里开始 | 要跟到哪里 |
 |---|---|---|
-| 通用 PI | [PI_Reg.h](../../../A03_ControlLib/PI_Reg.h)、[PI_Reg.c](../../../A03_ControlLib/PI_Reg.c) | 按 [PI 影响检查](references/pi.md) 区分 `PI_Reg_Step` 和 `PI_Axis_Step` 的使用者，追踪状态与复位、多实例、端口和参考波形。 |
+| 通用 PI | [PI_Reg.h](../../../A03_ControlLib/Common/Regulator/PI_Reg.h)、[PI_Reg.c](../../../A03_ControlLib/Common/Regulator/PI_Reg.c) | 按 [PI 影响检查](references/pi.md) 区分 `PI_Reg_Step` 和 `PI_Axis_Step` 的使用者，追踪状态与复位、多实例、端口和参考波形。 |
 | 双三相控制与调度 | [产品入口](../../../A00_Products/DTP/F28335/F28335_Target.c)、[RTE](../../../A05_RTE/Drive_RTE.c)、[ASW](../../../A02_ASW/Drive_Ctrl.c) | 沿实际 ISR 路径核对首拍、分频、读点、状态提交和出口撤权。按影响检查单元、集成、模型和目标编译。 |
 | 电机与产品参数 | [Mtr_Param.c](../../../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../../../A00_Products/DTP/Product_Cfg.c) 和选机入口 | 核对 Motor ID、单位、周期、派生参数和使用者。经[导出器](../../../A09_Tools/Export_Mtr.c)验证对应主机快照，避免手改派生 JSON。 |
 | 模型与观测 | [固定顶层](../../../A06_Simulation/Simulink/PeDualHarness.slx)、[物理对象](../../../A06_Simulation/Simulink/PeDualPlant.slx)、[激励](../../../A06_Simulation/Simulink/PeDriveStimulus.m) 和 [ISR 适配器](../../../A06_Simulation/Simulink/Sim_PWM_ISR.c) | 当前整机沿 `Controller/PWM ISR` 的唯一 `Sim_PWM_ISR` 调用。观测变更由 [C 端口目录](../../../A06_Simulation/PC/PC_PWM_ISR.h) 追到 [PeDriveCatalog](../../../A06_Simulation/Simulink/PeDriveCatalog.m)、Selector 和回放。核对列名、顺序、类型及单位，验证观测不改变控制结果。 |

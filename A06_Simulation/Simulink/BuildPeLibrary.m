@@ -6,7 +6,7 @@ function libraryFile = BuildPeLibrary()
 % SPDX-License-Identifier: Apache-2.0
 
     root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
-    source = fullfile(root, 'A03_ControlLib');
+    source = fullfile(root, 'A03_ControlLib', 'Common', 'Regulator');
     libraryName = 'PeControlLib';
     if bdIsLoaded(libraryName)
         error('PE:InUse', '请先保存并关闭当前 PeControlLib 库。');

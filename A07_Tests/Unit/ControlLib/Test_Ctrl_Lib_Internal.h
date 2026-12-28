@@ -9,7 +9,7 @@
 #ifndef TEST_CTRL_LIB_INTERNAL_H
 #define TEST_CTRL_LIB_INTERNAL_H
 
-#include "DTP_Ctrl_Internal.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
 #include "Test_Common.h"
 
 extern const Struct_Bridge Standard;

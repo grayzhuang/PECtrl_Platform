@@ -5,7 +5,7 @@
  */
 
 #include "Loop_Ctrl.h"
-#include "PI_Reg.h"
+#include "Common/Regulator/PI_Reg.h"
 #include <math.h>
 
 /** @brief 先复制配置再清空实例，全部有效才置初始化标志。 */

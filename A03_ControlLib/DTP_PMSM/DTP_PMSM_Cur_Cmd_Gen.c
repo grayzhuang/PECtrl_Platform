@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file Cur_Cmd_Gen.c
+ * @file DTP_PMSM_Cur_Cmd_Gen.c
  * @brief 双三相电机的转矩换算、四轴电流限幅与谐波注入。
  */
 
-#include "DTP_Ctrl_Internal.h"
+#include "DTP_PMSM_Ctrl_Internal.h"
 #include <math.h>
 #include <stddef.h>
 

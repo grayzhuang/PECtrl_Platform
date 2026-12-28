@@ -5,7 +5,7 @@
  */
 
 #include "Product_Cfg.h"
-#include "DTP_Ctrl_Internal.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
 #include <math.h>
 
 #define SPEED_FILTER_INV_LIMIT (1.0f / 18.0f)

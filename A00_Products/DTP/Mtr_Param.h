@@ -7,7 +7,7 @@
 #ifndef MTR_PARAM_H
 #define MTR_PARAM_H
 
-#include "DTP_Ctrl.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl.h"
 
 typedef enum { MTR_NONE = 0, MTR_DTPPMSM_01 = 1, MTR_DTPPMSM_02 = 2 } Enum_Mtr_ID;
 typedef enum { MTR_MODAL = 1, MTR_SELF_MUTUAL = 2 } Enum_Mtr_Basis;

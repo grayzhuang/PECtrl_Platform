@@ -7,8 +7,8 @@
  */
 
 #include "Test_Intf.h"
-#include "PI_Reg.h"
-#include "PI_Reg_Internal.h"
+#include "Common/Regulator/PI_Reg.h"
+#include "Common/Regulator/PI_Reg_Internal.h"
 #include <float.h>
 
 /** @brief 检查 PI 饱和、反向解饱和与边界积分。 */

@@ -17,7 +17,7 @@ description: 选择、检查、配置或生成 PECtrl_Platform 的 PC、Simulink
 
 ```powershell
 $inspect = './.agents/skills/pectrl-project/scripts/inspect.ps1'
-$pc = & $inspect -Target PC -Source 'A03_ControlLib/PI_Reg.c'
+$pc = & $inspect -Target PC -Source 'A03_ControlLib/Common/Regulator/PI_Reg.c'
 $pc | Format-List
 $pc.SourceOwners.GetEnumerator()
 $sim = & $inspect -Target Simulink

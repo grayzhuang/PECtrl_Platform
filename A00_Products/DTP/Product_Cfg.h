@@ -8,7 +8,7 @@
 #define PRODUCT_CFG_H
 
 #include "Mtr_Param.h"
-#include "Cur_Cmd_Gen.h"
+#include "DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h"
 
 /* 默认选机 | 型号见 Mtr_Param.c。构建可预定义 CFG_MOTOR，仿真工况可另选 ID。 */
 #ifndef CFG_MOTOR

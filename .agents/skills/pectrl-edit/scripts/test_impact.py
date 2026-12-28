@@ -25,6 +25,11 @@ class ImpactTest(unittest.TestCase):
         self.assertEqual([item["case"] for item in report["multi_instance_cases"]],
                          ["independent", "isolation"])
 
+    def test_pi_source_directory(self):
+        # 即使接口名和端口都没变，导入脚本退回旧目录也应判为待复核。
+        self.check_change(impact.IMPORTER, "fullfile(root, 'A03_ControlLib', 'Common', 'Regulator')",
+                          "fullfile(root, 'A03_ControlLib')", "Common")
+
     def test_current_ref(self):
         # 断开公开引用入口，其他电流路径仍然存在，不能用它们代替这条调用链。
         self.check_change(impact.DTP,

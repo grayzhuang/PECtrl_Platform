@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file DTP_Ctrl.c
+ * @file DTP_PMSM_Ctrl.c
  * @brief 双三相坐标变换、四轴电压解耦与电流 PI 调节。
  */
 
-#include "DTP_Ctrl_Internal.h"
-#include "PI_Reg_Internal.h"
+#include "DTP_PMSM_Ctrl_Internal.h"
+#include "Common/Regulator/PI_Reg_Internal.h"
 #include <math.h>
 #include <float.h>
 

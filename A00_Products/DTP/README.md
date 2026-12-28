@@ -13,7 +13,7 @@
 | 四轴 PI、限压、解耦 | [C03 电流环](Product_Cfg.c#L27) | 共模用 `PE_MD`、`PE_MQ`，差模用 `PE_DD`、`PE_DQ`。两环的 `Ki` 都填连续增益 |
 | 速度 PI、给定斜率 | [C04 速度环](Product_Cfg.c#L43) | 速度给定限幅和超速保护[共用 Spd_Max](Product_Cfg.c#L88) |
 | 整机限矩、转矩斜坡 | [C05 转矩给定](Product_Cfg.c#L48) | 上下限包含零，斜率为零时关闭转矩斜坡 |
-| 直轴边界、谐波 | [C06 电流给定](Product_Cfg.c#L55) | 启用谐波时同时核对[谐波表、数量及电角速度上限](../../A03_ControlLib/Cur_Cmd_Gen.h#L12) |
+| 直轴边界、谐波 | [C06 电流给定](Product_Cfg.c#L55) | 启用谐波时同时核对[谐波表、数量及电角速度上限](../../A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h#L12) |
 | 各桥电流、占空比、调制下限 | [C07 双桥限幅与调制](Product_Cfg.c#L61) | `Bridge[0]` 对应 ABC，`Bridge[1]` 对应 UVW。调制换算下限和母线欠压阈值分别设置 |
 
 ## 故障与启动

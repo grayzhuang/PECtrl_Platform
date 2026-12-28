@@ -9,7 +9,7 @@
 
 #include "Motion_Fbk.h"
 #include "Drive_IO.h"
-#include "Flt_Diag.h"
+#include "Common/Diagnostic/Flt_Diag.h"
 
 typedef struct { float Theta_Sample[2], Theta_Center[2]; } Struct_Phs_Ang;
 typedef struct {

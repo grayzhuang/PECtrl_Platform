@@ -5,7 +5,7 @@
  */
 
 #include "Drive_Ctrl_Internal.h"
-#include "Flt_Diag_Internal.h"
+#include "Common/Diagnostic/Flt_Diag_Internal.h"
 #include <math.h>
 
 /** @brief 绑定失败时为可写实例留下配置故障，成功时进入共用冷建路径。 */

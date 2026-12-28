@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file Sig_Proc.c
- * @brief 标量范围判定、限幅、斜坡、一阶滤波与角度回绕。
+ * @brief 标量范围判定、限幅、斜坡与角度回绕。
  */
 
 #include "Sig_Proc.h"
@@ -35,19 +35,6 @@ Struct_Scalar Ramp_Step(float Target, Struct_Range Range, float Rise, float Fall
     if (!isfinite(Raw)) return (Struct_Scalar){0};
     *State = Raw < Range.Low ? Range.Low : Raw > Range.High ? Range.High : Raw;
     return (Struct_Scalar){*State, true, Step.is_Limited || Bound.is_Limited || Raw != *State};
-}
-
-/** @brief 仅在历史有效且权重小于 1 时计算差分，避免首点引入零初值。 */
-Struct_Scalar LPF_Step(float Sample, float Fil_Coff, Struct_Fil *State)
-{
-    if (!State || !isfinite(Sample) || !(Fil_Coff > 0 && Fil_Coff <= 1)) return (Struct_Scalar){0};
-    float Value = Sample;
-    if (State->is_Valid && Fil_Coff < 1) {
-        Value = State->Value + Fil_Coff * (Sample - State->Value);
-        if (!isfinite(Value)) return (Struct_Scalar){0};
-    }
-    *State = (Struct_Fil){Value, true};
-    return (Struct_Scalar){Value, true, false};
 }
 
 /** @brief 首周直接处理，正向第二周减去一周，其余有效角度再取余。 */

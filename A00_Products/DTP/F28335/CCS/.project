@@ -79,9 +79,9 @@
 			<locationURI>PE_ROOT/A00_Products/DTP/Product_Cfg.c</locationURI>
 		</link>
 		<link>
-			<name>Cur_Cmd_Gen.c</name>
+			<name>DTP_PMSM_Cur_Cmd_Gen.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/Cur_Cmd_Gen.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.c</locationURI>
 		</link>
 		<link>
 			<name>Drive_Ctrl.c</name>
@@ -99,19 +99,19 @@
 			<locationURI>PE_ROOT/A05_RTE/Param_Calib.c</locationURI>
 		</link>
 		<link>
-			<name>DTP_Ctrl.c</name>
+			<name>DTP_PMSM_Ctrl.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/DTP_Ctrl.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c</locationURI>
 		</link>
 		<link>
-			<name>PWM_Mod.c</name>
+			<name>DTP_PWM_Mod.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/PWM_Mod.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/DTP/DTP_PWM_Mod.c</locationURI>
 		</link>
 		<link>
 			<name>Flt_Diag.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/Flt_Diag.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Common/Diagnostic/Flt_Diag.c</locationURI>
 		</link>
 		<link>
 			<name>F28335_Drv.c</name>
@@ -141,7 +141,7 @@
 		<link>
 			<name>PI_Reg.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/PI_Reg.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Common/Regulator/PI_Reg.c</locationURI>
 		</link>
 		<link>
 			<name>BSW_Service.c</name>
@@ -151,7 +151,12 @@
 		<link>
 			<name>Sig_Proc.c</name>
 			<type>1</type>
-			<locationURI>PE_ROOT/A03_ControlLib/Sig_Proc.c</locationURI>
+			<locationURI>PE_ROOT/A03_ControlLib/Common/Signal/Sig_Proc.c</locationURI>
+		</link>
+		<link>
+			<name>LPF.c</name>
+			<type>1</type>
+			<locationURI>PE_ROOT/A03_ControlLib/Common/Filter/LPF.c</locationURI>
 		</link>
 		<link>
 			<name>DTP_Com.c</name>

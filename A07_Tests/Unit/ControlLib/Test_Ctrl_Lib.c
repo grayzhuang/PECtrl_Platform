@@ -8,9 +8,10 @@
 
 #include "Test_Intf.h"
 #include "Test_Ctrl_Lib_Internal.h"
-#include "Flt_Diag.h"
-#include "Flt_Diag_Internal.h"
-#include "PI_Reg.h"
+#include "Common/Diagnostic/Flt_Diag.h"
+#include "Common/Diagnostic/Flt_Diag_Internal.h"
+#include "Common/Filter/LPF.h"
+#include "Common/Regulator/PI_Reg.h"
 #include <float.h>
 
 const Struct_Bridge Standard = {3,{0.1f,0.9f}};

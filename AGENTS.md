@@ -16,7 +16,7 @@
 | 层次 | 适用场景 | 写作重点 |
 |---|---|---|
 | L1 简明说明 | 简单判断、位操作、局部换算、测试辅助 | 一句话即可，补足易错的端点、位序、单位或测试判据。见 [Positive_Valid](A00_Products/DTP/Product_Cfg.c)。 |
-| L2 功能契约 | 独立算法、换算服务、可复用控制单元 | 说明算法特征、参数与返回值、有效域、限幅及失败时输出是否可用。见 [PI_Reg_Step](A03_ControlLib/PI_Reg.h) 和 [Cur_Cmd_Gen_Range_Step](A03_ControlLib/Cur_Cmd_Gen.h)。 |
+| L2 功能契约 | 独立算法、换算服务、可复用控制单元 | 说明算法特征、参数与返回值、有效域、限幅及失败时输出是否可用。见 [PI_Reg_Step](A03_ControlLib/Common/Regulator/PI_Reg.h) 和 [Cur_Cmd_Gen_Range_Step](A03_ControlLib/DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h)。 |
 | L3 时序与状态契约 | 调度、状态机、参数发布、中断及硬件交接 | 在 L2 基础上说明触发者、周期或事件、数据有效期、并发写者、候选与提交、保持或复位、许可与撤权边界。见 [Drive_RTE_Step](A05_RTE/Drive_RTE.h) 和 [ePWM_ISR](A01_BSW/Drivers/F28335/F28335_Main.c)。 |
 
 完整函数头按以下顺序组织，段间空一行，只写适用项。

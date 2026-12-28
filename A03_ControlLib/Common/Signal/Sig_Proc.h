@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file Sig_Proc.h
- * @brief 标量范围判定、限幅、斜坡、一阶滤波与角度回绕接口。
+ * @brief 标量范围判定、限幅、斜坡与角度回绕接口。
  */
 
 #ifndef SIG_PROC_H
 #define SIG_PROC_H
 
-#include "Math_Const.h"
+#include "Common/Math/Math_Const.h"
 #include <stdbool.h>
 
 typedef struct { float Low, High; } Struct_Range;
@@ -50,20 +50,6 @@ Struct_Scalar Lim(float X, Struct_Range Range);
  */
 Struct_Scalar Ramp_Step(float Target, Struct_Range Range, float Rise, float Fall, float Period,
                         float *State);
-
-/**
- * @brief 用一阶低通滤波器处理一个新样本。
- *
- * @param[in]      Sample    新输入的标量样本
- * @param[in]      Fil_Coff  新样本权重，大于 0 且不超过 1
- * @param[in,out]  State     滤波历史值及其有效性
- *
- * @return 滤波值及有效标志。
- *
- * @pre 只在收到新样本时调用。
- * @post 历史无效时首点直通，计算失败保留历史。
- */
-Struct_Scalar LPF_Step(float Sample, float Fil_Coff, Struct_Fil *State);
 
 /**
  * @brief 将局部弧度角回绕到一周内，限制输入幅值以避免丢失相位。

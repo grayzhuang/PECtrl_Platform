@@ -5,8 +5,8 @@
  */
 
 #include "Drive_Ctrl_Internal.h"
-#include "DTP_Ctrl_Internal.h"
-#include "PI_Reg_Internal.h"
+#include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
+#include "Common/Regulator/PI_Reg_Internal.h"
 #include <math.h>
 #include <stddef.h>
 

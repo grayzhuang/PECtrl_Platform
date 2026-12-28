@@ -638,6 +638,19 @@ static int Feedback(void)
     C.is_Bus_Off=true;
     DTP_Com_Pack(&C);
     CHECK(!C.Tx.Pending);
+
+    /* 交换 B、C 相后，F0 的第二分量从正根号三变为负根号三。
+     * 两组电流幅值仍为根号十二和根号四十八 A，E1 分别量化为 35 和 69。 */
+    In.is_Pos_Valid=true;
+    for(int Swap=0;Swap<2;++Swap) {
+        C=(Struct_DTP_Com){.is_Scope=true};
+        In.Cur_Phs_Meas=(Struct_Phs){{3,Swap?-3:0,Swap?0:-3,0,6,-6}};
+        for(int i=0;i<100;++i) DTP_Com_Publish(&C,&In,&Out,&State,4025);
+        DTP_Com_Pack(&C);
+        CHECK(C.Tx.Pending==127 && (C.Tx.Data[PE_CAN_E1].MDL>>16)==0x4523UL);
+        CHECK(C.Tx.Data[PE_CAN_F0].MDL==0x40400000UL);
+        CHECK(C.Tx.Data[PE_CAN_F0].MDH==(Swap?0xbfddb3d7UL:0x3fddb3d7UL));
+    }
     Struct_DTP_Flt Bits={.Flt=PE_F_SENSOR};
     for(unsigned i=0;i<6;++i) {
         const uint32_t Expected[]={1024,512,256,65536,32768,16384};

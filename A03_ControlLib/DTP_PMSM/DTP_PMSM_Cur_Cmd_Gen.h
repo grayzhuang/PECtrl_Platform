@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
- * @file Cur_Cmd_Gen.h
+ * @file DTP_PMSM_Cur_Cmd_Gen.h
  * @brief 双三相电机的转矩换算、四轴电流限幅与谐波注入接口。
  */
 
-#ifndef CUR_CMD_GEN_H
-#define CUR_CMD_GEN_H
+#ifndef DTP_PMSM_CUR_CMD_GEN_H
+#define DTP_PMSM_CUR_CMD_GEN_H
 
-#include "DTP_Ctrl.h"
+#include "DTP_PMSM_Ctrl.h"
 
 #define PE_MAX_HARMONICS 4
 typedef struct { int16_t Order; float Amplitude, Theta_Offs; } Struct_Harm;

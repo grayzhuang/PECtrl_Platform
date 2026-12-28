@@ -18,6 +18,8 @@
 | `A07_Tests` | 单元测试、集成测试及共用测试数据 | PC 用例由 CTest 登记，pytest 逐例启动进程，目标链接探针单独构建 |
 | `A09_Tools` | 构建 PC 示例、导出电机快照、编译 C28x 对象并核验 CCS 链接结果 | 独立编译脚本由调用者提供工具路径，原生工程使用 CCS 变量 |
 
+控制库按适用范围归类，目录与构建关系见[文件迁移表](File_Names.md#控制库-a03_controllib)。`Common` 包含数学常量、标量处理、滤波、调节和故障诊断。通用 [LPF_Step](../A03_ControlLib/Common/Filter/LPF.h) 仅在收到新样本时调用，由调用方持有历史。运动反馈仍按本身的位置窗口、首值及两级滤波时序更新。`DTP` 存放双桥调制与拓扑类型。`DTP_PMSM` 存放电流给定、电流调节和同文件的双三相变换。三类源码共同构成 `pe_control`，调制仍使用控制文件提供的桥参数校验。
+
 双三相整机中，每个独立 ISR 服务对应一个 C Caller。[PeDualHarness](../A06_Simulation/Simulink/PeDualHarness.slx) 仅启用 PWM 服务。每次函数调用事件经[仿真入口](../A06_Simulation/Simulink/Sim_PWM_ISR.c)取得峰值电流与过零位置。[虚拟外设](../A06_Simulation/PC/PC_PWM_ISR.c) 构造 ADC 原码与两段 SPI 接收字，与板端共用 [acquire、dispatch 与退出复核](../A00_Products/DTP/F28335/F28335_Target.c)。`PE_VIRTUAL_IO` 仅在 PC 库定义，测试给定和使能沿不能编入 C28x。板端 `F28335_Target_IO_Step` 接收驱动采集的原始帧。[RTE_Path_Step](../A05_RTE/Drive_RTE.c) 在 C 内判定分频任务、执行 ASW 并交接两桥。每个实例只反馈一份跨拍状态。`Diag` 与 `Event` 仅供[观测与回放](DualThreePhase.md#sim-controller)。
 
 产品适配层持有每个实例的采样快照。同步 RTE 调用期间，外部写者不得改动输入或事件上下文。准入成功后，ASW 和请求核对使用同一版本。RTE 分阶段调用按 `Drive_RTE_Begin`、`Drive_Ctrl_Step`、`Drive_RTE_Finish` 的顺序使用同一准备区。电机控制在 `Mtr_Ctrl_Path_Step` 内完成给定、调节和提交，调节器直接消费本拍生成的给定。给定配置和四轴输入只在本次调用中借用，候选与跨拍状态分开保存。各入口的初始化和失败处理见[双三相调用规则](DualThreePhase.md)。
@@ -74,7 +76,7 @@
 单独回放属于明确支持的主机用法。板端按实际入口、来源和绑定审核。即便复用同一份算法，也应分别追踪各调用点可传入的值。固件中的测试专用访问须消失，其他分支是否必要按运行需求和反汇编分析。核对库和调用者实际编译定义、链接对象与同轮日志，区分同名用例中受宏控制的断言。
 
 - [反馈诊断测试入口](../A02_ASW/Drive_Ctrl_Internal.h)和[实现](../A02_ASW/Drive_Ctrl.c)仅在 `#if PE_UNIT_TEST` 下提供 `UT_Drive_Ctrl_Fbk_Step`。`electrical` 用独立状态调用一次诊断核心，同时核对当拍故障和恢复资格。正式路径经 `Drive_Ctrl_Step` 或 RTE 整拍完成诊断与锁存。同一实例不得再用测试入口推进同一帧。
-- [phase_coefficients](../A07_Tests/Unit/ControlLib/Test_DTP_Trans.c) 在四种配置中调用 [Axes_To_Phs_Prepared](../A03_ControlLib/DTP_Ctrl.c)。共模 d 轴取 1 或共模 q 轴取 −1，其余分量清零。两组绕组的 A、U 相分别给出对应角的余弦或正弦。共享首组和独算第二组与 `cosf`、`sinf` 精确比较，第二组共享与独算的绝对误差各不超过 `1e-6f`。旋转系数类型仅在变换源文件内使用。
+- [phase_coefficients](../A07_Tests/Unit/ControlLib/Test_DTP_Trans.c) 在四种配置中调用 [Axes_To_Phs_Prepared](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c)。共模 d 轴取 1 或共模 q 轴取 −1，其余分量清零。两组绕组的 A、U 相分别给出对应角的余弦或正弦。共享首组和独算第二组与 `cosf`、`sinf` 精确比较，第二组共享与独算的绝对误差各不超过 `1e-6f`。旋转系数类型仅在变换源文件内使用。
 - `PE_UNIT_TEST` 仅从 `pe_drive` 向调用方传递。[板端命令测试](../A07_Tests/Integration/ISR/Test_DTP_Com.c) 按实例和事件匹配 `UT_Cmd_Edge`，核对目标值及许可筛选前的启动沿和复位沿。零目标拒绝启动、复位未获授权时也应识别合格上升沿，保持高电平不得再次判沿。
 - 四种测试配置共用正式接口。[current](../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c) 通过 `Cur_Ctrl_By_Ref_Step` 核对四轴限幅前电压、前馈、合成电压、积分候选和限幅掩码，检查失败时原输出保持。[allocation](../A07_Tests/Unit/ControlLib/Test_Cur_Cmd_Gen.c) 通过 `Cur_Cmd_Gen_Range_Step` 分别检查配置本身的非对称限矩和配置内收紧的本拍范围。
 - `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_Cur`。仅供 PC 单线程在本次 `Mtr_Ctrl_Path_Step` 返回后、下次调用前读取。入口登记实例和事件并清除有效位。逆变换成功后一起记录 `Theta_Sample`、`Theta_Center`、两个共享标志和调制前六相电压 `Volt_Phs_Cmd`。只有实例、事件匹配且 `is_Transformed` 为真时才能读取这些数据。测试对同一实例号和事件号重复试算前，将旧记录的实例号置零，防止误读。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
@@ -178,7 +180,7 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 [共用故障诊断](../A02_ASW/Drive_Ctrl.c) 使用 `Cfg.Common_Flt` 的共用阈值。任一路实测电压不高于 25 V 或不低于 60 V，默认当拍确认并禁止两桥。回到开区间内即满足该路电压恢复条件，无额外回差或延时。两路及两个方向分别记录时间和来源，两路都恢复后仍须满足整机复位条件。调制只在计算增益时取 `Cfg.Mod.Dc_Bus_Volt_Min` 与实测值的较大者，默认下限 24 V。换版检查直接使用实测值。电流指令生成不读取母线电压。
 
-[PWM_Mod.c](../A03_ControlLib/PWM_Mod.c) 集中实现分桥调制。[独立入口](../A03_ControlLib/PWM_Mod.h) `PWM_Mod_Step` 校验输入，再由 `PWM_Mod_Staged_Step` 生成占空比窗口，两桥都成功后才写入结果。整机的 [`Cur_Loop_Step`](../A02_ASW/Mtr_Ctrl.c) 将已准备的窗口传给 `PWM_Mod_Prepared_Step`，直接写入本拍候选区。独立电机入口沿用分阶段提交。内部声明见 [DTP_Ctrl_Internal.h](../A03_ControlLib/DTP_Ctrl_Internal.h)。
+[DTP_PWM_Mod.c](../A03_ControlLib/DTP/DTP_PWM_Mod.c) 集中实现分桥调制。[独立入口](../A03_ControlLib/DTP/DTP_PWM_Mod.h) `PWM_Mod_Step` 校验输入，再由 `PWM_Mod_Staged_Step` 生成占空比窗口，两桥都成功后才写入结果。整机的 [`Cur_Loop_Step`](../A02_ASW/Mtr_Ctrl.c) 将已准备的窗口传给 `PWM_Mod_Prepared_Step`，直接写入本拍候选区。独立电机入口沿用分阶段提交。内部声明见 [DTP_PMSM_Ctrl_Internal.h](../A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl_Internal.h)。
 
 `PWM_3Phs_Step` 每桥独立居中、选择分母并求一次倒数。每桥输出各自的电压比例，六路全部成功后一次发布。任一桥发生跨度饱和，`Cur_Ctrl_Commit` 保留整组拍初积分，下一拍继续调节。单相端点修正不触发该保持，非有限计算失败仍撤权。
 
@@ -230,7 +232,7 @@ u[k] &= \min(u_{\max},\max(u_{\min},v[k])) .
 \end{aligned}
 $$
 
-[PI_Reg_Step](../A03_ControlLib/PI_Reg.c) 先输出，再用 $K_i T_s e[k]$ 更新积分。正增量最多用到上限的剩余空间，负增量最多用到下限的剩余空间。饱和后，继续加深饱和的积分方向被冻结，反向积分仍然允许。每个实例保存独立的 `Integral`，首次调用时置零。
+[PI_Reg_Step](../A03_ControlLib/Common/Regulator/PI_Reg.c) 先输出，再用 $K_i T_s e[k]$ 更新积分。正增量最多用到上限的剩余空间，负增量最多用到下限的剩余空间。饱和后，继续加深饱和的积分方向被冻结，反向积分仍然允许。每个实例保存独立的 `Integral`，首次调用时置零。
 
 C Caller 的输入顺序为 `Err`、`Kp`、`Ki_Ts`、`Lower`、`Upper`、`Integral`，均为单精度。`Ki_Ts` 只乘一次采样周期。三个输出依次为 `is_Valid`（uint16）、`Cmd` 和 `Next_Integral`（均为 single）。C 调用方必须传入两个有效且不同的输出地址。参数或数值无效时，返回值为 0，合规的输出地址会收到零。
 
