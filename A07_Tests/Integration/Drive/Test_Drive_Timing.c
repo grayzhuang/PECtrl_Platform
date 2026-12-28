@@ -154,6 +154,10 @@ int Test_Timing(void)
         In_V.Time.Sample_Time[0]-=20;
         In_V.Time.Sample_Time[1]-=(j&1) ? 10 : 20;
         if (j&2) In_V.Time.Center_Time[1]+=10;
+#if PE_INTEGRATION_TEST
+        /* 四次试验共用实例号和事件号，调用前使上一条观察记录失效。 */
+        IT_Cur.Inst=0;
+#endif
         CHECK(Test_Step(&Trial,In_V,&Out)==PE_OK && Out.Gate_Req.is_Valid && !Out.Flt);
         CHECK(Phs_Ang_Step(&Trial.Active,&In_V.Time,Out.Motion,&Ang_A));
         Struct_Axes Expected;
@@ -163,7 +167,7 @@ int Test_Timing(void)
         CHECK(Axes_To_Phs(&Out.Cur_Reg.Volt_Cmd,Ang_A.Theta_Center,&Phs));
 #if PE_INTEGRATION_TEST
         CHECK(IT_Cur.Inst==In_V.Inst && IT_Cur.Evt==In_V.Evt);
-        CHECK(IT_Cur.is_Sampled && IT_Cur.is_Transformed);
+        CHECK(IT_Cur.is_Transformed);
         CHECK(IT_Cur.is_Same_Sample==!(j&1) && IT_Cur.is_Same_Center==!(j&2));
         CHECK(IT_Cur.Theta_Sample==Ang_A.Theta_Sample[0] && IT_Cur.Theta_Center==Ang_A.Theta_Center[0]);
         for (int i=0;i<6;++i) CHECK(NEAR(IT_Cur.Volt_Phs_Cmd.X[i],Phs.X[i]));

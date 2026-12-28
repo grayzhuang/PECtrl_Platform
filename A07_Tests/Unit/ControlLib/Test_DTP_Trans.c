@@ -2,7 +2,6 @@
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
-#if PE_UNIT_TEST
 int Test_Phs_Coefficients(void)
 {
     /* 两台电机，各扫一整周、两个时刻和正反向码差。 */
@@ -17,20 +16,23 @@ int Test_Phs_Coefficients(void)
                 for (int Time=-50; Time<=150; Time+=200) {
                     const float Y=Ang_Wrap(Now*Np)+Delta/(100*1e-6f)*Np*(Time*1e-6f);
                     const float A[2]={Ang_Wrap(Y),Ang_Wrap(Y-PE_PI_DIV_6_F)};
-                    Struct_Rotation Shared[2], Independent[2];
-                    UT_Phs_Trig(A,true,Shared);
-                    UT_Phs_Trig(A,false,Independent);
-                    CHECK(Shared[0].Cos==cosf(A[0]) && Shared[0].Sin==sinf(A[0]));
-                    CHECK(Independent[1].Cos==cosf(A[1]) && Independent[1].Sin==sinf(A[1]));
-                    CHECK(fabsf(Shared[1].Cos-Independent[1].Cos)<=1e-6f);
-                    CHECK(fabsf(Shared[1].Sin-Independent[1].Sin)<=1e-6f);
+                    /* 两组绕组均取单位 d 或负单位 q，A、U 相直接给出余弦或正弦。 */
+                    const Struct_Axes D={{1,0,0,0}}, Neg_Q={{0,-1,0,0}};
+                    Struct_Phs Shared_Cos, Shared_Sin, Independent_Cos, Independent_Sin;
+                    CHECK(Axes_To_Phs_Prepared(&D,A,true,&Shared_Cos));
+                    CHECK(Axes_To_Phs_Prepared(&Neg_Q,A,true,&Shared_Sin));
+                    CHECK(Axes_To_Phs_Prepared(&D,A,false,&Independent_Cos));
+                    CHECK(Axes_To_Phs_Prepared(&Neg_Q,A,false,&Independent_Sin));
+                    CHECK(Shared_Cos.X[0]==cosf(A[0]) && Shared_Sin.X[0]==sinf(A[0]));
+                    CHECK(Independent_Cos.X[3]==cosf(A[1]) && Independent_Sin.X[3]==sinf(A[1]));
+                    CHECK(fabsf(Shared_Cos.X[3]-Independent_Cos.X[3])<=1e-6f);
+                    CHECK(fabsf(Shared_Sin.X[3]-Independent_Sin.X[3])<=1e-6f);
                 }
             }
         }
     }
     return 0;
 }
-#endif
 
 /* 参考相轴直接投影。逆变换另给四轴输入，避免正逆两个错误互相抵消。 */
 static int Test_Internal_Transform(void)

@@ -233,12 +233,6 @@ static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_
     const Struct_Timing *Timing = &In->Time;
     const bool is_Same_Sample = e_Path == PE_PATH_ACTIVE ||
         (e_Path == PE_PATH_FRAME && Timing->Sample_Time[0] == Timing->Sample_Time[1]);
-#if PE_INTEGRATION_TEST
-    IT_Cur.Theta_Sample = Ang.Theta_Sample[0];
-    IT_Cur.Theta_Center = Ang.Theta_Center[0];
-    IT_Cur.is_Same_Sample = is_Same_Sample;
-    IT_Cur.is_Sampled = true;
-#endif
     if (!Phs_To_Axes_Prepared(&In->Cur_Phs_Meas, Ang.Theta_Sample, is_Same_Sample, &Out->Cur_Fbk)) {
         Out->Flt |= PE_F_SENSOR;
     } else if (!is_Boot_Run_Entry && State->is_Fbk_Pre_Valid && !Out->is_Waiting) {
@@ -258,6 +252,9 @@ static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_
                 (e_Path == PE_PATH_FRAME && Timing->Center_Time[0] == Timing->Center_Time[1]);
             if (Axes_To_Phs_Prepared(&Out->Cur_Reg.Volt_Cmd, Ang.Theta_Center, is_Same_Center, &Volt)) {
 #if PE_INTEGRATION_TEST
+                IT_Cur.Theta_Sample = Ang.Theta_Sample[0];
+                IT_Cur.Theta_Center = Ang.Theta_Center[0];
+                IT_Cur.is_Same_Sample = is_Same_Sample;
                 IT_Cur.Volt_Phs_Cmd = Volt;
                 IT_Cur.is_Same_Center = is_Same_Center;
                 IT_Cur.is_Transformed = true;

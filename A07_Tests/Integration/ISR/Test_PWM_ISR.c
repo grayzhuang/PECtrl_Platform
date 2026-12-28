@@ -134,6 +134,10 @@ static int Test_Raw_Startup(void)
             Clean.Out=(Struct_Drive_Out){0};
             Struct_Test_Frame Ref;
             CHECK(PC_PWM_ISR(&Clean,&Test,Sequence,Ref.Out,Ref.Diag,Ref.Evt));
+#if PE_INTEGRATION_TEST
+            /* Clean 与 Dirty 的实例号、事件号相同，禁止沿用 Clean 的记录。 */
+            IT_Cur.Inst=0;
+#endif
             CHECK(PC_PWM_ISR(&Dirty,&Test,Sequence,Frame.Out,Frame.Diag,Frame.Evt));
             CHECK(!memcmp(Ref.Out,Frame.Out,sizeof Frame.Out) && !memcmp(Ref.Diag,Frame.Diag,sizeof Frame.Diag));
             CHECK(!memcmp(Ref.Evt,Frame.Evt,sizeof Frame.Evt));
@@ -142,7 +146,7 @@ static int Test_Raw_Startup(void)
             CHECK(IT_Cur.is_Transformed==Dirty.Out.is_Cur_Ctrl_Called);
             if (IT_Cur.is_Transformed) {
                 Struct_Phs_Ang Ang_A;
-                CHECK(IT_Cur.is_Sampled && IT_Cur.is_Same_Sample && IT_Cur.is_Same_Center);
+                CHECK(IT_Cur.is_Same_Sample && IT_Cur.is_Same_Center);
                 CHECK(Phs_Ang_Step(&Dirty.RTE.Active,&Dirty.In.Time,Dirty.Out.Motion,&Ang_A));
                 CHECK(IT_Cur.Theta_Sample==Ang_A.Theta_Sample[0] && IT_Cur.Theta_Center==Ang_A.Theta_Center[0]);
             }

@@ -8,9 +8,7 @@
 extern const Struct_Bridge Standard;
 extern const Struct_Mtr Nominal_Mtr;
 
-#if PE_UNIT_TEST
 int Test_Phs_Coefficients(void);
-#endif
 int Test_Transform(void);
 int Test_Mod(void);
 int Test_Mod_Div(void);

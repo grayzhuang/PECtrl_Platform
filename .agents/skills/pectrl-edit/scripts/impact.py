@@ -300,16 +300,14 @@ def dispatch_branches(body, file, review):
         review.append(f"{file} 需核对 board_start 和 board_clock_conflict 的 IT 条件、时钟初态和共用启动体")
 
     branch = re.compile(rf'if\(!strcmp\({name},"(\w+)"\)\)return(\w+\(\)(?:\|\|\w+\(\))*);')
-    phase = re.compile(r"#ifPE_UNIT_TEST" + branch.pattern + r"#endif")
 
     def add(match):
         selector, calls = match.groups()
-        if selector in branches or (selector == "phase_coefficients") != (match.re is phase):
-            review.append(f"{file} 选择串 {selector} 重复或 UT 条件不符")
+        if selector in branches:
+            review.append(f"{file} 选择串 {selector} 重复")
         branches[selector] = calls.replace("()", "")
         return ""
 
-    body = phase.sub(add, body)
     body = branch.sub(add, body)
     if body != "return2;":
         review.append(f"{file} 的分派存在未识别语句或缺少未知用例返回 2")
@@ -334,12 +332,17 @@ def test_implementations(cmake, cases, files, bodies, graph, review):
     for program in ("test_drive", "test_control", "test_f28335", "test_com", "pe_tests"):
         if program not in expected:
             review.append(f"dispatch.csv 缺少 {program} 分派预期")
-    for flag, gated in (("PE_UNIT_TEST", ("phase_coefficients",)),
-                        ("PE_INTEGRATION_TEST", ("board_start", "board_clock_conflict"))):
-        blocks = re.findall(rf"if\(\s*{flag}\s*\)(.*?)endif\s*\(", cmake, re.S)
-        for case in gated:
-            if not any(re.search(rf"\bpe_case\(\s*{case}\b", block) for block in blocks):
-                review.append(f"{CMAKE} {case} 未找到 {flag} 条件登记")
+    # 两个板端启动场景依赖 IT 替身。旋转系数通过正式逆变换在四种配置下运行。
+    blocks = re.findall(r"\bif\(\s*PE_INTEGRATION_TEST\s*\)(.*?)endif\s*\(", cmake, re.S)
+    for case in ("board_start", "board_clock_conflict"):
+        if not any(re.search(rf"\bpe_case\(\s*{case}\b", block) for block in blocks):
+            review.append(f"{CMAKE} {case} 未找到 PE_INTEGRATION_TEST 条件登记")
+    depth = 0
+    for item in re.finditer(r"\b(if|endif)\s*\(|\bpe_case\(\s*phase_coefficients\b", cmake, re.I):
+        if item[1]:
+            depth += 1 if item[1].lower() == "if" else -1
+        elif depth:
+            review.append(f"{CMAKE} phase_coefficients 应无条件登记")
     programs = {}
     for item in re.finditer(r"\bpe_test_program\(\s*(\w+)\s+([^)]*)\)", cmake):
         if item[1] in programs:

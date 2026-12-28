@@ -178,7 +178,8 @@ static int Ovrd_Sample(void)
         CHECK(F.T.Out.is_Spd_Ctrl_Called==(k==9));
         CHECK(F.T.RTE.Drive.Ctrl.Spd.Spd_Ramp==(k==9?-300:-600));
 #if PE_UNIT_TEST
-        CHECK(UT_Cmd_Edge.Evt==F.T.In.Evt && !UT_Cmd_Edge.is_Start && !UT_Cmd_Edge.is_Rst);
+        CHECK(UT_Cmd_Edge.Inst==F.T.In.Inst && UT_Cmd_Edge.Evt==F.T.In.Evt);
+        CHECK(!UT_Cmd_Edge.is_Start && !UT_Cmd_Edge.is_Rst);
 #endif
     }
     CHECK(F.T.Com.Last_HB==2 && !F.T.Com.Cmd.is_Ready && !F.T.RTE.PWM.is_Inhibit_Cmd);
@@ -352,6 +353,17 @@ static int Reset(void)
         Candidate(&F,false,false,true,PE_TORQUE,0);
         CHECK(Tick(&F)==PE_OK && F.T.Out.e_Mode==(Authorized?PE_INIT:PE_FAILURE));
         CHECK(F.T.RTE.Drive.First_Cause & PE_F_LINK);
+#if PE_UNIT_TEST
+        /* 同源低到高已产生复位沿，授权只决定状态机能否退出故障。 */
+        CHECK(UT_Cmd_Edge.Inst==F.T.In.Inst && UT_Cmd_Edge.Evt==F.T.In.Evt);
+        CHECK(!UT_Cmd_Edge.is_Start && UT_Cmd_Edge.is_Rst);
+        if (!Authorized) {
+            Candidate(&F,false,false,true,PE_TORQUE,0);
+            CHECK(Tick(&F)==PE_OK && F.T.Out.e_Mode==PE_FAILURE);
+            CHECK(UT_Cmd_Edge.Inst==F.T.In.Inst && UT_Cmd_Edge.Evt==F.T.In.Evt);
+            CHECK(!UT_Cmd_Edge.is_Start && !UT_Cmd_Edge.is_Rst);
+        }
+#endif
         if (Authorized) {
             CHECK(!F.T.RTE.Drive.Drive_Cmd_Edge.Owner);
             Candidate(&F,false,true,false,PE_TORQUE,1);

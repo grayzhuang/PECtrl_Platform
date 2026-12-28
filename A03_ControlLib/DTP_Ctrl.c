@@ -8,6 +8,8 @@
 #error "Requires binary32 float"
 #endif
 
+typedef struct { float Cos, Sin; } Struct_Rotation;
+
 static bool Axes_Finite(const Struct_Axes *Axes)
 {
     return isfinite(Axes->X[PE_MD]) && isfinite(Axes->X[PE_MQ]) &&
@@ -76,13 +78,6 @@ static inline void Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Ro
         Pair[1].Sin = sinf(Theta_Elec[1]);
     }
 }
-
-#if PE_UNIT_TEST
-void UT_Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2])
-{
-    Phs_Trig(Theta_Elec, is_Shared, Pair);
-}
-#endif
 
 bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes)
 {

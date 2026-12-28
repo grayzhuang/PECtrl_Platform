@@ -33,11 +33,11 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
                         Enum_Mtr_Path e_Path);
 
 #if PE_INTEGRATION_TEST
-/* PC 单线程逐拍读取，先匹配实例、事件，再看各阶段有效位。 */
+/* PC 单线程逐拍读取，先匹配实例、事件，逆变换成功后才读取本拍数据。 */
 typedef struct {
     uint32_t Inst, Evt;
     float Theta_Sample, Theta_Center;
-    bool is_Sampled, is_Transformed, is_Same_Sample, is_Same_Center;
+    bool is_Transformed, is_Same_Sample, is_Same_Center;
     Struct_Phs Volt_Phs_Cmd;
 } Struct_Cur_Trace;
 extern Struct_Cur_Trace IT_Cur;

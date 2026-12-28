@@ -92,7 +92,7 @@ cmake --build Build/ut_it --config Release
 python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut_it --pe-profile 11
 ```
 
-按 [测试库和场景索引](A08_Doc/Architecture.md#测试组织)查找分派函数及用例实现。四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。`electrical` 在四种配置下都走正式整拍检查反馈故障，开启单元测试时另用独立实例检查恢复资格。单元配置另加 `phase_coefficients`。`current` 和 `allocation` 在四种配置下都直接验证正式的引用和范围入口。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。
+按 [测试库和场景索引](A08_Doc/Architecture.md#测试组织)查找分派函数及用例实现。四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。`electrical` 在四种配置下都走正式整拍检查反馈故障，开启单元测试时另用独立实例检查恢复资格。`phase_coefficients` 在四种配置中都通过正式逆变换检查两组旋转系数。单元配置还在 `board_commands`、`board_ovrd` 和 `board_reset` 中核对资格判断前的命令沿。`current` 和 `allocation` 在四种配置下都直接验证正式的引用和范围入口。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。
 
 ### PC 工具与分支覆盖
 

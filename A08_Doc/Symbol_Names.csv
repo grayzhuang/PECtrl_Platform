@@ -537,7 +537,6 @@
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,event,Evt
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,sample,Theta_Sample
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,center,Theta_Center
-成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,sampled,is_Sampled
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,transformed,is_Transformed
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,same_sample,is_Same_Sample
 成员,A02_ASW/Drive_Ctrl_Internal.h,PeCurrentTrace,same_center,is_Same_Center
@@ -765,17 +764,13 @@
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,Cur_Phase_Calc,phase,Phs
 函数,A03_ControlLib/DTP_Ctrl_Internal.h,,PWM_Bridge_Check,PWM_Bridge_Valid
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,PWM_Bridge_Check,b,Bridge
-类型,A03_ControlLib/DTP_Ctrl_Internal.h,,PeRotation,Struct_Rotation
-成员,A03_ControlLib/DTP_Ctrl_Internal.h,PeRotation,c,Cos
-成员,A03_ControlLib/DTP_Ctrl_Internal.h,PeRotation,s,Sin
+类型,A03_ControlLib/DTP_Ctrl.c,,PeRotation,Struct_Rotation
+成员,A03_ControlLib/DTP_Ctrl.c,PeRotation,c,Cos
+成员,A03_ControlLib/DTP_Ctrl.c,PeRotation,s,Sin
 函数,A03_ControlLib/DTP_Ctrl_Internal.h,,PeSearch_Bind,Trq_Factor_Zero_Dx_Bind
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,PeSearch_Bind,m,Mtr
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,PeSearch_Bind,s,Cur_Cmd_Cfg
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,PeSearch_Bind,first,Trq_Factor_Zero_Dx
-函数,A03_ControlLib/DTP_Ctrl_Internal.h,,UT_phase_trig,UT_Phs_Trig
-形参,A03_ControlLib/DTP_Ctrl_Internal.h,UT_phase_trig,angle,Theta_Elec
-形参,A03_ControlLib/DTP_Ctrl_Internal.h,UT_phase_trig,shared,is_Shared
-形参,A03_ControlLib/DTP_Ctrl_Internal.h,UT_phase_trig,pair,Pair
 函数,A03_ControlLib/DTP_Ctrl_Internal.h,,pe_command_prepared,Cur_Cmd_Gen_Prepared_Step
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,pe_command_prepared,m,Mtr
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,pe_command_prepared,s,Cur_Cmd_Cfg
@@ -1366,7 +1361,6 @@ S-Function,A06_Simulation/Simulink/Ref_SFun.c,S_FUNCTION_NAME,pe_reference_sfun,
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,Cur_Phs_Step,Center,Theta_Center
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,Search_Bind,First,Trq_Factor_Zero_Dx
 形参,A03_ControlLib/DTP_Ctrl_Internal.h,Search_Bind,Search,Cur_Cmd_Cfg
-形参,A03_ControlLib/DTP_Ctrl_Internal.h,UT_Phs_Trig,Ang,Theta_Elec
 类型,A04_Interface/Drive_IO.h,,Enum_Cmd_Src,Enum_Drive_Cmd_Src
 枚举值,A04_Interface/Drive_IO.h,Enum_Drive_Mode,PE_CALIB,PE_ADC_CALIB
 成员,A04_Interface/Drive_IO.h,Struct_Drive_Cmd,Trq,Trq_Lim

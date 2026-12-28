@@ -4,10 +4,6 @@
 
 #include "Cur_Cmd_Gen.h"
 
-typedef struct { float Cos, Sin; } Struct_Rotation;
-#if PE_UNIT_TEST
-void UT_Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2]);
-#endif
 /* 只借用本次调用的非空对象，候选和输入分离。采样角与作用角已扣相移并归一化。 */
 /* 同刻且绑定 30° 时可传 is_Shared=true，此时仅读基准角 [0]，否则两角均须有效。 */
 bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bool is_Shared, Struct_Axes *Axes);

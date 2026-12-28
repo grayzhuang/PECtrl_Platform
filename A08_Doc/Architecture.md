@@ -74,9 +74,10 @@
 单独回放属于明确支持的主机用法。板端按实际入口、来源和绑定审核。即便复用同一份算法，也应分别追踪各调用点可传入的值。固件中的测试专用访问须消失，其他分支是否必要按运行需求和反汇编分析。核对库和调用者实际编译定义、链接对象与同轮日志，区分同名用例中受宏控制的断言。
 
 - [反馈诊断测试入口](../A02_ASW/Drive_Ctrl_Internal.h)和[实现](../A02_ASW/Drive_Ctrl.c)仅在 `#if PE_UNIT_TEST` 下提供 `UT_Drive_Ctrl_Fbk_Step`。`electrical` 用独立状态调用一次诊断核心，同时核对当拍故障和恢复资格。正式路径经 `Drive_Ctrl_Step` 或 RTE 整拍完成诊断与锁存。同一实例不得再用测试入口推进同一帧。
-- `PE_UNIT_TEST` 在 [DTP_Ctrl.c](../A03_ControlLib/DTP_Ctrl.c) 中编入 `UT_Phs_Trig`，转交给正式计算，供测试直接比较两组旋转系数。
+- [phase_coefficients](../A07_Tests/Unit/ControlLib/Test_DTP_Trans.c) 在四种配置中调用 [Axes_To_Phs_Prepared](../A03_ControlLib/DTP_Ctrl.c)。共模 d 轴取 1 或共模 q 轴取 −1，其余分量清零。两组绕组的 A、U 相分别给出对应角的余弦或正弦。共享首组和独算第二组与 `cosf`、`sinf` 精确比较，第二组共享与独算的绝对误差各不超过 `1e-6f`。旋转系数类型仅在变换源文件内使用。
+- `PE_UNIT_TEST` 仅从 `pe_drive` 向调用方传递。[板端命令测试](../A07_Tests/Integration/ISR/Test_DTP_Com.c) 按实例和事件匹配 `UT_Cmd_Edge`，核对目标值及许可筛选前的启动沿和复位沿。零目标拒绝启动、复位未获授权时也应识别合格上升沿，保持高电平不得再次判沿。
 - 四种测试配置共用正式接口。[current](../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c) 通过 `Cur_Ctrl_By_Ref_Step` 核对四轴限幅前电压、前馈、合成电压、积分候选和限幅掩码，检查失败时原输出保持。[allocation](../A07_Tests/Unit/ControlLib/Test_Cur_Cmd_Gen.c) 通过 `Cur_Cmd_Gen_Range_Step` 分别检查配置本身的非对称限矩和配置内收紧的本拍范围。
-- `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_Cur`。仅供 PC 单线程在本次 `Mtr_Ctrl_Path_Step` 返回后、下次调用前读取。先匹配实例和事件，再按 `is_Sampled` 读取 `Theta_Sample`、`Theta_Center` 和采样共享标志，按 `is_Transformed` 读取作用中心共享标志及六相电压 `Volt_Phs_Cmd`。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
+- `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_Cur`。仅供 PC 单线程在本次 `Mtr_Ctrl_Path_Step` 返回后、下次调用前读取。入口登记实例和事件并清除有效位。逆变换成功后一起记录 `Theta_Sample`、`Theta_Center`、两个共享标志和调制前六相电压 `Volt_Phs_Cmd`。只有实例、事件匹配且 `is_Transformed` 为真时才能读取这些数据。测试对同一实例号和事件号重复试算前，将旧记录的实例号置零，防止误读。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
 - 同一集成开关只在 [test_f28335](../A07_Tests/CMakeLists.txt) 中配合 [PC 寄存器替身](../A07_Tests/Mock/F28335/DSP28x_Project.h) 编译 [F28335_Main.c](../A01_BSW/Drivers/F28335/F28335_Main.c)。`IT_Board_Start` 复用启动体。启动后由 [IT_Board_Valid](../A07_Tests/Integration/BSW/Test_F28335_Drv.c) 通过已登记的向量触发两次中断，并在中断外调用后台函数。正常启动核对计时、事件确认、禁止、请求消费及跳闸锁存。时钟冲突则检查不会启用中断。
 
 [坐标变换测试](../A07_Tests/Unit/ControlLib/Test_DTP_Trans.c)直接给正逆变换独立输入，在后续限幅前按相轴投影核对。[电流调节](../A07_Tests/Unit/ControlLib/Test_Cur_Ctrl.c)与[整机电气测试](../A07_Tests/Integration/Drive/Test_Drive_Elec.c)从已知旧积分核对比例项、前馈、候选值与最终提交。[主机回放](../A07_Tests/Integration/ISR/Test_PWM_ISR.c)通过已有入口验证原码、校正来源和版本。两个[参考模型](../A06_Simulation/Simulink/TestPeReferences.m)另查最初三拍、采样时刻、重启和全波形。

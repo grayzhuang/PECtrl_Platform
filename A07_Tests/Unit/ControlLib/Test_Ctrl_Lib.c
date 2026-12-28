@@ -163,9 +163,7 @@ static int Test_Signal(void)
 
 int Test_Case_Step(const char *Case_Name)
 {
-#if PE_UNIT_TEST
     if (!strcmp(Case_Name, "phase_coefficients")) return Test_Phs_Coefficients();
-#endif
     if (!strcmp(Case_Name, "diagnostic")) return Test_Diag();
     if (!strcmp(Case_Name, "signal")) return Test_Signal();
     if (!strcmp(Case_Name, "transform")) return Test_Transform();

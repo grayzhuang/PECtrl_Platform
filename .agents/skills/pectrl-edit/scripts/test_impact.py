@@ -31,9 +31,15 @@ class ImpactTest(unittest.TestCase):
                           "return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega_Elec, Integral_Old, Out);",
                           "return false;", "Cur_Ctrl_By_Ref_Step")
 
+    def test_phase_unconditional(self):
+        line = 'pe_case(phase_coefficients Unit "ControlLib;Transform" test_control phase_coefficients)'
+        for flag in ("PE_UNIT_TEST", "PE_INTEGRATION_TEST"):
+            with self.subTest(flag=flag):
+                self.check_change(impact.CMAKE, line, f"if({flag})\n    {line}\nendif()", "phase_coefficients")
+
     def test_registration(self):
         for old, new, case in [
-            ("if(PE_UNIT_TEST)", "if(PE_INTEGRATION_TEST)", "phase_coefficients"),
+            ("if(PE_INTEGRATION_TEST)", "if(PE_UNIT_TEST)", "board_start"),
             ("test_drive speed)", "test_drive timing)", "speed"),
             ("test_com commands)", "test_drive commands)", "board_commands"),
             ("Integration/Drive/Test_Drive_Motion.c", "", "speed"),
