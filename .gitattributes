@@ -1,12 +1,45 @@
-* text=auto
-*.c text eol=lf
-*.h text eol=lf
-*.m text eol=lf
-*.md text eol=lf
-*.txt text eol=lf
-*.xml text eol=lf
-*.prj text eol=lf
-*.mdl -text diff merge=binary
-*.slx binary
-*.sldd binary
-*.mlx binary
+# 文本默认使用 LF，包括 TI 链接命令文件 .cmd。Windows 批处理使用 CRLF。
+* text=auto eol=lf
+*.bat text eol=crlf
+
+# 保留 MDL 的原始换行，允许查看差异，冲突时由模型工具合并。
+*.mdl -text !eol diff merge=binary
+
+# MATLAB 和 Simulink
+*.slx binary !eol
+*.sldd binary !eol
+*.mlx binary !eol
+*.mat binary !eol
+*.fig binary !eol
+*.slxp binary !eol
+*.p binary !eol
+*.mexw64 binary !eol
+
+# 图片和文档
+*.png binary !eol
+*.jpg binary !eol
+*.jpeg binary !eol
+*.gif binary !eol
+*.bmp binary !eol
+*.ico binary !eol
+*.tif binary !eol
+*.tiff binary !eol
+*.webp binary !eol
+*.pdf binary !eol
+*.docx binary !eol
+*.xlsx binary !eol
+*.pptx binary !eol
+
+# 压缩文件
+*.zip binary !eol
+*.7z binary !eol
+*.gz binary !eol
+
+# 编译产物和二进制库
+*.lib binary !eol
+*.a binary !eol
+*.obj binary !eol
+*.out binary !eol
+*.bin binary !eol
+*.exe binary !eol
+*.dll binary !eol

@@ -1,0 +1,11 @@
+root = true
+
+[*]
+end_of_line = lf
+
+[*.bat]
+end_of_line = crlf
+
+# 保留模型和二进制文件的原始内容。
+[*.{mdl,slx,sldd,mlx,mat,fig,slxp,p,mexw64,png,jpg,jpeg,gif,bmp,ico,tif,tiff,webp,pdf,docx,xlsx,pptx,zip,7z,gz,lib,a,obj,out,bin,exe,dll}]
+end_of_line = unset
