@@ -101,15 +101,9 @@ bool Cur_Cmd_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In, St
 void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out);
 
-/* 独立反馈诊断。整拍调用 Drive_Ctrl_Step，不重复执行各控制阶段。 */
-bool Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                         const Struct_Drive_In *In, Struct_Drive_Out *Out);
-/* 独立给定使用本拍运动和诊断结果。提交与收尾仅消费同一次计算的结果。 */
-void Mtr_Ctrl_Cmd_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                       const Struct_Drive_In *In, Enum_Gate e_Gate, Struct_Drive_Out *Out);
+/* 仅提交同拍计算的电流候选。 */
 void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out);
-void Mtr_Ctrl_Finish(Struct_Drive_State *State, Enum_Gate e_Gate, Struct_Drive_Out *Out);
 /* 记录分桥首发证据并锁存整拍故障，无故障时同步当前模式。 */
 void Drive_Flt_Finish(Struct_Drive_State *State, const Struct_Drive_In *In, Struct_Drive_Out *Out);
 

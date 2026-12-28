@@ -7,6 +7,12 @@
 typedef struct { float Cos, Sin; } Struct_Rotation;
 #if PE_UNIT_TEST
 void UT_Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2]);
+/* 仅用于核对按值传参与采用配置限矩的旧调用方式。 */
+bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
+                   float Omega_Elec, Struct_Axes Integral_Old, Struct_Cur_Reg *Out);
+bool Cur_Cmd_Gen_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
+                      const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
+                      const Struct_Dq *Direct, Struct_Cur_Point *Out);
 #endif
 /* 只借用本次调用的非空对象，候选和输入分离。采样角与作用角已扣相移并归一化。 */
 /* 同刻且绑定 30° 时可传 is_Shared=true，此时仅读基准角 [0]，否则两角均须有效。 */

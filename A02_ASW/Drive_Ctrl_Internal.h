@@ -7,6 +7,9 @@
 #if PE_UNIT_TEST
 typedef struct { uint32_t Inst, Evt; bool is_Start, is_Rst; } Struct_UT_Cmd_Edge;
 extern Struct_UT_Cmd_Edge UT_Cmd_Edge;
+/* 仅在独立测试实例上推进一次反馈诊断。返回恢复资格，Out->Flt 为合并锁存前的本拍故障。 */
+bool UT_Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
+                            const Struct_Drive_In *In, Struct_Drive_Out *Out);
 #endif
 
 /* 仅限已构建的控制组、非零实例和独占状态区。 */

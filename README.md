@@ -90,7 +90,7 @@ cmake --build Build/ut_it --config Release
 python -B -m pytest -q A07_Tests/Framework/test_cases.py --pe-build Build/ut_it --pe-profile 11
 ```
 
-按 [测试库和场景索引](A08_Doc/Architecture.md#测试组织)查找分派函数及用例实现。四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。单元配置另加 `phase_coefficients`。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。
+按 [测试库和场景索引](A08_Doc/Architecture.md#测试组织)查找分派函数及用例实现。四种配置都能运行 `transform`、`current`、`electrical` 和 `host_inputs`。`electrical` 在四种配置下都走正式整拍检查反馈故障，开启单元测试时另用独立实例检查恢复资格。单元配置另加 `phase_coefficients`，并在 `current`、`allocation` 中核对两个旧入口。仅开启集成测试时不编入这两个入口。集成配置在原有时序和原码启动用例中核对电流环观察值，另加 `board_start`、`board_clock_conflict`。这两个用例只使用 PC 寄存器替身。
 
 ### PC 工具与分支覆盖
 
@@ -182,14 +182,16 @@ legend('给定','反馈')
 
 ## 复用控制库
 
-双三相产品通过构建或受控切版发布参数。调用 ASW 时保持参数及本拍快照只读。整拍回放用 `Drive_Ctrl_Step`，独立电机回放用 `Mtr_Ctrl_Step`。外部四轴输入用控制库 `Cur_Ctrl_By_Ref_Step` 或 `Cur_Ctrl_Step`，调用方自行处理状态提交。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
+**接口迁移**　已删除旧双位命令适配 `Drive_Cmd_Pair_Step`，不再支持旧协议回放。原 `Mtr_Ctrl_Cmd_Step` 与 `Mtr_Ctrl_Finish` 调用方应改用一次 `Mtr_Ctrl_Step`。只计算给定时用 `Cur_Cmd_Step`。原 `Drive_Ctrl_Fbk_Step` 退出公开接口，正式反馈诊断随整拍执行。仅单元测试可通过内部入口 `UT_Drive_Ctrl_Fbk_Step` 直接读取恢复资格。
 
-双三相速度与转矩给定按零直轴换算并限流，电压限制在调节和调制中处理。`Cur_Cmd_Gen_Step` 和 `Cur_Cmd_Gen_Range_Step` 已移除母线电压数组形参。`Struct_Bridge` 移除预留电压，给定配置与结果移除候选表、弱磁与投影选项。故障字位 16 留空，其他位号保持。升级时同步调整初始化、调用和故障解码，重新编译全部使用方。见[双三相接口说明](A08_Doc/DualThreePhase.md)。
+双三相产品通过构建或受控切版发布参数。调用 ASW 时保持参数及本拍快照只读。整拍回放用 `Drive_Ctrl_Step`，独立电机回放用 `Mtr_Ctrl_Step`。外部四轴输入用控制库 `Cur_Ctrl_By_Ref_Step`，调用方自行处理状态提交。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
+
+双三相速度与转矩给定按零直轴换算并限流，电压限制在调节和调制中处理。`Cur_Cmd_Gen_Range_Step` 已移除母线电压数组形参。`Struct_Bridge` 移除预留电压，给定配置与结果移除候选表、弱磁与投影选项。故障字位 16 留空，其他位号保持。升级时同步调整初始化、调用和故障解码，重新编译全部使用方。见[双三相接口说明](A08_Doc/DualThreePhase.md)。
 
 从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c)，仍链接 CMake 目标 `pe_control`。按 [C 符号迁移表](A08_Doc/Symbol_Names.csv)更新函数、类型和成员引用。原 `pe_pi_step` 改为 `PI_Reg_Step`，未保留旧名别名，所有调用方须一起重编。
 
 - 只使用 PI 时，链接 CMake 目标 `pe_control`。每个回路独立保存积分状态。
-- 双三相算法可用 [`Cur_Ctrl_By_Ref_Step`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`Cur_Cmd_Gen_Range_Step`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。原有值传递和固定范围入口仍可用。
+- 双三相算法可用 [`Cur_Ctrl_By_Ref_Step`](A03_ControlLib/DTP_Ctrl.h) 只读传入四轴量，用 [`Cur_Cmd_Gen_Range_Step`](A03_ControlLib/Cur_Cmd_Gen.h) 单独传入本拍转矩范围。旧入口 `Cur_Ctrl_Step` 和 `Cur_Cmd_Gen_Step` 仅供 `PE_UNIT_TEST=1` 的单元测试。正式调用方分别改传 `&Ref`、`&Fbk`、`&Integral_Old`，或在给定配置后增加第三个参数 `Cfg.Trq_Lim`，然后与控制库一起重编。
 - 双三相调制入口 [`PWM_Mod_Step`](A03_ControlLib/PWM_Mod.h) 由 [PWM_Mod.c](A03_ControlLib/PWM_Mod.c) 实现。已有调用者可继续包含 [DTP_Ctrl.h](A03_ControlLib/DTP_Ctrl.h)。手工维护源清单的工程需同时编入 `DTP_Ctrl.c` 和 `PWM_Mod.c`，CMake 仍链接 `pe_control`。
 - 运动反馈入口 [`Motion_Fbk_Step`](A02_ASW/Motion_Fbk.h) 由 [Motion_Fbk.c](A02_ASW/Motion_Fbk.c) 实现。原有调用者可继续包含 [Drive_Ctrl.h](A02_ASW/Drive_Ctrl.h)。手工维护源清单的工程需在 `Mtr_Ctrl.c` 之外编入 `Motion_Fbk.c`。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。手工维护源文件清单时，整机需同时编入 [Drive_RTE.c](A05_RTE/Drive_RTE.c) 和 [Param_Calib.c](A05_RTE/Param_Calib.c)。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。

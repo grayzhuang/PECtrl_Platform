@@ -117,17 +117,19 @@ int Test_Drive_Cmd(void)
     CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt==PE_F_LINK && !Out.Gate_Req.is_Valid);
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
     CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-    const uint16_t Levels[] = {0,0,0,1,3,0,3,3};
+    /* 同源命令失效后，持续高电平不能启动。重新见低后才接受新沿。 */
     for (uint32_t k = 0; k<8; ++k) {
         In = Test_Frame(&RTE,k);
-        CHECK(Drive_Cmd_Pair_Step(Levels[k],0,true,&In.Drive_Cmd)==(k!=3));
+        In.Drive_Cmd.is_Valid = k!=3;
+        In.Drive_Cmd.is_Enb = k==4 || k>=6;
         CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Gate_Req.is_Valid==(k==7));
         if (k==4) CHECK(Out.e_Mode==PE_STANDBY);
     }
-    CHECK(!Drive_Cmd_Pair_Step(3,3,true,&In.Drive_Cmd) && !In.Drive_Cmd.is_Valid);
     In = Test_Frame(&RTE,8);
-    CHECK(!Drive_Cmd_Pair_Step(3,0,false,&In.Drive_Cmd));
+    In.Drive_Cmd.is_Valid = false;
+    In.Drive_Cmd.is_Enb = false;
     CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt==PE_F_LINK);
+    CHECK(!Out.Gate_Req.is_Permit && RTE.PWM.is_Inhibit_Cmd);
     In = Test_Frame(&RTE,9);
     In.Drive_Cmd.is_Enb = false;
     CHECK(Test_Step(&RTE,In,&Out)==PE_OK && Out.Flt);
@@ -136,18 +138,6 @@ int Test_Drive_Cmd(void)
     In.Drive_Cmd.is_Rst = In.is_Rst_Authorized = true;
     In.Sample--;
     CHECK(Test_Step(&RTE,In,&Out)==PE_OK && (Out.Flt & PE_F_FRAME) && (Out.Flt & PE_F_LINK));
-    CHECK(!Drive_Cmd_Pair_Step(0,0,true,NULL));
-    for (int i=0;i<8;++i) {
-        Struct_Drive_Cmd Drive_Cmd=Test_Frame(&RTE,11).Drive_Cmd;
-        if (i==0) Drive_Cmd.is_Valid=false;
-        if (i==2) Drive_Cmd.e_Src=PE_SPEED;
-        if (i==3) Drive_Cmd.e_Src=PE_DIRECT;
-        if (i==4) Drive_Cmd.Target=NAN;
-        if (i==5) Drive_Cmd.Trq_Lim.High=-1;
-        if (i==6) Drive_Cmd.Trq_Lim=(Struct_Range){0,0};
-        CHECK(Drive_Cmd_Pair_Step(i==6?3:0,i==1?1:i==7?3:0,true,&Drive_Cmd)==(i==2 || i==7));
-        CHECK(!Drive_Cmd.is_Enb && Drive_Cmd.is_Rst==(i==7));
-    }
     CHECK(!Test_Drive_Cmd_Edge());
     return 0;
 }

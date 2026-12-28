@@ -1,6 +1,39 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "Test_Drive_Internal.h"
 #include <float.h>
+#if PE_UNIT_TEST
+#include "Drive_Ctrl_Internal.h"
+
+/* 独立实例区分当拍故障与恢复资格，绝不在正式整拍前重复消费同一实例。 */
+static int Test_Fbk_Health(void)
+{
+    Struct_Drive_RTE RTE;
+    const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+    RTE.Drive.e_Mode=PE_STANDBY;
+    Struct_Drive_Out Out={0};
+    for (uint32_t k=0;k<3;++k) {
+        Struct_Drive_In In=Test_Frame(&RTE,k);
+        CHECK(UT_Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out)==(k==2));
+        CHECK(!Out.Flt);
+    }
+    for (int j=0;j<4;++j) {
+        Struct_Drive_State State=RTE.Drive;
+        Struct_Drive_In In=Test_Frame(&RTE,3);
+        if (j==0) In.Cur_Phs_Valid_Mask=55;
+        if (j==1) In.Dc_Bus_Volt_Valid_Mask=1;
+        if (j==2) In.Cur_Phs_Meas.X[2]=Cfg.Sustained;
+        if (j==3) {
+            State.e_Mode=PE_ADC_CALIB;
+            In.is_Offs_OK=false;
+        }
+        CHECK(!UT_Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out));
+        CHECK(Out.Flt==(j==0 ? PE_F_SENSOR : j==1 ? PE_F_BUS : 0));
+        CHECK(!State.Flt_Latched);
+    }
+    return 0;
+}
+#endif
 
 /* C、U 同时达到持续过流阈值，两桥时间不同，确认边沿相差一拍。 */
 static int Test_Phs_Evidence(void)
@@ -13,10 +46,12 @@ static int Test_Phs_Evidence(void)
     In.is_Offs_OK = false;
     In.Cur_Phs_Valid_Mask = 55;
     In.Cur_Phs_Meas.X[2] = Cfg.Instant;
-    CHECK(!Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out) && Out.Flt==PE_F_SENSOR);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
+    CHECK(RTE.Drive.Flt_Latched==PE_F_SENSOR && !Out.Gate_Req.is_Permit);
     CHECK(RTE.Drive.Bad_Phs_Mask==8 && !RTE.Drive.Over_Phs_Mask);
     for (int i=0; i<6; ++i) CHECK(RTE.Drive.Cur_Phs_Flt[i].e_Timer==PE_TIMER_IDLE);
 
+    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     RTE.Drive.e_Mode = PE_STANDBY;
     for (uint32_t k=1; k<=4; ++k) {
         In = Test_Frame(&RTE,k);
@@ -25,7 +60,8 @@ static int Test_Phs_Evidence(void)
         In.Time.Sample_Time[1] = 100*k - (k==3 ? 11 : 10);
         In.Cur_Phs_Meas.X[2] = Cfg.Sustained;
         In.Cur_Phs_Meas.X[3] = -Cfg.Sustained;
-        CHECK(!Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out));
+        CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(!RTE.Drive.Cur_Phs_Flt[2].is_Release_OK && !RTE.Drive.Cur_Phs_Flt[3].is_Release_OK);
         if (k==1) {
             for (int i=0; i<6; ++i) {
                 CHECK(RTE.Drive.Cur_Phs_Flt[i].Start == (i<3 ? 80U : 90U));
@@ -46,7 +82,7 @@ static int Test_Phs_Evidence(void)
             for (uint32_t k=0;k<3;++k) {
                 In=Test_Frame(&RTE,k);
                 In.Cur_Phs_Meas.X[i]=Values[N];
-                Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
+                CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
                 const bool is_Trip=N==5 || (N>=3 && k==2);
                 CHECK(State.Over_Phs_Mask==(is_Trip ? Bit : 0) && State.Cur_Phs_Flt[i].is_Confirm==is_Trip);
                 CHECK(State.Cur_Phs_Flt[i].is_Release_OK==(N==0 && k==2));
@@ -56,7 +92,7 @@ static int Test_Phs_Evidence(void)
         CHECK(Drive_Ctrl_Init(&Missing,1,&RTE.Active)==PE_OK);
         In=Test_Frame(&RTE,0);
         In.Cur_Phs_Valid_Mask^=Bit;
-        CHECK(!Drive_Ctrl_Fbk_Step(&Missing,&RTE.Active,&In,&Out) && Out.Flt==PE_F_SENSOR);
+        CHECK(Drive_Ctrl_Step(&Missing,&RTE.Active,&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
         CHECK(Missing.Bad_Phs_Mask==Bit && !Missing.Cur_Phs_Flt[i].is_Release_OK);
     }
     /* 环绕计时后稳定健康，再经历回差、失效、瞬时动作和恢复。 */
@@ -74,7 +110,7 @@ static int Test_Phs_Evidence(void)
         if (k>=10 && k<13) In.Cur_Phs_Meas.X[3]=-Cfg.Sustained;
         if (k==13) In.Dc_Bus_Volt_Meas[0]=25;
         if (k==14) In.Dc_Bus_Volt_Meas[1]=60;
-        Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
+        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
         for (int i=0;i<10;++i) {
             const bool is_Phs=i<6;
             const int j=is_Phs ? i/3 : (i-6)/2;
@@ -124,6 +160,9 @@ int Test_Elec(void)
 {
     CHECK(!Test_Commit_Paths());
     CHECK(!Test_Phs_Evidence());
+#if PE_UNIT_TEST
+    CHECK(!Test_Fbk_Health());
+#endif
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     CHECK(!Test_Startup(&RTE,&Out,1));
@@ -196,7 +235,8 @@ int Test_Elec(void)
     /* 单独换算不消费母线，整拍电机仍须拒绝错误掩码。另测未就绪运动量。 */
     Unit=RTE.Drive;
     Good.Dc_Bus_Volt_Valid_Mask=7;
-    Mtr_Ctrl_Cmd_Step(&Unit,&RTE.Active,&Good,PE_GATE_PWM,&Generated);
+    Struct_Spd_State Independent=Unit.Ctrl.Spd;
+    CHECK(Cur_Cmd_Step(&RTE.Active,&Good,Generated.Motion,&Independent,&Generated.Cur_Cmd));
     CHECK(!Generated.Flt && Generated.Cur_Cmd.is_Valid && Generated.Cur_Cmd.Evt==Good.Evt);
     Mtr_Ctrl_Step(&Unit,&RTE.Active,&Good,false,0,&Generated);
     CHECK(Generated.Flt==PE_F_BUS && !Generated.Gate_Req.is_Valid && !Generated.Cur_Cmd.is_Valid);

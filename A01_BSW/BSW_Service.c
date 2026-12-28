@@ -3,20 +3,6 @@
 #include <math.h>
 #include <float.h>
 
-bool Drive_Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Drive_Cmd)
-{
-    if (!Drive_Cmd) return false;
-    const bool is_Valid = Drive_Cmd->is_Valid && is_Mapped && (Enb_Mask == 0 || Enb_Mask == 3) &&
-        (Rst_Mask == 0 || Rst_Mask == 3) && !(Enb_Mask && Rst_Mask) &&
-        (Drive_Cmd->e_Src == PE_TORQUE || Drive_Cmd->e_Src == PE_SPEED) &&
-        isfinite(Drive_Cmd->Target) && In_Range(0, Drive_Cmd->Trq_Lim) &&
-        (!Enb_Mask || Drive_Cmd->Trq_Lim.Low != Drive_Cmd->Trq_Lim.High);
-    Drive_Cmd->is_Valid = is_Valid;
-    Drive_Cmd->is_Enb = is_Valid && Enb_Mask == 3;
-    Drive_Cmd->is_Rst = is_Valid && Rst_Mask == 3;
-    return is_Valid;
-}
-
 bool ADC_Convert(uint16_t Code, Struct_ADC ADC_Calib, float *Value)
 {
     if (!Value || !ADC_Calib.Max_Code || Code > ADC_Calib.Max_Code ||

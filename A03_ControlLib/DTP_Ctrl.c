@@ -208,8 +208,10 @@ bool Cur_Ctrl_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, 
     return !Gain->is_Decouple || Axes_Finite(&Out->Volt_Cmd);
 }
 
+#if PE_UNIT_TEST
 bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
                    float Omega_Elec, Struct_Axes Integral_Old, Struct_Cur_Reg *Out)
 {
     return Cur_Ctrl_By_Ref_Step(Mtr, Gain, &Ref, &Fbk, Omega_Elec, &Integral_Old, Out);
 }
+#endif

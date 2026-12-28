@@ -9,7 +9,7 @@
 | 数值算法 | [坐标变换与电流调节](../A03_ControlLib/DTP_Ctrl.h)、[调制](../A03_ControlLib/PWM_Mod.h)、[给定](../A03_ControlLib/Cur_Cmd_Gen.h)、[诊断](../A03_ControlLib/Flt_Diag.h)、[信号](../A03_ControlLib/Sig_Proc.h) | `pe_control` 不访问寄存器。状态、输出和只读输入独立存放。失败时丢弃候选。 |
 | 配置 | [Mtr_Param.c](../A00_Products/DTP/Mtr_Param.c)、[Product_Cfg.c](../A00_Products/DTP/Product_Cfg.c) | `Product_Cfg_Default` 取合成参数，`ASW_Param_Build` 生成离散系数。默认 ID 由 [CFG_MOTOR](../A00_Products/DTP/Product_Cfg.h) 选择。 |
 | 应用 | [Drive_Ctrl.h](../A02_ASW/Drive_Ctrl.h)、[主状态](../A02_ASW/Drive_Ctrl.c)、[运动反馈](../A02_ASW/Motion_Fbk.h)、[控制单元](../A02_ASW/Mtr_Ctrl.c) | 独立回放使用 `Drive_Ctrl_Init` 与 `Drive_Ctrl_Step`。调用者提供新鲜快照与到期标志。`Mtr_Ctrl_Step` 可单独回放电机控制，调用方提供诊断和运动结果。两条路径均在本拍生成并消费四轴给定。 |
-| 接口 | [Drive_IO.h](../A04_Interface/Drive_IO.h)、[换算服务](../A01_BSW/BSW_Service.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。双位命令适配只处理已经解码、来源明确的电平和整机量。 |
+| 接口 | [Drive_IO.h](../A04_Interface/Drive_IO.h)、[换算服务](../A01_BSW/BSW_Service.h) | 输入为物理量。原始 ADC 码只在采集边界换算一次。F28335 上位命令只接收 V1.0 的 `0x010`，与本地 Ovrd 按来源整组选择。旧 `0x000`、`0x001` 不参与控制或回放，也不更新心跳。 |
 | 整机 | [Drive_RTE.h](../A05_RTE/Drive_RTE.h)、[同步交接](../A05_RTE/Drive_RTE.c) | 冷启动用 `Drive_RTE_Init`。独立快照经 `Drive_RTE_Step` 进入，产品调度直接调用内部 `RTE_Path_Step`。每个采样事件仅执行一次控制。 |
 | 仿真 | [虚拟帧](../A06_Simulation/PC/Drive_PC.c)、[回放接口](../A06_Simulation/PC/Drive_Replay.h)、[双三相电路](../A06_Simulation/Simulink/PeDualPlant.slx) | PC 和 Simulink 复用 C99 控制库。固定顶层的 `Controller` 按 PWM 事件调用一个 C Caller，用 Unit Delay 独立保存控制状态。Simscape 求解电气和机械状态。 |
 
@@ -37,6 +37,8 @@ $$
 
 整机命令 `In.Drive_Cmd` 使用 `Owner` 区分命令来源，`e_Src` 表示控制模式。`Drive_Cmd_Edge_Step` 分别识别使能和复位上升沿。外部工程量帧带有序号、时戳和转矩范围 `Trq_Lim`，同源同序号的重复命令不产生新沿。原码控制路径使用本地参数限矩。板端 CAN 按新交付判沿，本地 Ovrd 每拍采样使能与复位电平，保持不重发沿。转矩和机械转速分别保存在 `Trq_Target` 和 `Spd_Target`，只将所选给定交付给 `Drive_Cmd.Target`。两种来源均不生成命令序号。200 ms 只判断上位机心跳断联，`Cmd_Time` 仍用于限时外帧和速度结果。[板端接入和恢复条件](Architecture.md#f28335-command)与主机虚拟命令分开。四轴电流给定见 `Out.Cur_Cmd.Point.Cur`，使用前检查本拍的 `Out.Cur_Cmd.is_Valid`。
 
+独立电机调用用一次 `Mtr_Ctrl_Step` 完成给定、调节与收尾，不再拆分发布和收尾。需要单独测试给定时用 `Cur_Cmd_Step`，该入口不负责电机状态提交。
+
 独立 `Cur_Cmd_Step` 和整拍给定均消费已构建的参数组。外来机器及给定配置交给通用库入口。独立给定在运动尚未就绪或未授权直给时不推进斜坡。运动已就绪但角速度非有限或角度越域时，转矩源先更新斜坡，再停止换算并使本次给定无效。独立调用保留斜坡，独立电机单元在给定被拒绝时清零运行状态。
 
 分阶段调用时，`Drive_RTE_Begin` 单独初始化输出，只有返回 `PE_OK` 才写入独立的 `Prepared`。用它调用 `Drive_Ctrl_Step` 后，在同一事件和窗口中调用一次 `Drive_RTE_Finish`。本拍初始禁止，只有全部条件通过才解除禁止。无故障的重复事件不推进运行状态。单独错窗保持禁止，不清调节器。缺样叠加错窗时，RTE 在返回前锁存故障并复位调节器。
@@ -49,7 +51,14 @@ $$
 
 启动或运行实际使用外来命令时核对转矩区间，与静态范围取交集。速度拍与给定共用交集。有限的内部给定由斜坡、PI 或限幅器在产生处约束。区间收紧当拍即作用于保持值，交集退化到零时输出零转矩。已接收的有限转矩或电流请求超限时，发布限后给定并置 `Point.is_Derated`，保留原有调节资格。无效命令、未授权直给和异常反馈仍按原规则处理。电压反馈用于保护、换版和分桥调制。
 
-给定入口 `Cur_Cmd_Gen_Range_Step` 只读借用 `Struct_Cur_Cmd_Cfg`，本拍转矩交集（N·m）单独传入，必须包含零且位于配置范围内。基础给定、直接电流的转矩估计和谐波注入后的回算共用该交集。`Cur_Cmd_Gen_Step` 使用配置范围。两个入口均在转矩换算前限矩，直给模式忽略转矩目标。参数、区间或所用输入不合格时返回 `false`，不改写输出。`Cur_Ctrl_By_Ref_Step` 只读借用四轴参考、反馈和拍初积分，允许多个只读输入共用同一对象。它与 `Cur_Ctrl_Step` 共用求解过程，四轴全部通过后才交付候选，积分提交仍由电流单元负责。
+给定入口 `Cur_Cmd_Gen_Range_Step` 只读借用 `Struct_Cur_Cmd_Cfg`，本拍转矩交集（N·m）单独传入，必须包含零且位于配置范围内。基础给定、直接电流的转矩估计和谐波注入后的回算共用该交集。需要完整范围时第三个参数传 `Cfg.Trq_Lim`。在转矩换算前限矩，直给模式忽略转矩目标。参数、区间或所用输入不合格时返回 `false`，不改写输出。`Cur_Ctrl_By_Ref_Step` 只读借用四轴参考、反馈和拍初积分，允许多个只读输入共用同一对象。四轴全部通过后才交付候选，积分提交仍由电流单元负责。
+
+旧的 `Cur_Cmd_Gen_Step` 和 `Cur_Ctrl_Step` 已移至[内部头文件](../A03_ControlLib/DTP_Ctrl_Internal.h)的单元测试区。正式调用示例中，`Cfg` 为有效配置，`Ref`、`Fbk`、`Integral_Old` 为只读四轴对象。仅在各自返回成功时使用输出。
+
+```c
+bool cmd_ok = Cur_Cmd_Gen_Range_Step(&Mtr, &Cfg, Cfg.Trq_Lim, Bridge, Omega_Elec, Theta_Elec, Trq, NULL, &Point);
+bool reg_ok = Cur_Ctrl_By_Ref_Step(&Mtr, &Gain, &Ref, &Fbk, Omega_Elec, &Integral_Old, &Reg);
+```
 
 <a id="motion-feedback"></a>
 
@@ -136,7 +145,7 @@ $$
 | 调用者 | 谁提供反馈、何时调用 | 对应用例 |
 |---|---|---|
 | [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L104) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
-| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L315) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
+| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L300) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
 
 <a id="pwm-counts"></a>
 

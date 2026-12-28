@@ -503,6 +503,17 @@ static int Codec(void)
     CHECK(Tick(&F)==PE_OK && F.T.In.Drive_Cmd.Target==-32768 && !C->is_Scope);
     Receive(&F,0x7fffff01UL,601);
     CHECK(Tick(&F)==PE_OK && F.T.In.Drive_Cmd.Target==327.67f);
+    /* 已持有有效命令时只改帧 ID。载荷可解码且心跳变化，拒收不得续时或覆盖原目标。 */
+    for (uint32_t ID=0;ID<2;++ID) {
+        const uint16_t Index=C->Rx.Write&1U;
+        Queue(&F,0xfc18000cUL,F.Raw.IRQ_Time+1U);
+        C->Rx.Slot[Index].ID=ID<<18;
+        DTP_Com_Rx_Step(C);
+        CHECK(!C->Cmd.is_Ready && C->Rejected==6U+ID);
+        CHECK(Tick(&F)==PE_OK && C->Last_HB==255 && C->Last_us==601 && !C->is_Scope);
+        CHECK(F.T.In.Drive_Cmd.is_Enb && F.T.In.Drive_Cmd.e_Src==PE_TORQUE);
+        CHECK(F.T.In.Drive_Cmd.Target==327.67f && F.T.In.Drive_Cmd.Time==601);
+    }
     return 0;
 }
 

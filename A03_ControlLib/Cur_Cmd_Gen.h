@@ -30,12 +30,9 @@ bool Cur_Cmd_Cfg_Valid(const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg);
 float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur);
 /* Direct 非空时调用方已授权共模 d、q (A)，先限直轴，再按剩余峰值和限矩限交轴。
  * 否则先限总转矩（N·m），再换算并限流。有限请求越界时返回有效给定并置 is_Derated。
- * 各组输入和输出不重叠。电角速度 rad/s，电角 rad。失败时不得使用旧结果。 */
-bool Cur_Cmd_Gen_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
-                      const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
-                      const Struct_Dq *Direct, Struct_Cur_Point *Out);
-/* 本拍转矩交集 Trq_Lim（N·m）须含零且不超出 Cur_Cmd_Cfg->Trq_Lim。
- * 给定配置在调用期间只读，不保存引用。其余约定同 Cur_Cmd_Gen_Step。 */
+ * 各组输入和输出不重叠。电角速度 rad/s，电角 rad。失败时不得使用旧结果。
+ * 本拍转矩交集 Trq_Lim（N·m）须含零且不超出 Cur_Cmd_Cfg->Trq_Lim。
+ * 给定配置在调用期间只读，不保存引用。取完整范围时传入 Cur_Cmd_Cfg->Trq_Lim。 */
 bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, Struct_Range Trq_Lim,
                             const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
                             const Struct_Dq *Direct, Struct_Cur_Point *Out);

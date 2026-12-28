@@ -19,7 +19,7 @@ int Test_Cur(void)
     Struct_Cur_Gain Gain = {{{2,2,2,2}},{{0.2f,0.2f,0.2f,0.2f}},{{-5,5},{-5,5},{-5,5},{-5,5}},false};
     Struct_Cur_Reg Reg;
     Fbk = (Struct_Axes){{0,0,0,0.5f}};
-    CHECK(Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,0,Zero,&Reg));
+    CHECK(Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Fbk,0,&Zero,&Reg));
     CHECK(Reg.Volt_Cmd.X[3]==-1 && NEAR(Reg.Integral_Cand.X[3],-0.1));
     Struct_Dq Dq[2];
     CHECK(iTransCmdm(&Reg.Volt_Cmd,Dq) && Dq[0].Qx==1 && Dq[1].Qx==-1);
@@ -34,19 +34,23 @@ int Test_Cur(void)
         CHECK(NEAR(Cand.Volt_PI_Pre_Sat.X[j],Volt_PI_Pre_Sat[j]) && NEAR(Cand.Integral_Cand.X[j],Integral_Cand[j]));
         CHECK(NEAR(Cand.Volt_Ff.X[j],Ref[j]) && NEAR(Cand.Volt_Cmd.X[j],Volt_Cmd[j]));
     }
-    CHECK(Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,100,Zero,&Reg));
     CHECK(Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Fbk,100,&Zero,&Cand));
+#if PE_UNIT_TEST
+    CHECK(Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,100,Zero,&Reg));
     CHECK(Cand.PI_Lim_Mask==Reg.PI_Lim_Mask);
     for (int i=0; i<PE_AXES; ++i) {
         CHECK(Cand.Volt_PI_Pre_Sat.X[i]==Reg.Volt_PI_Pre_Sat.X[i] && Cand.Integral_Cand.X[i]==Reg.Integral_Cand.X[i]);
         CHECK(Cand.Volt_Cmd.X[i]==Reg.Volt_Cmd.X[i]);
         CHECK(Cand.Volt_Ff.X[i]==Reg.Volt_Ff.X[i]);
     }
+#endif
     CHECK(!Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,NULL,0,&Zero,&Cand));
     /* 最后一轴失败，前面三轴的候选也不得交付。 */
     Cand.Integral_Cand = (Struct_Axes){{1,2,3,4}};
     Gain.Kp.X[3] = NAN;
+#if PE_UNIT_TEST
     CHECK(!Cur_Ctrl_Step(&Nominal_Mtr,&Gain,Zero,Fbk,0,Zero,&Reg));
+#endif
     CHECK(!Cur_Ctrl_By_Ref_Step(&Nominal_Mtr,&Gain,&Zero,&Fbk,0,&Zero,&Cand));
     for (int i=0; i<PE_AXES; ++i) CHECK(Cand.Integral_Cand.X[i]==i+1);
     /* 先区分静态域错误，再让合法增益在前三轴完成后才溢出。 */

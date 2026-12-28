@@ -80,10 +80,16 @@ static int Test_Mtr_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
     for (int j=0;j<2;++j) {
         Struct_Drive_State Unit=RTE->Drive;
         Struct_Drive_In In=Test_Frame(RTE,4);
-        In.Dc_Bus_Volt_Valid_Mask=1;
-        Out=(Struct_Drive_Out){.Flt=j ? 0 : PE_F_BUS,.is_Waiting=j!=0};
-        Mtr_Ctrl_Cmd_Step(&Unit,Param_P,&In,PE_GATE_PWM,&Out);
-        CHECK(Out.Flt==(j ? 0 : PE_F_BUS) && !Out.Cur_Cmd.is_Valid);
+        /* 用本拍故障或尚未到期的首个速度拍阻止发布。 */
+        Unit.Ctrl.is_Cur_Cmd_Published=false;
+        if (j) {
+            Unit.e_Src=In.Drive_Cmd.e_Src=PE_SPEED;
+            Unit.Ctrl.Spd=(Struct_Spd_State){0};
+        } else In.Dc_Bus_Volt_Valid_Mask=1;
+        Out=(Struct_Drive_Out){.Motion=Motion};
+        Mtr_Ctrl_Step(&Unit,Param_P,&In,false,0,&Out);
+        CHECK(Out.Flt==(j ? 0 : PE_F_BUS) && Out.is_Waiting==(j!=0));
+        CHECK(!Out.Cur_Cmd.is_Valid && !Unit.Ctrl.is_Cur_Cmd_Published && !Out.Gate_Req.is_Permit);
     }
     return 0;
 }
@@ -147,45 +153,42 @@ int Test_Dynamic_Lim(void)
     Ramp_Cfg.Trq_Rate=10000;
     Struct_Drive_Param Ramp;
     CHECK(ASW_Param_Build(&Ramp_Cfg,RTE.Active.Ver,&Ramp));
-    /* 独立分段调用仍由 Finish 处理速度保持和发布资格。 */
-    Struct_Drive_State Staged=RTE.Drive;
     Struct_Drive_In Req=Test_Frame(&RTE,4);
+    Struct_Drive_State Running=RTE.Drive;
+    Running.Ctrl.Spd.Trq_Ramp=0;
+    Running.Ctrl.is_Cur_Cmd_Published=false;
     Struct_Drive_Out Ready={.Motion=Motion};
-    Mtr_Ctrl_Cmd_Step(&Staged,&Ramp,&Req,PE_GATE_PWM,&Ready);
-    Mtr_Ctrl_Finish(&Staged,PE_GATE_PWM,&Ready);
-    CHECK(Ready.Cur_Cmd.is_Valid && Staged.Ctrl.is_Cur_Cmd_Published && Staged.Ctrl.Spd.Trq_Ramp==1);
-    Struct_Drive_Out Off={0};
-    Mtr_Ctrl_Finish(&Staged,PE_GATE_OFF,&Off);
-    CHECK(!Off.Cur_Cmd.is_Valid && !Staged.Ctrl.is_Cur_Cmd_Published && !Staged.Ctrl.Spd.Trq_Ramp);
+    Mtr_Ctrl_Step(&Running,&Ramp,&Req,false,0,&Ready);
+    CHECK(Ready.Cur_Cmd.is_Valid && Running.Ctrl.is_Cur_Cmd_Published && Running.Ctrl.Spd.Trq_Ramp==1);
+    CHECK(Running.Ctrl.Cur.is_Fbk_Pre_Valid && Running.Ctrl.Cur.Integral.X[PE_MQ]!=0);
     Req.Drive_Cmd.Target=2;
     Struct_Drive_In Next=Req;
     ++Next.Evt;
     Next.Now+=100;
-    for (int j=0;j<2;++j) {
+    /* 复用同一非零前态，分别检查关断、角速度非法和角度越界。 */
+    for (int j=0;j<3;++j) {
+        Struct_Drive_State Unit=Running;
         Struct_Motion Bad=Motion;
-        if (j) Bad.Theta_Elec=nextafterf(128*PE_TAU_F,INFINITY);
-        else Bad.Omega_Elec=NAN;
+        if (j==0) Unit.e_Mode=PE_STANDBY;
+        if (j==1) Bad.Omega_Elec=NAN;
+        if (j==2) Bad.Theta_Elec=nextafterf(128*PE_TAU_F,INFINITY);
+        Struct_Drive_Out Out_Y={.Motion=Bad};
+        Mtr_Ctrl_Step(&Unit,&Ramp,&Next,false,0,&Out_Y);
+        CHECK(!Out_Y.Flt && !Out_Y.Gate_Req.is_Permit && !Out_Y.is_Cur_Ctrl_Called && !Out_Y.Cur_Cmd.is_Valid);
+        CHECK(!Unit.Ctrl.is_Cur_Cmd_Published && !Unit.Ctrl.Spd.Trq_Ramp && !Unit.Ctrl.Cur.is_Fbk_Pre_Valid);
+        CHECK(!Unit.Ctrl.Cur.Integral.X[PE_MQ]);
+        if (!j) continue;
         Struct_Spd_State Spd_Sp={0};
         CHECK(!Cur_Cmd_Step(&Ramp,&Req,Bad,&Spd_Sp,&Given) && !Given.is_Valid);
         CHECK(Spd_Sp.Trq_Ramp==1);
         CHECK(Cur_Cmd_Step(&Ramp,&Next,Motion,&Spd_Sp,&Given) && Spd_Sp.Trq_Ramp==2);
-        Struct_Drive_State Unit=RTE.Drive;
-        Struct_Drive_Out Out_Y={.Motion=Bad};
-        Mtr_Ctrl_Cmd_Step(&Unit,&Ramp,&Next,PE_GATE_PWM,&Out_Y);
-        CHECK(!Out_Y.Flt && !Out_Y.Cur_Cmd.is_Valid && Unit.Ctrl.Spd.Trq_Ramp==1);
-        Mtr_Ctrl_Finish(&Unit,PE_GATE_PWM,&Out_Y);
-        CHECK(Unit.Ctrl.Spd.Trq_Ramp==0);
-        Unit=RTE.Drive;
-        Out_Y=(Struct_Drive_Out){.Motion=Bad};
-        Mtr_Ctrl_Step(&Unit,&Ramp,&Next,false,0,&Out_Y);
-        CHECK(!Out_Y.Flt && !Out_Y.Gate_Req.is_Permit && !Out_Y.is_Cur_Ctrl_Called && Unit.Ctrl.Spd.Trq_Ramp==0);
         /* 独立速度拍仍接收外部旧速度和目标。已配置限幅不能掩盖无穷输入。 */
         Unit=RTE.Drive;
         Struct_Drive_In In_V=Next;
         Unit.e_Src=In_V.Drive_Cmd.e_Src=PE_SPEED;
-        if (j) In_V.Drive_Cmd.Target=INFINITY;
+        if (j==2) In_V.Drive_Cmd.Target=INFINITY;
         Out_Y=(Struct_Drive_Out){.Motion=Motion};
-        Mtr_Ctrl_Step(&Unit,&Ramp,&In_V,true,j ? 0 : INFINITY,&Out_Y);
+        Mtr_Ctrl_Step(&Unit,&Ramp,&In_V,true,j==2 ? 0 : INFINITY,&Out_Y);
         CHECK(Out_Y.is_Spd_Ctrl_Called && !Out_Y.Flt && !Out_Y.Cur_Cmd.is_Valid && !Unit.Ctrl.Spd.is_Valid);
         Spd_Sp=(Struct_Spd_State){0};
         Bad.is_Spd_Ready=false;

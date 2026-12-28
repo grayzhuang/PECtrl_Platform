@@ -440,9 +440,15 @@ int Test_ADC_Concurrent(void)
     CHECK(!Out.Gate_Req.is_Valid && Target.RTE.PWM.is_Inhibit_Cmd);
 
     /* 可信电流恢复到安全值，但 BSW 尚未给出 U 的窗口恢复证据。 */
+    /* 数值取健康快照，身份和时标从已经消费的故障拍继续，不能重用故障拍样本。 */
     Struct_Drive_In Good=Start.In;
+    Good.Evt=Target.In.Evt;
+    Good.Sample=Target.In.Sample;
+    Good.Now=Target.In.Now;
+    Good.Time=Target.In.Time;
     for (int k=0;k<4;++k) {
         ++Good.Evt; ++Good.Sample;
+        Good.Now+=100;
         Good.ADC.Evt=Good.Evt;
         Good.ADC.Sample=Good.Sample;
         Good.Time.Sample_Time[0]+=100;
@@ -451,7 +457,9 @@ int Test_ADC_Concurrent(void)
         Good.ADC.Time=Good.Time.Sample_Time[0];
         Good.ADC.Recovery_Mask=k ? 255U : 247U;
         Out=(Struct_Drive_Out){0};
-        Drive_Ctrl_Fbk_Step(&Target.RTE.Drive,&Target.RTE.Active,&Good,&Out);
+        CHECK(Drive_Ctrl_Step(&Target.RTE.Drive,&Target.RTE.Active,&Good,false,&Out)==PE_OK);
+        CHECK(!Out.Gate_Req.is_Permit && Out.e_Mode==PE_FAILURE);
+        CHECK(Target.RTE.Drive.ADC_Sample==Good.Sample && Target.RTE.Drive.Motion.Time==Good.Time.Pos_Time);
         CHECK(Target.RTE.Drive.Cur_Phs_Flt[3].is_Release_OK==(k==3));
         CHECK(Target.RTE.Drive.Flt_Latched==(PE_F_PHASE|PE_F_SENSOR));
     }
@@ -503,7 +511,8 @@ int Test_ADC_Concurrent(void)
         if (k==1) In.Time.Sample_Time[1]++;
         if (k==2) In.ADC.Reason=PE_ADC_REFERENCE;
         Out=(Struct_Drive_Out){0};
-        CHECK(!Drive_Ctrl_Fbk_Step(&Copy,&Start.RTE.Active,&In,&Out));
+        CHECK(Drive_Ctrl_Step(&Copy,&Start.RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(!Out.Gate_Req.is_Permit && Copy.Flt_Latched==Out.Flt);
         CHECK(Out.Flt&PE_F_SENSOR);
         if (k<2) CHECK((Out.Flt&PE_F_FRAME) && Copy.ADC_Sample==Start.RTE.Drive.ADC_Sample);
         else CHECK(Out.Flt&PE_F_BUS);

@@ -95,7 +95,8 @@ static int Test_Fbk_Edges(void)
         if (j==4) In.Cur_Phs_Valid_Mask=127;
         if (j==5) In.Cur_Phs_Meas.X[3]=INFINITY;
         if (j==6) In.Theta_Mech=0.099f;
-        Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out);
+        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(!Out.Gate_Req.is_Permit && State.Flt_Latched==Cause[j]);
         CHECK(Out.Flt==Cause[j]);
         if (j==5) CHECK(State.Bad_Phs_Mask==8);
         if (j==6) CHECK(State.Motion.Spd_Prot>3000 && Out.Motion.Spd<10);

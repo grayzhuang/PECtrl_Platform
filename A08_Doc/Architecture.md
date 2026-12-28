@@ -73,7 +73,9 @@
 
 单独回放属于明确支持的主机用法。板端按实际入口、来源和绑定审核。即便复用同一份算法，也应分别追踪各调用点可传入的值。固件中的测试专用访问须消失，其他分支是否必要按运行需求和反汇编分析。核对库和调用者实际编译定义、链接对象与同轮日志，区分同名用例中受宏控制的断言。
 
+- [反馈诊断测试入口](../A02_ASW/Drive_Ctrl_Internal.h)和[实现](../A02_ASW/Drive_Ctrl.c)仅在 `#if PE_UNIT_TEST` 下提供 `UT_Drive_Ctrl_Fbk_Step`。`electrical` 用独立状态调用一次诊断核心，同时核对当拍故障和恢复资格。正式路径经 `Drive_Ctrl_Step` 或 RTE 整拍完成诊断与锁存。同一实例不得再用测试入口推进同一帧。
 - `PE_UNIT_TEST` 在 [DTP_Ctrl.c](../A03_ControlLib/DTP_Ctrl.c) 中编入 `UT_Phs_Trig`，转交给正式计算，供测试直接比较两组旋转系数。
+- [内部头文件](../A03_ControlLib/DTP_Ctrl_Internal.h)仅在 `#if PE_UNIT_TEST` 下声明 `Cur_Ctrl_Step` 和 `Cur_Cmd_Gen_Step`。[电流调节](../A03_ControlLib/DTP_Ctrl.c)和[给定](../A03_ControlLib/Cur_Cmd_Gen.c)在同一条件下编入实现。`current` 对照按值和引用传参，`allocation` 验证采用配置限矩及空配置拒绝。四种构建都直接测试正式的引用和范围入口。两项旧符号没有 `UT_` 前缀，检查正式库与固件时需要按全名核对。
 - `PE_INTEGRATION_TEST` 在 [Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中编入 `IT_Cur`。仅供 PC 单线程在本次 `Mtr_Ctrl_Path_Step` 返回后、下次调用前读取。先匹配实例和事件，再按 `is_Sampled` 读取 `Theta_Sample`、`Theta_Center` 和采样共享标志，按 `is_Transformed` 读取作用中心共享标志及六相电压 `Volt_Phs_Cmd`。未进入电机控制的拒收帧或重复帧不得取用前一次记录。
 - 同一集成开关只在 [test_f28335](../A07_Tests/CMakeLists.txt) 中配合 [PC 寄存器替身](../A07_Tests/Mock/F28335/DSP28x_Project.h) 编译 [F28335_Main.c](../A01_BSW/Drivers/F28335/F28335_Main.c)。`IT_Board_Start` 复用启动体。启动后由 [IT_Board_Valid](../A07_Tests/Integration/BSW/Test_F28335_Drv.c) 通过已登记的向量触发两次中断，并在中断外调用后台函数。正常启动核对计时、事件确认、禁止、请求消费及跳闸锁存。时钟冲突则检查不会启用中断。
 
@@ -179,7 +181,7 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 `PWM_3Phs_Step` 每桥独立居中、选择分母并求一次倒数。每桥输出各自的电压比例，六路全部成功后一次发布。任一桥发生跨度饱和，`Cur_Ctrl_Commit` 保留整组拍初积分，下一拍继续调节。单相端点修正不触发该保持，非有限计算失败仍撤权。
 
-目标适配层把最终 TBPRD 和驱动端点要求传给 RTE 初始化。BSW 按桥计算[可用计数范围](DualThreePhase.md#pwm-counts)，RTE 与 1 至 TBPRD−1 取交集。调制在产生 Duty 时完成浮点域约束。`Cur_Ctrl_Commit` 对已完成电流调节的本拍请求交付调制占空比，自举转 Run 首拍及正常首令等待期按[接管条件](../A02_ASW/Mtr_Ctrl.c#L390)交付六相 50%。RTE 在无故障时消费 `is_Permit` 与六路可用掩码，BSW 直接取整并夹到已绑定的两桥整数范围。外部请求用 `PWM_Cmp_Step` 单独核对请求、数值和配置。
+目标适配层把最终 TBPRD 和驱动端点要求传给 RTE 初始化。BSW 按桥计算[可用计数范围](DualThreePhase.md#pwm-counts)，RTE 与 1 至 TBPRD−1 取交集。调制在产生 Duty 时完成浮点域约束。`Cur_Ctrl_Commit` 对已完成电流调节的本拍请求交付调制占空比，自举转 Run 首拍及正常首令等待期按[接管条件](../A02_ASW/Mtr_Ctrl.c#L375)交付六相 50%。RTE 在无故障时消费 `is_Permit` 与六路可用掩码，BSW 直接取整并夹到已绑定的两桥整数范围。外部请求用 `PWM_Cmp_Step` 单独核对请求、数值和配置。
 
 `Struct_Window_State` 描述时钟域、目标装载编号、通道配置 `PWM_Available_Mask` 和既有故障。调用方需按当前头文件重编。ISR 要求 `PE_OK` 且本拍无故障，按 `!RTE.PWM.is_Inhibit_Cmd` 选择普通写入，按 `PE_GATE_BOOT` 选择自举。普通 PWM 量化保证比较值非零，正常 OFF 清零 CMPA，异常中止不补写。驱动在写入第一相前确认六相比较值均小于各自的实时 TBPRD。每相写前读取异步跳闸状态，发现锁存即停止后续写入。出口负责撤权和 F01 记录，保留跳闸相、桥号及本拍计算请求。ASW 锁存、RTE 提前拒收时的故障和出口跳闸共用[故障入口](../A02_ASW/Drive_Ctrl.c)，首次进入故障态就在当拍[复位调节器](DualThreePhase.md)。上数、下数都可写，本周期计算，下一零点装载。方向、零点标志、影子满标志均不参与软件许可。六次访问、内部命令和仿真门极都无法证明外设实际装载。
 

@@ -291,21 +291,6 @@ static bool Cur_Cmd_Publish(Struct_Drive_State *State, const Struct_Drive_Param 
     return true;
 }
 
-void Mtr_Ctrl_Cmd_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                       const Struct_Drive_In *In, Enum_Gate e_Gate, Struct_Drive_Out *Out)
-{
-    (void)Cur_Cmd_Publish(State, Param, In, e_Gate, Out, NULL, PE_PATH_UNIT);
-}
-
-void Mtr_Ctrl_Finish(Struct_Drive_State *State, Enum_Gate e_Gate, Struct_Drive_Out *Out)
-{
-    if (e_Gate != PE_GATE_PWM || Out->Flt || (!Out->is_Waiting && !Out->Cur_Cmd.is_Valid)) {
-        State->Ctrl.Spd = Stopped.Spd;
-        State->Ctrl.is_Cur_Cmd_Published = false;
-        Out->Cur_Cmd.is_Valid = false;
-    }
-}
-
 void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out)
 {

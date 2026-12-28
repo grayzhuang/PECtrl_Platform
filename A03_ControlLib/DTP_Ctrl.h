@@ -34,10 +34,7 @@ bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2]);
 bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes);
 bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs *Phs);
 bool Cur_Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega_Elec, Struct_Axes *Out);
-bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
-                   float Omega_Elec, Struct_Axes Integral_Old, Struct_Cur_Reg *Out);
-/* 引用版与值传递版共用同一求解过程。四轴输入在本次调用内只读，
- * 允许相互重用，均不得与 Out 重叠。全部通过后写入整组候选。 */
+/* 四轴输入在本次调用内只读，允许相互重用，均不得与 Out 重叠。全部通过后写入整组候选。 */
 bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
                           const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out);

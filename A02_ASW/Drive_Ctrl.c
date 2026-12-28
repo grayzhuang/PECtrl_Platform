@@ -352,13 +352,15 @@ Enum_Status Drive_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param 
     return Drive_Ctrl_Active_Step(State, Param, In, is_Spd_Due, Out, PE_PATH_UNIT);
 }
 
-bool Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
-                         const Struct_Drive_In *In, Struct_Drive_Out *Out)
+#if PE_UNIT_TEST
+bool UT_Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
+                            const Struct_Drive_In *In, Struct_Drive_Out *Out)
 {
     bool is_Healthy = true;
     Out->Flt = Drive_Fbk_Diag_Step(State, Param, In, &Out->Motion, &is_Healthy, PE_PATH_UNIT);
     return is_Healthy;
 }
+#endif
 
 void Drive_Flt_Finish(Struct_Drive_State *State, const Struct_Drive_In *In, Struct_Drive_Out *Out)
 {
