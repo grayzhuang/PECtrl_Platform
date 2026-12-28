@@ -267,6 +267,10 @@ $ccs = './.agents/skills/ccs-debug/scripts/ccs.ps1'
 
 标准输出为 JSON。工程或会话返回 `[]` 表示查询成功、当前无条目。调用失败时脚本向标准错误输出原因并以非零状态退出。`-Verbose` 可显示安装位置的识别方式、代理进程号和耗时。默认超时 15 秒，可用 `-TimeoutSec` 调整。超时后 IDE 可能仍在执行已收到的操作，重试前先核对状态。
 
+在已获准观测的暂停内核上，用 [observe.ps1](.agents/skills/pectrl-hw-debug/SKILL.md#已授权的在线观测) 的 `-Field` 指定多个标量，或用 `-AllFields` 读取完整清单。已加载匹配符号时，可[核实原实例并显式附加](.agents/skills/ccs-debug/references/jtag.md#保留现有调试会话)，用 [`-Mode named`](.agents/skills/pectrl-hw-debug/SKILL.md#直接按名读取静态变量) 通过 TI Scripting 直接按名读取。需要核对 F28335 原始存储字时，用 [`-Mode layout` 和 `-Mode memory`](.agents/skills/pectrl-hw-debug/SKILL.md#合并读取静态变量) 从指定的 `.out` 离线解析地址、合并 L6 RAM 区间再解码。`memory` 默认复用 [`debug batch`](.agents/skills/ccs-debug/references/jtag.md#复用调试代理)，也支持显式附加。
+
+需要边读边决定下一组字段时，在同一 PowerShell 会话中用 [`open`、`-Client` 和 `close` 复用 TI Scripting 客户端](.agents/skills/pectrl-hw-debug/SKILL.md#复用-ti-scripting-客户端)。每次调用独立返回结果，最后在 `finally` 中关闭客户端。若只需按同一清单重复读取并一次取回所有结果，可直接用 `-Repeat`。
+
 ### 换电脑或使用多个 CCS 版本
 
 安装位置的优先级为 `-CcsRoot`、环境变量 `CCS_ROOT`、Skill 的 `local/config.json`，最后从运行中的 CCS 和 Windows 安装记录自动匹配。脚本默认访问本 Skill 所在的项目根目录，与终端所在目录无关。可用 `-Workspace` 为本次调用指定其他已打开的工作区。
@@ -308,9 +312,11 @@ $ccs = './.agents/skills/ccs-debug/scripts/ccs.ps1'
 
 用 [`$pectrl-mbd-debug`](.agents/skills/pectrl-mbd-debug/SKILL.md) 只读检查已有仿真记录、用相同输入做 PC 回放、复现双三相单工况或运行 `TestPeDrive()` 完整回归。可按 `EVENT` 查看首个差异及相邻拍的四轴 PI、虚拟采集与 PWM 许可。整个过程无需连接目标板。
 
-用 [`$pectrl-hw-debug`](.agents/skills/pectrl-hw-debug/SKILL.md) 离线分析板端记录，检查校零、旋变和跳闸证据，并按共同触发点对齐示波器波形。只有获准在线观测时，才通过 `ccs-debug` 核对现有会话、内核和指定变量。当前 F28335 RAM 示例和离线链接探针均禁止下载到设备。
+用 [`$pectrl-hw-debug`](.agents/skills/pectrl-hw-debug/SKILL.md) 规划板端调试，离线分析校零、旋变和跳闸记录，按共同触发点对齐示波器波形。获准在线观测时，先核实固件和符号，再通过现有 CCS 会话读取指定变量。当前 F28335 RAM 示例和离线链接探针均禁止下载到设备。
 
 [项目级 ccs-debug Skill](.agents/skills/ccs-debug/SKILL.md) 让 Codex 根据任务调用同一套 CLI。可直接说“查看当前 CCS 工程和活动调试会话”，也可用 `$ccs-debug` 显式指定。无需在 Codex 的用户级或项目级配置中注册 CCS 服务。加载 Skill 本身不会启动代理。
+
+排查 XDS100v3、查看 CCS 窗口日志或按授权只连接 C28xx 时，见 [Project-less Debug 与 JTAG 排障](.agents/skills/ccs-debug/references/jtag.md)。启动会话后还要核对内核状态。免复位连接需分别核对调试器选项与 GEL 回调。
 
 ## 许可证
 

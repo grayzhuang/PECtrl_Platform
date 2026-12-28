@@ -6,16 +6,18 @@
 
 [trace.py](../scripts/trace.py) 读取单次采集的 UTF-8 逗号分隔文件，允许 BOM。表头不区分大小写。同一字段只能出现一次。至少有一个事件或时间字段和一列诊断量。整数支持十进制与 `0x`，布尔量支持 `0/1` 和 `true/false`。其他列保留在原文件中，不参与自动解码。多个测量文件分别分析。
 
+下表采用当前 C 变量名。脚本保留旧版导出列名供历史 CSV 使用。在线观测按对应固件的大小写和作用域选择符号。分次查询的标量不能直接拼成一行。
+
 | 标准列 | 接受的原始变量名或含义 |
 |---|---|
-| `event`、`sample` | `target.input.event`、`target.input.sample`。事件、有效采样和文件行号分别记录。 |
-| `time_us` | `raw.irq_us` 或 `irq_us`。外部记录换算到微秒时保留测量点定义。 |
-| `nominal_us` | `target.input.now_us`。名义控制时基，不用于证明中断耗时或外部波形对齐。 |
-| `faults`、`trip_phases` | `target.output.faults`、`target.trip_phases`。按[故障定义](../../../../A04_Interface/Drive_IO.h)和板端相序解释。 |
-| `zero_count`、`zero_pending`、`zero_ready`、`zero_reason`、`zero_bad` | `target.zero.count`、`pending`、`ready`、`reason`、`bad_channels`，原变量均带 `target.zero.` 前缀。 |
-| `rdc_flags`、`spi_errors` | `target.rdc.fault`、`target.spi_errors`。旋变芯片低八位与板端诊断高位分别解释。 |
-| `adc_ready`、`adc_misses`、`reentries` | `raw.adc_ready`、`target.adc_misses`、`target.reentries`。后两项是累计计数。 |
-| `request`、`inhibited` | `target.output.request.valid`、`target.rte.pwm.inhibited`。请求有效和内部禁止是两种证据。 |
+| `event`、`sample` | `Target.In.Evt`、`Target.In.Sample`。事件、采样号和文件行号分别记录。 |
+| `time_us` | `Raw.IRQ_Time` 或 `irq_us`。入口计时值，单位 μs。外部记录保留测量点定义。 |
+| `nominal_us` | `Target.In.Now`。首拍定基后按名义周期推进，不用于证明中断耗时或对齐外部波形。 |
+| `faults`、`trip_phases` | `Target.Out.Flt`、`Target.Trip_Phs_Mask`。按[故障定义](../../../../A04_Interface/Drive_IO.h)解码。相掩码累计入口和出口跳闸，不能直接归因于本拍出口。 |
+| `zero_count`、`zero_pending`、`zero_ready`、`zero_reason`、`zero_bad` | `Target.Zero` 下的 `Cnt`、`is_Pending`、`is_Ready`、`Reason`、`Bad_Ch_Mask`。 |
+| `rdc_flags`、`spi_errors` | `Target.RDC.Flt`、`Target.SPI_Err`。旋变芯片低八位与板端诊断高位分别解释。 |
+| `adc_ready`、`adc_misses`、`reentries` | `Raw.is_ADC_Ready`、`Target.ADC_Misses`、`Target.Reentries`。后两项是累计计数。 |
+| `request`、`inhibited` | `Target.Out.Gate_Req.is_Valid`、`Target.RTE.PWM.is_Inhibit_Cmd`。请求有效、输出许可和禁止命令分开判断，禁止回读另查 `Target.In.is_PWM_Inhibited`。 |
 | `raw_io`、`offsets_used`、`enable`、`trip_exit`、`load_id` | 已解码的辅助列。有 `raw_io=0` 时跳过原始采集就绪检查，校零标为 `not_applicable`。 |
 
 `--source` 默认为 `unknown`。实际板卡用 `board`，构造数据用 `synthetic`，仿真用 `simulation`。标签只记录声明的来源，不能认证固件。在本检出的 `Build/Simulink` 下，未声明来源的文件归为仿真。板端原始日志应从采集原件读取。二进制、CAN、串口和示波器专用格式需按当次通道配置或协议解码后再使用。不要用模型内置的 ADC 顺序或给定值补造实测帧。

@@ -40,7 +40,16 @@ bits = {
     "trip_phases": {1 << i: label for i, label in enumerate(("A", "B", "C", "U", "V", "W"))},
 }
 
+# CSV 表头忽略大小写。保留历史导出列，在线读取按 C 标识符精确匹配。
 aliases = {
+    "target.in.evt": "event", "target.in.sample": "sample",
+    "target.in.now": "nominal_us", "raw.irq_time": "time_us",
+    "target.out.flt": "faults", "target.rdc.flt": "rdc_flags",
+    "target.zero.cnt": "zero_count", "target.zero.is_ready": "zero_ready",
+    "target.zero.is_pending": "zero_pending", "target.zero.bad_ch_mask": "zero_bad",
+    "target.trip_phs_mask": "trip_phases", "target.spi_err": "spi_errors",
+    "target.rte.pwm.is_inhibit_cmd": "inhibited", "target.out.gate_req.is_valid": "request",
+    "raw.is_adc_ready": "adc_ready",
     "target.input.event": "event", "target.input.sample": "sample",
     "target.input.now_us": "nominal_us", "raw.irq_us": "time_us", "irq_us": "time_us",
     "target.output.faults": "faults", "target.rdc.fault": "rdc_flags",

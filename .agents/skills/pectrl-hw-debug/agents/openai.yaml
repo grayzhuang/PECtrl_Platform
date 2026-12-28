@@ -1,6 +1,6 @@
 interface:
   display_name: "PECtrl 实机调试"
-  short_description: "分析板端故障和校零记录，对齐独立波形，按授权核对 CCS 会话并只读观测"
+  short_description: "规划 F28335 分阶段调试，分析板端记录与波形，按授权只读观测"
   default_prompt: "使用 $pectrl-hw-debug 分析已有板端记录，定位首个可见异常，区分软件证据与仍需实测的项目，不连接设备。"
 
 policy:

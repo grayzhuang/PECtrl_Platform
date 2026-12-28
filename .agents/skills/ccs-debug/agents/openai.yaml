@@ -1,6 +1,6 @@
 interface:
   display_name: "CCS 工程与调试"
-  short_description: "按需访问 CCS 工程、调试会话、TI 串口与 SysConfig"
+  short_description: "访问 CCS 工程、会话和日志，排查 JTAG 连接，使用 TI 串口与 SysConfig"
   default_prompt: "使用 $ccs-debug 查询当前 CCS 工作区的工程列表与活动调试会话。"
 
 policy:

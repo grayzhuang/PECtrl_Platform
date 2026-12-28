@@ -1,6 +1,6 @@
 ---
 name: ccs-debug
-description: 在 PECtrl_Platform 中需要访问 TI Code Composer Studio（CCS、CCStudio IDE）时，按需调用项目 CLI。适用于查询工程和编译器、构建 CCS 工程、查看 C2000 调试会话、断点、变量、寄存器和内存，以及访问 TI 串口或 SysConfig（.syscfg）。纯代码讨论、PC 测试和不依赖 IDE 的离线编译无需调用。
+description: 在 PECtrl_Platform 中访问 TI Code Composer Studio（CCS）。用于查询或构建工程，排查 XDS100v3 与 JTAG 连接，按授权用 Project-less Debug 连接 C28xx，核对会话、日志、断点、变量、寄存器和内存，或访问 TI 串口和 SysConfig。纯离线编译与 PC 测试无需调用。
 ---
 
 # CCS 按需调试
@@ -14,8 +14,17 @@ description: 在 PECtrl_Platform 中需要访问 TI Code Composer Studio（CCS�
 |---|---|---|
 | 查看 CCS 工程、配置或编译器，导入或构建工程 | `./.agents/skills/ccs-debug/scripts/ccs.ps1 project list` | `getProjectDescriptors`、`getCompilers`、`buildProject` |
 | 查询调试会话、内核、断点、变量和寄存器 | `./.agents/skills/ccs-debug/scripts/ccs.ps1 debug sessions` | `listCores`、`getBreakpoints`、`getVariables`、`readRegister` |
+| 读取 F28335 项目变量 | [按场景选择变量读取方式](../pectrl-hw-debug/SKILL.md#选择变量读取方式) | 分散标量优先 TI Scripting `named`，核对存储字用 `memory`，指定帧用 MCP `read` |
+| 运行中观测 F28335 静态变量 | [核对 Polite 实时访问](references/jtag.md#确认-polite-实时访问)和[运行中只读](../pectrl-hw-debug/SKILL.md#运行中只读变量) | `polite` 只查设置和状态，`running` 要求 CPU 已在运行，均不改变运行状态 |
+| 多次独立查询同一暂停内核，每次立即交付结果 | [复用 TI Scripting 客户端](../pectrl-hw-debug/SKILL.md#复用-ti-scripting-客户端) | 在同一 PowerShell 会话中一次附加，逐次传 `-Client`，最后关闭客户端 |
+| 读取连续缓冲区或批量查询栈帧、目标信息 | [按地址读取连续内存](references/jtag.md#按地址读取连续内存)或[复用调试代理](references/jtag.md#复用调试代理) | 已暂停内核上按区间回读 RAM，混合查询用 MCP `debug batch` |
 | 查看 TI 串口或处理串口收发 | `./.agents/skills/ccs-debug/scripts/ccs.ps1 serial list` | `listSerialPorts`、`readFromSerial`、`writeToSerial` |
 | 查找工作区 .syscfg 文件，检查模块和配置 | `./.agents/skills/ccs-debug/scripts/ccs.ps1 sysconfig list` | `openFile`、`listModules`、`getErrorsAndWarnings` |
+
+## 连接和排障
+
+- 复用现有会话。MCP 按 `debug sessions` → `listCores` → `getTargetState` 核对工作区、内核和运行状态。用 TI Scripting 或遇到 MCP 内核查询溢出时，按[保留现有调试会话](references/jtag.md#保留现有调试会话)核实实例及当前运行状态。读日志、遇到超时、锁屏或需要重新连接时，查[实机连接和 JTAG 排障](references/jtag.md)。
+- 只连接 F28335 时用目标配置启动 Project-less Debug。连接前分别核对自动连接、暂停、复位和 GEL 回调。已连接就保留现场。确认内核状态后，板端信号和故障交给 [pectrl-hw-debug](../pectrl-hw-debug/SKILL.md)。
 
 ## 调用与核对
 

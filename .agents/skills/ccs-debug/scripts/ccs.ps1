@@ -2,7 +2,7 @@
 #requires -Version 7.2
 <#
 .SYNOPSIS
-按需启动一个 TI CCS MCP 代理，完成一次查询或调用后退出。
+按需启动一个 TI CCS MCP 代理，完成单次调用或一批只读调试请求后退出。
 .PARAMETER CcsRoot
 CCS 安装根目录或其中的 ccs 子目录。默认使用 CCS_ROOT、本机配置或自动发现。
 .PARAMETER Workspace
@@ -22,7 +22,7 @@ param(
     [ValidateSet('project','debug','serial','sysconfig')]
     [string]$Role,
     [Parameter(Mandatory, Position=1)]
-    [ValidateSet('list','sessions','tools','call')]
+    [ValidateSet('list','sessions','tools','call','batch')]
     [string]$Action,
     [Parameter(Position=2)][string]$Tool,
     [string]$Json = '{}',
@@ -44,6 +44,7 @@ function Send-CcsMessage($message) {
 }
 
 function Invoke-CcsRequest($method, $params) {
+    if ($timer.ElapsedMilliseconds -ge $TimeoutSec * 1000) { throw [TimeoutException]::new() }
     $id = ++$script:requestId
     Send-CcsMessage @{ jsonrpc='2.0'; id=$id; method=$method; params=$params }
     while ($true) {
@@ -63,6 +64,109 @@ function Invoke-CcsRequest($method, $params) {
     }
 }
 
+function Invoke-CcsTool($name, $data) {
+    $result = Invoke-CcsRequest 'tools/call' @{ name=$name; arguments=$data }
+    if ($result.isError) { throw "$name 失败 $($result.content.text -join ' ')" }
+    if ($null -ne $result.structuredContent) { return ,$result.structuredContent }
+    if ($result.content.Count -eq 1 -and $result.content[0].type -eq 'text') {
+        $value = $result.content[0].text
+        if ($value -match '^\s*[\[{]') { return ,(ConvertFrom-Json -InputObject $value -AsHashtable -NoEnumerate) }
+        return $value
+    }
+    return $result
+}
+
+function Test-CcsIndex($value) {
+    return ($value -is [long] -or $value -is [int]) -and $value -ge 0 -and $value -le [int]::MaxValue
+}
+
+function Get-CcsReadPlan($batch) {
+    if ($batch.sessionId -isnot [string] -or [string]::IsNullOrWhiteSpace($batch.sessionId) -or
+        !(Test-CcsIndex $batch.coreId) -or $batch.requests -isnot [array] -or !$batch.requests.Count) {
+        throw 'batch 需要 sessionId、整数 coreId 和非空 requests 数组。'
+    }
+    if (!$batch.Contains('repeat')) { $batch.repeat = 1 }
+    if (!(Test-CcsIndex $batch.repeat) -or !$batch.repeat) { throw 'repeat 必须是正整数。' }
+    # 先检查整批。请求不能覆盖身份，不能向 evaluate 透传赋值、函数调用或指针运算。
+    foreach ($item in $batch.requests) {
+        if ($item -isnot [Collections.IDictionary] -or $item.name -isnot [string]) { throw '请求缺少工具名。' }
+        $data = @{sessionId=$batch.sessionId; coreId=$batch.coreId}
+        switch -CaseSensitive ($item.name) {
+            'evaluate' {
+                if ($item.expression -isnot [string] -or $item.expression -cnotmatch '\A[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\z' -or
+                    !(Test-CcsIndex $item.frameId)) { throw 'evaluate 仅接受变量成员路径及整数 frameId。' }
+                $data.expression = $item.expression
+                $data.frameId = $item.frameId
+            }
+            'readMemory' {
+                if ($item.location -isnot [string] -or $item.location -notmatch '\A0x[0-9a-f]{1,8}(?:@data)?\z' -or
+                    !(Test-CcsIndex $item.numberOfBytes) -or $item.numberOfBytes -lt 1 -or $item.numberOfBytes -gt 1024 -or
+                    $item.type -isnot [string] -or $item.type -cnotin '8','16','32','64','float','double') {
+                    throw 'readMemory 需要十六进制数据地址、无 u 后缀的 type 字符串和 1 到 1024 的 numberOfBytes。'
+                }
+                $data.location = $item.location
+                $data.type = $item.type
+                $data.numberOfBytes = $item.numberOfBytes
+                if ($item.Contains('format')) {
+                    if ($item.format -isnot [string] -or $item.format -cnotin 'TISTYLEHEX','CSTYLEHEX','SIGNEDINT','UNSIGNEDINT','TISTYLEBINARY','CSTYLEBINARY','REAL','SCIENTIFIC','CHARACTER','PACKEDCHAR','OCTAL') { throw '未知的 readMemory 格式。' }
+                    $data.format = $item.format
+                }
+            }
+            default {
+                if ($item.name -cnotin 'getTargetState','getTargetInfo','getStackFrames','getProfileClockCount') {
+                    throw "batch 不支持 $($item.name)。"
+                }
+            }
+        }
+        foreach ($key in $item.Keys) {
+            if ($key -cne 'name' -and ($key -in 'sessionId','coreId' -or !$data.Contains($key))) {
+                throw "请求不接受字段 $key。"
+            }
+        }
+        [pscustomobject]@{ Name=$item.name; Data=$data }
+    }
+}
+
+function Assert-CcsHalted($identity) {
+    $state = Invoke-CcsTool 'getTargetState' $identity
+    if ($state -isnot [Collections.IDictionary] -or
+        ![object]::Equals($state.suspended,$true) -or ![object]::Equals($state.disconnected,$false) -or
+        ![object]::Equals($state.disconnecting,$false)) { throw '未确认同一内核已连接且暂停，本批结果无效。' }
+}
+
+function Invoke-CcsReadBatch {
+    $startup = $timer.Elapsed.TotalMilliseconds
+    $identity = @{sessionId=$arguments.sessionId; coreId=$arguments.coreId}
+    Assert-CcsHalted $identity
+    $rounds = for ($i = 0; $i -lt $arguments.repeat; ++$i) {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $values = @(foreach ($request in $plan) {
+            $value = Invoke-CcsTool $request.Name $request.Data
+            if ($null -eq $value) { throw "$($request.Name) 未返回结果。" }
+            if ($request.Name -eq 'evaluate' -and
+                (![object]::Equals($value.success,$true) -or $null -eq $value.value)) {
+                throw "未读到 $($request.Data.expression)，请核对符号和帧。$($value.message)"
+            }
+            if ($request.Name -eq 'readMemory') {
+                # CCS 可在调用成功时返回部分数据。按目标地址步长核对整段，避免把短读计入吞吐量。
+                $item = $request.Data
+                $address = [Convert]::ToInt64($item.location.Split('@')[0],16)
+                if ($value['values'] -isnot [array] -or $value.indexedErrors.Count -or
+                    $null -eq $value.resolvedAddress -or $address -ne $value.resolvedAddress -or
+                    ($item.location -match '@data$' -and $value.resolvedPage -ne 'DATA') -or
+                    !(Test-CcsIndex $value.addressInc) -or $value.addressInc * $value['values'].Count -ne $item.numberOfBytes) {
+                    throw "readMemory $($item.location) 的地址、步长、长度或逐项错误检查失败。"
+                }
+            }
+            ,$value
+        })
+        [ordered]@{ elapsedMs=$clock.Elapsed.TotalMilliseconds; values=$values }
+    }
+    Assert-CcsHalted $identity
+    [ordered]@{ sessionId=$arguments.sessionId; coreId=$arguments.coreId; startupMs=$startup
+                totalMs=$timer.Elapsed.TotalMilliseconds; rounds=@($rounds) }
+}
+
 function Invoke-CcsAction {
     $hello = Invoke-CcsRequest 'initialize' @{
         protocolVersion='2025-06-18'; capabilities=@{}; clientInfo=@{ name='pectrl-ccs-cli'; version='1.0.0' }
@@ -74,23 +178,16 @@ function Invoke-CcsAction {
         $names = do {
             $result = Invoke-CcsRequest 'tools/list' $page
             foreach ($item in $result.tools) {
-                if ($Tool -and $item.name -ceq $Tool) { return $item }
-                $item.name
+                if (-not $Tool) { $item.name }
+                elseif ($item.name -ceq $Tool) { return $item }
             }
             $page.cursor = $result.nextCursor
         } while ($page.cursor)
         if ($Tool) { throw "当前 $Role 服务未提供 $Tool。" }
         return ,@($names)
     }
-    $result = Invoke-CcsRequest 'tools/call' @{ name=$Tool; arguments=$arguments }
-    if ($result.isError) { throw "$Tool 失败 $($result.content.text -join ' ')" }
-    if ($null -ne $result.structuredContent) { return $result.structuredContent }
-    if ($result.content.Count -eq 1 -and $result.content[0].type -eq 'text') {
-        $value = $result.content[0].text
-        if ($value -match '^\s*[\[{]') { return ,(ConvertFrom-Json -InputObject $value -AsHashtable -NoEnumerate) }
-        return $value
-    }
-    return $result
+    if ($Action -eq 'batch') { return Invoke-CcsReadBatch }
+    Invoke-CcsTool $Tool $arguments
 }
 
 try {
@@ -102,6 +199,13 @@ try {
     if ($Action -eq 'tools' -and $PSBoundParameters.ContainsKey('Json')) { throw 'tools 不接受 -Json。' }
     $arguments = ConvertFrom-Json -InputObject $Json -AsHashtable -NoEnumerate
     if ($arguments -isnot [Collections.IDictionary]) { throw '-Json 必须是 JSON 对象。' }
+    if ($Action -eq 'batch') {
+        if ($Role -ne 'debug' -or $Tool) { throw '批量读取使用 debug batch -Json。' }
+        foreach ($key in $arguments.Keys) {
+            if ($key -cnotin 'sessionId','coreId','requests','repeat') { throw "batch 不接受字段 $key。" }
+        }
+        $plan = @(Get-CcsReadPlan $arguments)
+    }
 
     $installation = & "$PSScriptRoot/init.ps1" -CheckOnly -CcsRoot $CcsRoot -Workspace $Workspace
     if ($Role -notin $installation.Roles) {
