@@ -34,7 +34,7 @@ function folder = TestPeDrive()
                 out = sim(in);
                 key = sprintf('bus_%s_raw%d_order%d',mode{1},raw,j);
                 [err,D,E] = checkReplay(bin,1,fullfile(folder,key),out,p);
-                assert(all(E.BUS_VALID==3 & E.BUS_LATCHED==0 & E.FAULTS==0));
+                assert(all(E.BUS_VOLTAGE_VALID_MASK==3 & E.BUS_LATCHED==0 & E.FAULTS==0));
                 if raw
                     codes = 5+round(1365*p.Dc_Bus_Volt_Set.'/99.920457);
                     assert(all(double([E.ADC6 E.ADC9])==codes,'all'));
@@ -281,13 +281,13 @@ function runRaw(name,bin,folder)
             assert(E.ZERO_COUNT(2201)==1000 && ~any(E.ZERO_READY(1:2200)) && all(E.ZERO_READY(2201:end)));
             assert(~any(E.OFFSETS_USED(1:2201)) && E.OFFSETS_USED(2202)==1 && ~any(E.ZERO_REASON));
             assert(E.MODE(2201)==3 && E.MODE(2202)==4 && E.MODE(2203)==5);
-            assert(~any(E.ENABLE(1:2202)) && all(E.ENABLE(2203:end)));
+            assert(~any(E.DRIVE_ENABLE(1:2202)) && all(E.DRIVE_ENABLE(2203:end)));
             assert(~any(E.FAULTS(1:2204)) && max(abs(D{2202,{'ADC_I_A','ADC_I_B','ADC_I_C',...
                 'ADC_I_U','ADC_I_V','ADC_I_W','ADC_I_DC1','ADC_I_DC2'}}))<1e-4);
         end
         if n==1
             assert(~any(E.FAULTS) && all(y(2204:end,7)==1));
-            assert(~any(E.MOD_LIMITING) && all(E.PHASE_VALID==63 & E.IDC_VALID==3 & E.BUS_VALID==3));
+            assert(~any(E.MOD_LIMIT_MASK) && all(E.PHASE_CURRENT_VALID_MASK==63 & E.IDC_VALID_MASK==3 & E.BUS_VOLTAGE_VALID_MASK==3));
             assert(any(diff(E.RDC_WORD)~=0) && all(E.POSITION_VALID==1) && ~any(E.RDC_FLAGS));
             pwm = out.pwm;
             phase = out.phase;
@@ -317,11 +317,11 @@ function runRaw(name,bin,folder)
                 case 'rdcFaultAt'
                     assert(E.RDC_FAULT(row)==64 && E.RDC_FLAGS(row)==64 && bitget(E.FAULTS(row),9));
                 case 'badZeroAt'
-                    assert(bitget(E.ZERO_REASON(row),3) && E.ZERO_BAD(row)==1 && ~any(E.ZERO_READY));
+                    assert(bitget(E.ZERO_REASON(row),3) && E.ZERO_BAD_CH_MASK(row)==1 && ~any(E.ZERO_READY));
                     assert(E.ZERO_COUNT(row)==19 && bitget(E.FAULTS(row),13));
                 case 'exitTripAt'
                     assert(E.ZERO_COUNT(row)==1000 && bitget(E.ZERO_REASON(row),6) && ~any(E.ZERO_READY));
-                    assert(E.TRIP_EXIT(row)==1 && bitget(E.FAULTS(row),1));
+                    assert(E.EXIT_TRIP_PHASE_MASK(row)==1 && bitget(E.FAULTS(row),1));
             end
             save([file '.mat'],'p','u','y','D','E','shaft','err');
         end
@@ -393,7 +393,7 @@ function checkRawSensors(u,y,D,E,p)
     code = mod(round(u(:,7)*4096/(2*pi)),4096);
     ok = E.POSITION_VALID==1;
     assert(isequal(double(E.RDC_WORD(ok)),mod(code(ok)+4025,4096)*16));
-    assert(max(abs(double(D.RDC_ANGLE(ok))-code(ok)*(2*pi/4096)))<1e-6);
+    assert(max(abs(double(D.THETA_MECH(ok))-code(ok)*(2*pi/4096)))<1e-6);
     compare = double(E{:,{'CMP_A','CMP_B','CMP_C','CMP_U','CMP_V','CMP_W'}});
     assert(isequal(compare/7500,y(:,1:6)));
 end
@@ -420,11 +420,11 @@ function runSpeed(name,bin,folder)
     % 默认速率每个速度拍最多改变 10 r/min，首拍直接取上次已提交的反馈。
     first = double(D.SPEED_NOW(9));
     assert(abs(double(D.SPEED_RAMP(10))-(first+max(-10,min(10,p.target-first)))) < 1e-5);
-    assert(~any(E.SPEED_VALID(1:9)) && ~any(E.CMD_VALID(1:9)) && ~any(y(1:9,7)));
+    assert(~any(E.SPEED_CTRL_VALID(1:9)) && ~any(E.CUR_CMD_VALID(1:9)) && ~any(y(1:9,7)));
     rows = 10:32;
     origins = 10*floor((double(E.EVENT(rows))+1)/10)-1;
-    assert(all(E.CMD_VALID(rows)) && isequal(double(E.TORQUE_ORIGIN(rows)),origins));
-    assert(all(E.SPEED_VALID(10:31)) && ~any(E.SPEED_VALID(32:end)));
+    assert(all(E.CUR_CMD_VALID(rows)) && isequal(double(E.TORQUE_ORIGIN(rows)),origins));
+    assert(all(E.SPEED_CTRL_VALID(10:31)) && ~any(E.SPEED_CTRL_VALID(32:end)));
     assert(all(D.SPEED_INTEGRAL(32:end)==0 & D.SPEED_RAMP(32:end)==0 & D.TORQUE_HOLD(32:end)==0));
     assert(isequal(D.TORQUE_READ(rows),D.TORQUE_HOLD(origins+1)) && D.TORQUE_READ(20)~=D.TORQUE_READ(19));
     checkExit(E,y,32);
@@ -436,8 +436,8 @@ end
 
 function checkExit(E,y,i)
     % 控制已生成请求，出口跳闸当拍立即撤销普通 PWM 许可。
-    assert(y(i-1,7)==1 && E.REQUEST(i)==1 && E.TRIP_EXIT(i)==1);
-    assert(all(E.FAULTS(i:end)==1) && ~any(y(i:end,7)) && ~any(E.REQUEST(i+1:end)));
+    assert(y(i-1,7)==1 && E.PWM_REQ_VALID(i)==1 && E.EXIT_TRIP_PHASE_MASK(i)==1);
+    assert(all(E.FAULTS(i:end)==1) && ~any(y(i:end,7)) && ~any(E.PWM_REQ_VALID(i+1:end)));
 end
 
 function [err,D,E] = checkReplay(bin,id,file,out,p)
@@ -458,27 +458,27 @@ function [err,D,E] = checkReplay(bin,id,file,out,p)
         assert(isequal([D.ADC_V_DC1 D.ADC_V_DC2],single(u(:,12:13))));
     end
     assert(width(D)==77 && width(E)==80 && size(y,2)==19 && all(E.LOAD_ID==E.EVENT+1));
-    assert(all(y(:,7)==0 | y(:,7)==1) && all(~y(:,7) | (E.REQUEST==1 & ~E.FAULTS)));
+    assert(all(y(:,7)==0 | y(:,7)==1) && all(~y(:,7) | (E.PWM_REQ_VALID==1 & ~E.FAULTS)));
     assert(isequal(double([E.FAULTS E.VERSION E.MODE]),y(:,16:18)));
-    assert(all(E.CMD_EVENT(E.CMD_VALID==1)==E.EVENT(E.CMD_VALID==1)));
+    assert(all(E.CUR_CMD_EVENT(E.CUR_CMD_VALID==1)==E.EVENT(E.CUR_CMD_VALID==1)));
     if ~p.speedMode
-        assert(~any(E.SPEED_CALLED | E.SPEED_UPDATED | E.SPEED_VALID));
-        assert(all(D.TORQUE_READ(E.CMD_VALID==1)==single(p.target)));
+        assert(~any(E.SPEED_CALLED | E.SPEED_UPDATED | E.SPEED_CTRL_VALID));
+        assert(all(D.TORQUE_READ(E.CUR_CMD_VALID==1)==single(p.target)));
     end
     % 按控制器真实的读点和提交点检查，不用本拍命令代替上一拍的状态。
     state = D{:,{'INT_STATE_MD','INT_STATE_MQ','INT_STATE_DD','INT_STATE_DQ'}};
     old = D{:,{'INT_OLD_MD','INT_OLD_MQ','INT_OLD_DD','INT_OLD_DQ'}};
     candidate = D{:,{'INT_CAND_MD','INT_CAND_MQ','INT_CAND_DD','INT_CAND_DQ'}};
-    committed = E.INTEGRATED==1;
-    held = E.MOD_LIMITING~=0 & E.REQUEST==1;
+    committed = E.CUR_INT_COMMIT==1;
+    held = E.MOD_LIMIT_MASK~=0 & E.PWM_REQ_VALID==1;
     % 出口跳闸保留计算和请求证据，拍末正式状态已供下一拍从零开始。
-    trip = E.TRIP_EXIT~=0;
+    trip = E.EXIT_TRIP_PHASE_MASK~=0;
     assert(~any(committed & held) && all(state(trip,:)==0,'all'));
     assert(isequal(state(held & ~trip,:),old(held & ~trip,:)));
-    assert(isequal(committed(trip),E.REQUEST(trip)==1 & E.MOD_LIMITING(trip)==0));
+    assert(isequal(committed(trip),E.PWM_REQ_VALID(trip)==1 & E.MOD_LIMIT_MASK(trip)==0));
     assert(all(isfinite(D{:,:}),'all') && isequal(double(state),y(:,12:15)));
     assert(all(old(1,:)==0) && isequal(old(2:end,:),state(1:end-1,:)));
-    assert((any(committed) || (p.rawIO && ~any(E.LOOP_CALLED) && ~any(y(:,7)))) && ...
+    assert((any(committed) || (p.rawIO && ~any(E.CUR_LOOP_CALLED) && ~any(y(:,7)))) && ...
         isequal(state(committed & ~trip,:),candidate(committed & ~trip,:)));
     assert(isequal(double(D{:,{'I_FBK_MD','I_FBK_MQ','I_FBK_DD','I_FBK_DQ'}}),y(:,8:11)));
     period = round(p.T*1e6);
@@ -582,7 +582,7 @@ function checkCircuit(p)
     inductance = [p.ld(1,1)-p.ld(1,2),p.lq(1,1)-p.lq(1,2)];
     for k = 1:2
         duty = 0.5 + [-1;1].*basis{k}./p.Dc_Bus_Volt_Set;
-        in = in.setVariable('command',reshape(duty.',6,1),'Workspace',name);
+        in = in.setVariable('dutyCmd',reshape(duty.',6,1),'Workspace',name);
         r = sim(in);
         current = (2/3)*sum([r.abc(end,:);r.uvw(end,:)].*basis{k},2);
         ideal = -expm1(-p.rs*p.T/inductance(k))/p.rs;

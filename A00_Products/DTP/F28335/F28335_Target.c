@@ -34,22 +34,22 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     Target->RDC = (Struct_RDC_Diag){0};
     Target->Trip_Phs_Mask = 0;
     /* 先检查计数器范围，再乘。上下计数每周期走两段 TBPRD。 */
-    if (!Cfg || Cfg->Period > 2UL * UINT16_MAX / PE_SYSCLK_MHZ) {
+    if (!Cfg || Cfg->PWM_Period > 2UL * UINT16_MAX / PE_SYSCLK_MHZ) {
         Drive_RTE_PWM_Init(&Target->RTE, NULL, 1, 0, 1, 0, true);
         return PE_INVALID;
     }
     Struct_Drive_Cfg Board = *Cfg;
     if (!Board.Startup_Timeout) Board.Startup_Timeout = PE_STARTUP_LIMIT_US;
-    const uint16_t Top = (uint16_t)(Board.Period * PE_SYSCLK_MHZ / 2UL);
+    const uint16_t Top = (uint16_t)(Board.PWM_Period * PE_SYSCLK_MHZ / 2UL);
     if (Drive_RTE_PWM_Init(&Target->RTE, &Board, 1, 0, 1, Top, true) != PE_OK) return PE_INVALID;
     Target->TBPRD = Top;
     Target->e_Status = PE_WAIT;
     return PE_OK;
 }
 
-static uint16_t Bridge_Mask(uint16_t Phs)
+static uint16_t Trip_Phs_To_Bridge_Mask(uint16_t Trip_Phs_Mask)
 {
-    return (uint16_t)(((Phs & 7U) ? 1U : 0U) | ((Phs & 56U) ? 2U : 0U));
+    return (uint16_t)(((Trip_Phs_Mask & 7U) ? 1U : 0U) | ((Trip_Phs_Mask & 56U) ? 2U : 0U));
 }
 
 /* 顺序只在这里定义。动作有效区沿用原板级判据，恢复窗为离线示例。 */
@@ -67,20 +67,21 @@ static void ADC_Zero_Rst(Struct_F28335_Target *Target)
 }
 
 Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_Cfg *Cfg, uint32_t Base,
-                                 uint32_t Now, bool is_Triggers_Stopped, bool is_Inhibited)
+                                 uint32_t Now, bool is_Triggers_Stopped, bool is_PWM_Inhibited)
 {
     if (!Target || !Cfg || !Target->RTE.is_Init) return PE_INVALID;
     Struct_Drive_RTE *RTE = &Target->RTE;
     const bool is_Startup = !Target->Entries && RTE->Drive.e_Mode == PE_SLEEP;
-    if (!is_Triggers_Stopped || !is_Inhibited || Target->is_Busy || !RTE->PWM.is_Inhibited ||
-        (!is_Startup && (RTE->Drive.e_Mode != PE_STANDBY || !Target->In.is_Inhibited || Target->In.Cmd.is_Enb)) ||
+    if (!is_Triggers_Stopped || !is_PWM_Inhibited || Target->is_Busy || !RTE->PWM.is_Inhibit_Cmd ||
+        (!is_Startup && (RTE->Drive.e_Mode != PE_STANDBY ||
+            !Target->In.is_PWM_Inhibited || Target->In.Drive_Cmd.is_Enb)) ||
         Target->Trip_Phs_Mask || RTE->Drive.Flt_Latched ||
-        RTE->Calib.e_Status == PE_QUEUED || RTE->Calib.e_Status == PE_READY ||
+        RTE->Param_Calib.e_Status == PE_QUEUED || RTE->Param_Calib.e_Status == PE_READY ||
         Base != Target->ADC.Active.Ver || Base == UINT32_MAX) return PE_REJECTED;
     Struct_ADC_Setup Next;
     if (!ADC_Prepare(Cfg, Base+1U, &Next)) return PE_INVALID;
     /* 停触发后独占重建，保留控制参数、事件计数和首因。 */
-    RTE_Rebind(RTE, Now);
+    Drive_RTE_Rebind(RTE, Now);
     RTE->Drive.ADC_Ver = Next.Ver;
     Target->ADC.Active = Next;
     Target->ADC.Frame = (Struct_ADC_Data){0};
@@ -108,11 +109,11 @@ static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_
     In->is_Present = Raw->is_ADC_Ready;
     if (!Raw->is_ADC_Ready) {
         Target->Dc_Cur_Valid_Mask = 0;
-        In->Valid_Mask = In->Bus_Mask = ADC_Quality->Received_Mask = 0;
+        In->Cur_Phs_Valid_Mask = In->Dc_Bus_Volt_Valid_Mask = ADC_Quality->Received_Mask = 0;
         In->Sample = ADC_Quality->Sample = ADC_Quality->Time = 0;
         for (unsigned i = 0; i < 6; ++i) {
             In->Identity[i] = 0;
-            In->Phs.X[i] = 0;
+            In->Cur_Phs_Meas.X[i] = 0;
         }
         In->Dc_Bus_Volt_Meas[0] = In->Dc_Bus_Volt_Meas[1] = 0;
         static const Struct_ADC_Data Empty = {0};
@@ -124,22 +125,22 @@ static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_
         ADC_Quality->Time = In->Time.Sample_Time[0];
         for (unsigned i = 0; i < 12; ++i) Frame->Raw[i] = Raw->ADC[i];
         const uint16_t Mask = ADC_Decode(&F28335_ADC_Board, &Target->ADC.Active, Frame, ADC_Quality);
-        In->Valid_Mask = Mask & 63U;
+        In->Cur_Phs_Valid_Mask = Mask & 63U;
         Target->Dc_Cur_Valid_Mask = Mask >> 6;
-        In->Bus_Mask = (uint16_t)(3U & ~ADC_Quality->Bus_Failed_Mask);
+        In->Dc_Bus_Volt_Valid_Mask = (uint16_t)(3U & ~ADC_Quality->Bus_Failed_Mask);
         for (unsigned i = 0; i < 6; ++i) {
             In->Identity[i] = (uint16_t)i;
-            In->Phs.X[i] = (Mask & (1U << i)) ?
+            In->Cur_Phs_Meas.X[i] = (Mask & (1U << i)) ?
                 (Frame->Volt[i] - Target->Zero.Offs[i])*24.99f : 0;
         }
         for (unsigned j = 0; j < 2; ++j) {
-            In->Dc_Bus_Volt_Meas[j] = (In->Bus_Mask & (1U << j)) ? Frame->Volt[8U+j]*99.920457f : 0;
+            In->Dc_Bus_Volt_Meas[j] = (In->Dc_Bus_Volt_Valid_Mask & (1U << j)) ? Frame->Volt[8U+j]*99.920457f : 0;
             if (Target->Dc_Cur_Valid_Mask & (1U << j))
                 Target->Dc_Cur[j] = (Frame->Volt[6U+j] - Target->Zero.Offs[6U+j])*24.99f;
         }
     }
     /* 首次异常同时冻结全部通道。没有 ADC 帧时只留事件，不沿用旧原码或系数。 */
-    if (!Target->ADC.is_Recorded && (In->Bus_Mask != 3U || In->Valid_Mask != 63U ||
+    if (!Target->ADC.is_Recorded && (In->Dc_Bus_Volt_Valid_Mask != 3U || In->Cur_Phs_Valid_Mask != 63U ||
                              Target->Dc_Cur_Valid_Mask != 3U)) {
         Target->ADC.First = *ADC_Quality;
         Target->ADC.First_Data = *Frame;
@@ -169,7 +170,7 @@ static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *
             if (Raw->RDC_Flt & (1U << i)) ++RDC_Diag->Device_Cnt[i];
     } else if (RDC_Diag->is_History) {
         RDC_Diag->Delta = RDC_Code_Delta(Code, RDC_Diag->Last_Good);
-        if (fabsf((float)RDC_Diag->Delta * (PE_TAU_F / 4096.0f)) > Target->RTE.Active.Cfg.Max_Step)
+        if (fabsf((float)RDC_Diag->Delta * (PE_TAU_F / 4096.0f)) > Target->RTE.Active.Cfg.Theta_Mech_Step_Max)
             RDC_Diag->Flt |= PE_RDC_JUMP;
     }
     if (RDC_Diag->Flt) {
@@ -183,14 +184,14 @@ static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *
         RDC_Diag->Bad_Time = Raw->IRQ_Time;
         RDC_Diag->is_History = false;
         Target->In.is_Pos_Valid = false;
-        Target->In.Mech_Ang = 0;
+        Target->In.Theta_Mech = 0;
         return PE_F_MOTION;
     }
     RDC_Diag->Last_Good = Code;
     RDC_Diag->is_History = true;
     RDC_Diag->Consecutive = 0;
-    const uint16_t Ang = (uint16_t)((Code + 4096U - 4025U) & 4095U);
-    Target->In.Mech_Ang = (float)Ang * (PE_TAU_F / 4096.0f);
+    const uint16_t Mech_Code = (uint16_t)((Code + 4096U - 4025U) & 4095U);
+    Target->In.Theta_Mech = (float)Mech_Code * (PE_TAU_F / 4096.0f);
     Target->In.is_Pos_Valid = true;
     return 0;
 }
@@ -201,17 +202,17 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
     Struct_Drive_In *In = &Target->In;
     const Struct_Drive_State *State = &Target->RTE.Drive;
     const uint32_t Age = In->Now - State->Entered_Time;
-    const bool is_Done = In->Valid_Mask == 63 && In->Bus_Mask == 3 &&
+    const bool is_Done = In->Cur_Phs_Valid_Mask == 63 && In->Dc_Bus_Volt_Valid_Mask == 3 &&
                           Target->Dc_Cur_Valid_Mask == 3;
-    const bool is_Safe = In->is_Inhibited && !In->Trip_Mask && !State->Flt_Latched && !Flt;
+    const bool is_Safe = In->is_PWM_Inhibited && !In->Trip_Bridge_Mask && !State->Flt_Latched && !Flt;
     In->is_Self_Test_OK = is_Done && is_Safe && (State->e_Mode == PE_INIT ? Age >= PE_ZERO_SETTLE_US :
                                              State->e_Mode != PE_SLEEP);
     In->is_Offs_OK = Zero->is_Ready && In->is_Self_Test_OK;
-    if (Zero->is_Ready || State->e_Mode != PE_CALIB) return 0;
+    if (Zero->is_Ready || State->e_Mode != PE_ADC_CALIB) return 0;
     if (Age >= Target->RTE.Active.Cfg.Startup_Timeout) Zero->Reason |= PE_ZERO_EXPIRED;
     if (!is_Safe || Zero->is_Pending) Zero->Reason |= PE_ZERO_INTERRUPTED;
     if (!is_Done || Flt) {
-        Zero->Bad_Ch = (uint16_t)(0xffU & ~(In->Valid_Mask | (Target->Dc_Cur_Valid_Mask << 6)));
+        Zero->Bad_Ch_Mask = (uint16_t)(0xffU & ~(In->Cur_Phs_Valid_Mask | (Target->Dc_Cur_Valid_Mask << 6)));
         Zero->Reason |= PE_ZERO_INPUT;
     }
     if (Zero->Reason) return PE_F_CONFIG;
@@ -227,7 +228,7 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
         if (fabsf(V - ZERO_NOMINAL_V) > ZERO_BAND_V) Reason |= PE_ZERO_RANGE;
         if (Zero->High[i] - Zero->Low[i] > ZERO_SPAN_V) Reason |= PE_ZERO_SPREAD;
         if (Reason) {
-            Zero->Bad_Ch |= (uint16_t)(1U << i);
+            Zero->Bad_Ch_Mask |= (uint16_t)(1U << i);
             Zero->Reason |= Reason;
         }
     }
@@ -246,7 +247,7 @@ static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F2
                                    uint32_t Evt, const Struct_Drive_Cmd *Simulation)
 {
     const Struct_Drive_Cfg *Cfg = &Target->RTE.Active.Cfg;
-    const uint32_t Period = Cfg->Period;
+    const uint32_t Period = Cfg->PWM_Period;
     /* 首拍定基，后续按载波名义周期推进。 */
     if (Target->is_Clk_Started) {
         Target->Nominal_Time += Period;
@@ -263,34 +264,34 @@ static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F2
     In->Time.Load_Time = Now + Period;
     In->Time.Load_ID = Evt + 1U;
     In->Time.Center_Time[0] = In->Time.Center_Time[1] = In->Time.Load_Time + Period/2U;
-    In->is_Inhibited = Raw->is_Inhibited;
+    In->is_PWM_Inhibited = Raw->is_PWM_Inhibited;
     In->is_Service_Released = true;
     In->is_Rst_Authorized = false;
     In->Bootstrap_ID = 0;
     In->Charging_Mask = In->Exited_Mask = 0;
     Target->Trip_Phs_Mask |= Raw->Trip_Phs_Mask;
-    In->Trip_Mask = Bridge_Mask(Target->Trip_Phs_Mask);
+    In->Trip_Bridge_Mask = Trip_Phs_To_Bridge_Mask(Target->Trip_Phs_Mask);
     ADC_Frame_Convert(Target, Raw);
     const uint32_t Flt = RDC_Step(Target, Raw);
     const uint32_t Zero_Flt = ADC_Zero_Step(Target, Flt);
     /* 离线产品仅有本地禁用命令，没有使能或清锁源。 */
-    Struct_Drive_Cmd *Cmd = &In->Cmd;
-    Cmd->Owner = 1;
-    Cmd->is_Valid = true;
-    Cmd->Sequence = Evt;
-    Cmd->Time = Now;
-    Cmd->Trq = Cfg->Search.Trq;
-    Cmd->is_Rst = Cmd->is_Direct_Authorized = false;
-    Cmd->Direct.Dx = Cmd->Direct.Qx = 0;
+    Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
+    Drive_Cmd->Owner = 1;
+    Drive_Cmd->is_Valid = true;
+    Drive_Cmd->Sequence = Evt;
+    Drive_Cmd->Time = Now;
+    Drive_Cmd->Trq_Lim = Cfg->Cur_Cmd_Cfg.Trq_Lim;
+    Drive_Cmd->is_Rst = Drive_Cmd->is_Direct_Authorized = false;
+    Drive_Cmd->Direct.Dx = Drive_Cmd->Direct.Qx = 0;
 #if defined(PE_VIRTUAL_IO)
-    Cmd->e_Src = Simulation ? Simulation->e_Src : PE_TORQUE;
-    Cmd->Target = Simulation ? Simulation->Target : 0;
-    Cmd->is_Enb = Simulation && Simulation->is_Enb;
+    Drive_Cmd->e_Src = Simulation ? Simulation->e_Src : PE_TORQUE;
+    Drive_Cmd->Target = Simulation ? Simulation->Target : 0;
+    Drive_Cmd->is_Enb = Simulation && Simulation->is_Enb;
 #else
     (void)Simulation;
-    Cmd->e_Src = PE_TORQUE;
-    Cmd->Target = 0;
-    Cmd->is_Enb = false;
+    Drive_Cmd->e_Src = PE_TORQUE;
+    Drive_Cmd->Target = 0;
+    Drive_Cmd->is_Enb = false;
 #endif
     return Flt | Zero_Flt;
 }
@@ -307,7 +308,7 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
     }
     Target->is_Busy = true;
     /* 取得本实例独占的本拍快照。重入时不得覆盖外层正在使用的帧。 */
-    Struct_Window_State Window = {.Load_ID = Evt + 1U, .Clk = Target->RTE.Clk, .Available_Mask = 63};
+    Struct_Window_State Window = {.Load_ID = Evt + 1U, .Clk = Target->RTE.Clk, .PWM_Available_Mask = 63};
     if (Raw) {
         Target->In.Inst = Target->RTE.Drive.Inst;
         Target->In.Ver = Target->RTE.Active.Ver;
@@ -343,24 +344,24 @@ Enum_Status F28335_Target_IO_Step(Struct_F28335_Target *Target, const Struct_F28
 
 #if defined(PE_VIRTUAL_IO)
 Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
-                                       const Struct_Drive_Cmd *Cmd)
+                                       const Struct_Drive_Cmd *Drive_Cmd)
 {
-    return Raw && Cmd ? F28335_Target_Step(Target, 0, NULL, Raw, Cmd) : PE_INVALID;
+    return Raw && Drive_Cmd ? F28335_Target_Step(Target, 0, NULL, Raw, Drive_Cmd) : PE_INVALID;
 }
 #endif
 
 void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
 {
     Target->Trip_Phs_Mask |= Trip_Phs_Mask;
-    if (Target->Trip_Phs_Mask) Target->RTE.Drive.Trip_Bridge_Mask |= Bridge_Mask(Target->Trip_Phs_Mask);
+    if (Target->Trip_Phs_Mask) Target->RTE.Drive.Trip_Bridge_Mask |= Trip_Phs_To_Bridge_Mask(Target->Trip_Phs_Mask);
     if (Trip_Phs_Mask) Drive_RTE_Inhibit(&Target->RTE, &Target->Out, PE_F_TRIP, Target->In.Evt);
     Struct_ADC_Zero *Zero = &Target->Zero;
     if (!Zero->is_Ready && Target->Out.Flt && Zero->Cnt)
         Zero->Reason |= PE_ZERO_INTERRUPTED;
     if (Zero->is_Pending) {
         Zero->is_Pending = false;
-        if (Zero->Reason || Target->e_Status != PE_OK || Target->RTE.Drive.e_Mode != PE_CALIB ||
-            !Target->RTE.PWM.is_Inhibited || Target->Trip_Phs_Mask) {
+        if (Zero->Reason || Target->e_Status != PE_OK || Target->RTE.Drive.e_Mode != PE_ADC_CALIB ||
+            !Target->RTE.PWM.is_Inhibit_Cmd || Target->Trip_Phs_Mask) {
             Zero->Reason |= PE_ZERO_INTERRUPTED;
             return;
         }

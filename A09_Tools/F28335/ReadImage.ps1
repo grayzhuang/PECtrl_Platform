@@ -77,7 +77,7 @@ if ($tables.Count -or $map -notmatch '(?m)^FPUmathTables\s+\*\s+0\s+[\da-f]+\s+0
 # 启动、硬件绑定和交付边界缺失属于错误。内部入口变化另审实际运算和调用关系。
 $required = @('_main','_InitPll','_InitPieCtrl','_InitPieVectTable','_ePWM_ISR',
     '_F28335_Target_Init','_F28335_Target_IO_Step','_F28335_Target_Finish','_F28335_Drv_Init',
-    '_F28335_Drv_Acquire','_F28335_TZ_Read','_F28335_ePWM_Inhibit','_ePWM_Cmp_Write','_Calib_Idle_Step')
+    '_F28335_Drv_Acquire','_F28335_TZ_Read','_F28335_ePWM_Inhibit','_ePWM_Cmp_Write','_Param_Calib_Idle_Step')
 $internal = @('_RTE_Path_Step','_ADC_Decode','_PWM_Cmp_Prepared_Step','_Drive_Ctrl_Active_Step',
     '_Mtr_Ctrl_Path_Step','_Cur_Cmd_Gen_Prepared_Step','_Cur_Ctrl_Prepared_Step','_PI_Axis_Step','_PWM_Mod_Prepared_Step')
 $review = @()
@@ -89,8 +89,8 @@ foreach ($name in @('code_start') + $required + $internal) {
 $testAccess = @($symbols.name -cmatch '^_?(?:UT_|IT_)')
 if ($testAccess) { throw "FAIL 正式 RAM 意外链接测试访问代码或存储 $testAccess" }
 # 独立原始接口不参与本板 ISR，检查实际运算入口和被排除的包装。
-foreach ($name in '_Drive_RTE_Step','_Drive_Ctrl_Param_Valid','_PI_Reg_Step',
-         '_Cur_Cmd_Search_Step','_Cur_Gain_Valid','_PWM_Mod_Check') {
+foreach ($name in '_Drive_RTE_Step','_Drive_Ctrl_Param_Matches','_PI_Reg_Step',
+         '_Cur_Cmd_Gen_Step','_Cur_Cmd_Gen_Range_Step','_Cur_Gain_Valid','_PWM_Mod_Check') {
     if (@($symbols | Where-Object name -CEQ $name).Count) { throw "RAM 意外链接独立入口。$name" }
 }
 $registers = @{

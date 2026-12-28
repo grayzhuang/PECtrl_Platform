@@ -41,18 +41,18 @@ typedef struct {
 } Struct_PWM_Lim;
 typedef struct {
     uint16_t Top, Cmp[6];
-    bool is_Inhibited; /* 普通 PWM 禁止命令，独立于片内强制和跳闸状态 */
+    bool is_Inhibit_Cmd; /* 普通 PWM 禁止命令，独立于片内强制和跳闸状态 */
     Struct_PWM_Lim Lim;
 } Struct_PWM;
 
 /* 异常不写出工程量。 */
-bool ADC_Convert(uint16_t Code, Struct_ADC Calib, float *Value);
+bool ADC_Convert(uint16_t Code, Struct_ADC ADC_Calib, float *Value);
 /* 仅适配已解码的双位电平。目标、整机限矩及来源须由上游显式映射。
  * 冲突时撤销有效位，调用者仍须把失效命令送往沿判定。 */
-bool Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Cmd);
+bool Drive_Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Drive_Cmd);
 /* PWM 逻辑高有效。有限占空比按桥限幅，最近整数取整后限制在可用计数内。
  * 六相一次写出。非有限数、配置无解或没有许可时保留调用方原值。 */
-bool PWM_Cmp_Step(const Struct_Actuation *Req, const Struct_Bridge Bridge[2], uint16_t Top,
+bool PWM_Cmp_Step(const Struct_Actuation *Gate_Req, const Struct_Bridge Bridge[2], uint16_t Top,
                   uint16_t Cmp[6]);
 
 #endif

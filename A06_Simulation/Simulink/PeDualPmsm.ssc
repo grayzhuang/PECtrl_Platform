@@ -47,7 +47,7 @@ end
 intermediates
     a = pairs*theta - {[0 2*pi/3 -2*pi/3], 'rad'};
     b = a - shift;
-    omega = pairs*(R.w - C.w);
+    omegaElec = pairs*(R.w - C.w);
     vd = (2/3)*[sum(ABC.V.*cos(a)) sum(UVW.V.*cos(b))];
     vq = -(2/3)*[sum(ABC.V.*sin(a)) sum(UVW.V.*sin(b))];
     psiD = Ld*id + Md*[id(2) id(1)] + Psif;
@@ -61,8 +61,8 @@ equations
     % 每组只有两个独立电流，自然满足各自星点的电流和为零。
     i1 == id(1)*cos(a) - iq(1)*sin(a);
     i2 == id(2)*cos(b) - iq(2)*sin(b);
-    vd == Rs*id + der(psiD) - omega*psiQ;
-    vq == Rs*iq + der(psiQ) + omega*psiD;
+    vd == Rs*id + der(psiD) - omegaElec*psiQ;
+    vq == Rs*iq + der(psiQ) + omegaElec*psiD;
     theta.der == R.w - C.w;
     torque == 1.5*pairs*sum(psiD.*iq - psiQ.*id);
     Te == torque;

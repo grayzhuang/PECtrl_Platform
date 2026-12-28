@@ -12,20 +12,20 @@ bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, 
 {
     if (!Replay_Fields_Valid(Samples)) return false;
     const float Volt[2] = {(float)Samples[11], (float)Samples[12]};
-    Struct_Drive_In In = PC_Frame_Build(RTE, Evt, Evt*RTE->Active.Cfg.Period, Volt, (uint16_t)Samples[13]);
-    for (int I = 0; I < 6; ++I) In.Phs.X[I] = (float)Samples[I];
-    In.Mech_Ang = (float)Samples[6];
-    In.Cmd.Target = (float)Samples[7];
-    In.Cmd.is_Enb = Samples[8] != 0;
-    In.Valid_Mask = (uint16_t)Samples[9];
+    Struct_Drive_In In = PC_Frame_Build(RTE, Evt, Evt*RTE->Active.Cfg.PWM_Period, Volt, (uint16_t)Samples[13]);
+    for (int I = 0; I < 6; ++I) In.Cur_Phs_Meas.X[I] = (float)Samples[I];
+    In.Theta_Mech = (float)Samples[6];
+    In.Drive_Cmd.Target = (float)Samples[7];
+    In.Drive_Cmd.is_Enb = Samples[8] != 0;
+    In.Cur_Phs_Valid_Mask = (uint16_t)Samples[9];
     if (Samples[10] != 0) {
-        if (In.Cmd.is_Enb || Evt > (UINT32_MAX-2U)/2U) return false;
-        Struct_Calib Calib = {In.Inst,2U*Evt+1U,In.Ver,true,PE_EDIT,
+        if (In.Drive_Cmd.is_Enb || Evt > (UINT32_MAX-2U)/2U) return false;
+        Struct_Param_Calib Param_Calib = {In.Inst,2U*Evt+1U,In.Ver,true,PE_EDIT,
                            (float)Samples[10],RTE->Active.Cfg.Kp,0};
-        if (Calib_Step(RTE,Calib) != PE_IDLE) return false;
-        ++Calib.ID;
-        Calib.e_Action = PE_APPLY;
-        if (Calib_Step(RTE,Calib) != PE_READY) return false;
+        if (Param_Calib_Step(RTE,Param_Calib) != PE_IDLE) return false;
+        ++Param_Calib.ID;
+        Param_Calib.e_Action = PE_APPLY;
+        if (Param_Calib_Step(RTE,Param_Calib) != PE_READY) return false;
     }
     *Frame = In;
     return true;
@@ -33,15 +33,15 @@ bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, 
 
 void Replay_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
-    for (int I = 0; I < 6; ++I) Ctrl[I] = Result->Req.Duty.X[I];
+    for (int I = 0; I < 6; ++I) Ctrl[I] = Result->Gate_Req.Duty.X[I];
     Sim_Out_Write(RTE, Result, Ctrl);
 }
 
 void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
-    Ctrl[6] = !RTE->PWM.is_Inhibited;
+    Ctrl[6] = !RTE->PWM.is_Inhibit_Cmd;
     for (int i = 0; i < 4; ++i) {
-        Ctrl[7+i] = Result->Fbk.X[i];
+        Ctrl[7+i] = Result->Cur_Fbk.X[i];
         Ctrl[11+i] = RTE->Drive.Ctrl.Cur.Integral.X[i];
     }
     Ctrl[15] = Result->Flt;

@@ -16,14 +16,14 @@ typedef struct {
     uint16_t Np;
 } Struct_Mtr;
 typedef struct {
-    float Peak, Reserve; /* 电流上限 A，预留电压 V */
+    float Cur_Peak_Max; /* 电流上限 A */
     Struct_Range Duty; /* 无量纲 */
 } Struct_Bridge;
 typedef struct {
     Struct_Phs Duty;
     float Span[2], Scale[2]; /* 分桥跨度 V、无量纲电压比例 */
-    uint16_t Lim_Mask; /* 位 0、1 对应 ABC、UVW */
-    bool is_Corrected; /* 至少一相占空比触及区间外并被限幅 */
+    uint16_t Span_Lim_Mask; /* 位 0、1 对应 ABC、UVW */
+    bool is_Duty_Corrected; /* 至少一相占空比触及区间外并被限幅 */
 } Struct_Mod;
 typedef struct {
     Struct_Axes Kp, Ki_Ts;
@@ -31,8 +31,9 @@ typedef struct {
     bool is_Decouple;
 } Struct_Cur_Gain;
 typedef struct {
-    Struct_Axes Volt, Next, Raw, Ff;
-    uint16_t Lim_Mask;
+    /* PI 限幅前电压、限幅后叠加前馈得到的指令和积分候选均以 V 计。 */
+    Struct_Axes Volt_Cmd, Integral_Cand, Volt_PI_Pre_Sat, Volt_Ff;
+    uint16_t PI_Lim_Mask;
 } Struct_Cur_Reg;
 
 /* 所有指针必须有效，输入与输出分离。false 时丢弃整组。
@@ -41,18 +42,18 @@ bool Mtr_Valid(const Struct_Mtr *Mtr);
 bool Bridge_Valid(const Struct_Bridge *Bridge);
 bool TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes);
 bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2]);
-bool Phs_To_Axes(const Struct_Phs *Phs, const float Ang[2], Struct_Axes *Axes);
-bool Axes_To_Phs(const Struct_Axes *Axes, const float Ang[2], Struct_Phs *Phs);
+bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes);
+bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs *Phs);
 /* 两路实测和调制下限均为 V，按 ABC、UVW 排列。 */
 bool PWM_Mod_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2], const float Dc_Bus_Volt_Meas[2],
                   float Vdc_Mod_Min, Struct_Mod *Out);
-bool Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega, Struct_Axes *Out);
+bool Cur_Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega_Elec, Struct_Axes *Out);
 bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
-                   float Omega, Struct_Axes Old, Struct_Cur_Reg *Out);
+                   float Omega_Elec, Struct_Axes Integral_Old, Struct_Cur_Reg *Out);
 /* 引用版与值传递版共用同一求解过程。四轴输入在本次调用内只读，
  * 允许相互重用，均不得与 Out 重叠。全部通过后写入整组候选。 */
 bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
-                          const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                          const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out);
 
 #endif

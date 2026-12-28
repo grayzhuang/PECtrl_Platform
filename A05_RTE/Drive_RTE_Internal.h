@@ -14,6 +14,6 @@ Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cf
                                uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior);
 
 /* 换机和 ADC 重配通过各自的独占检查后重建，沿用首因和首事件。 */
-void RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now);
+void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now);
 
 #endif

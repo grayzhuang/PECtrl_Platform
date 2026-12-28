@@ -6,11 +6,11 @@
 #include "Loop_IO.h"
 
 typedef enum {
-    PE_FAILURE = 0, PE_SLEEP = 1, PE_INIT = 2, PE_CALIB = 3,
+    PE_FAILURE = 0, PE_SLEEP = 1, PE_INIT = 2, PE_ADC_CALIB = 3,
     PE_STANDBY = 4, PE_RUN = 5, PE_BOOTSTRAP = 6
 } Enum_Drive_Mode;
 typedef enum { PE_GATE_OFF, PE_GATE_BOOT, PE_GATE_PWM } Enum_Gate;
-typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } Enum_Cmd_Src;
+typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } Enum_Drive_Cmd_Src;
 
 /* 故障字只表示本软件的判据。硬件反馈由集成层单独提供。 */
 #define PE_F_TRIP       (1UL << 0)
@@ -27,17 +27,16 @@ typedef enum { PE_TORQUE, PE_SPEED, PE_DIRECT } Enum_Cmd_Src;
 #define PE_F_FRAME      (1UL << 13)
 #define PE_F_TIMEOUT    (1UL << 14)
 #define PE_F_LINK       (1UL << 15)
-#define PE_F_COMMAND    (1UL << 16)
 
 /* 事件与位置的时间戳统一使用 μs。 */
 typedef struct {
     uint32_t Sequence, Time;
     uint16_t Owner;
     bool is_Valid, is_Enb, is_Rst, is_Direct_Authorized;
-    Enum_Cmd_Src e_Src;
+    Enum_Drive_Cmd_Src e_Src;
     float Target; /* 整机 N·m 或 r/min */
     Struct_Dq Direct;  /* 共模 A */
-    Struct_Range Trq;
+    Struct_Range Trq_Lim; /* 上位命令给出的整机转矩边界，N·m */
 } Struct_Drive_Cmd;
 
 typedef struct {
@@ -58,12 +57,13 @@ typedef struct {
 typedef struct {
     uint32_t Inst, Evt, Sample, Now, Ver;
     Struct_Timing Time;
-    Struct_Drive_Cmd Cmd;
-    Struct_Phs Phs;
-    uint16_t Identity[6], Valid_Mask, Trip_Mask, Bus_Mask; /* 相号 0..5，低位在前 */
-    float Dc_Bus_Volt_Meas[2]; /* ABC、UVW 母线采样值，V，有效性见 Bus_Mask */
-    float Mech_Ang; /* 位置 rad，已校正机械零位 */
-    bool is_Present, is_Pos_Valid, is_Self_Test_OK, is_Offs_OK, is_Inhibited;
+    Struct_Drive_Cmd Drive_Cmd;
+    Struct_Phs Cur_Phs_Meas;
+    uint16_t Identity[6], Cur_Phs_Valid_Mask; /* 相号 0..5，低位在前 */
+    uint16_t Trip_Bridge_Mask, Dc_Bus_Volt_Valid_Mask; /* 位 0、1 对应 ABC、UVW */
+    float Dc_Bus_Volt_Meas[2]; /* ABC、UVW 母线采样值，V，有效性见 Dc_Bus_Volt_Valid_Mask */
+    float Theta_Mech; /* 位置 rad，已校正机械零位 */
+    bool is_Present, is_Pos_Valid, is_Self_Test_OK, is_Offs_OK, is_PWM_Inhibited;
     bool is_Rst_Authorized, is_Service_Released;
     uint32_t Bootstrap_ID; /* 两桥生效和退出凭据对应的请求号 */
     uint16_t Charging_Mask, Exited_Mask;

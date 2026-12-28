@@ -29,13 +29,13 @@ static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR
                             const double *Samples, uint32_t Evt, Struct_F28335_Raw *Raw)
 {
     /* 模型零时刻对应第一过零中断，初始锁存值来自静止、无流的前一峰值。 */
-    Raw->IRQ_Time = (Evt+1U)*Target->RTE.Active.Cfg.Period;
-    Raw->is_Inhibited = Target->RTE.PWM.is_Inhibited;
+    Raw->IRQ_Time = (Evt+1U)*Target->RTE.Active.Cfg.PWM_Period;
+    Raw->is_PWM_Inhibited = Target->RTE.PWM.is_Inhibit_Cmd;
     Raw->e_Pos_Status = PE_RDC_TIMEOUT;
     if (isfinite(Samples[6]) && Evt != Opt->RDC_Timeout_At) {
         const double Turn = Samples[6] / 6.2831853071795864769;
-        const uint16_t Ang = (uint16_t)floor((Turn-floor(Turn))*4096.0 + 0.5);
-        const uint16_t High = (Ang + 4025U) & 4095U;
+        const uint16_t Mech_Code = (uint16_t)floor((Turn-floor(Turn))*4096.0 + 0.5);
+        const uint16_t High = (Mech_Code + 4025U) & 4095U;
         const uint16_t Low = Evt == Opt->RDC_Flt_At ? PE_RDC_LOS : 0;
         F28335_RDC_Decode(Raw,High,Low);
         Raw->e_Pos_Status = PE_RDC_OK;
@@ -56,7 +56,7 @@ static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR
      * 两路仅参与启动校零与观测，不作为控制反馈。 */
     for (int J = 0; J < 2; ++J) {
         double Cur = 0;
-        if (Raw->is_Inhibited)
+        if (Raw->is_PWM_Inhibited)
             for (int I = 0; I < 3; ++I) Cur += fmin(0,Samples[J*3+I]);
         Raw->ADC[7+J] = ADC_Code(Mid[6+J] + Cur/24.99);
     }
@@ -79,24 +79,24 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     const Struct_Spd_State *Spd = &RTE->Drive.Ctrl.Spd;
     Diag[PE_DIAG_SPEED_FBK] = Out->Spd_Fbk;
     Diag[PE_DIAG_SPEED_NOW] = Out->Motion.Spd;
-    Diag[PE_DIAG_OMEGA] = Out->Motion.Omega;
-    Diag[PE_DIAG_ANGLE] = Out->Motion.Ang;
-    Diag[PE_DIAG_SPEED_RAMP] = Spd->Ramp;
+    Diag[PE_DIAG_OMEGA_ELEC] = Out->Motion.Omega_Elec;
+    Diag[PE_DIAG_THETA_ELEC] = Out->Motion.Theta_Elec;
+    Diag[PE_DIAG_SPEED_RAMP] = Spd->Spd_Ramp;
     Diag[PE_DIAG_SPEED_INTEGRAL] = Spd->Integral;
-    Diag[PE_DIAG_TORQUE_HOLD] = Spd->Trq;
-    Diag[PE_DIAG_TORQUE_READ] = Out->Cmd.Trq_Read;
-    Diag[PE_DIAG_TORQUE_EST] = Out->Cmd.Point.Est;
-    Diag[PE_DIAG_SCALE_ABC] = Out->Mod.Scale[0];
-    Diag[PE_DIAG_SCALE_UVW] = Out->Mod.Scale[1];
-    Diag[PE_DIAG_SPAN_ABC] = Out->Mod.Span[0];
-    Diag[PE_DIAG_SPAN_UVW] = Out->Mod.Span[1];
-    Axes_Write(Diag + PE_DIAG_I_REF_MD, Out->Cmd.Point.Cur);
-    Axes_Write(Diag + PE_DIAG_I_FBK_MD, Out->Fbk);
-    Axes_Write(Diag + PE_DIAG_U_RAW_MD, Out->Ctrl.Raw);
-    Axes_Write(Diag + PE_DIAG_U_FF_MD, Out->Ctrl.Ff);
-    Axes_Write(Diag + PE_DIAG_U_CMD_MD, Out->Ctrl.Volt);
-    Axes_Write(Diag + PE_DIAG_INT_OLD_MD, Out->Old);
-    Axes_Write(Diag + PE_DIAG_INT_CAND_MD, Out->Ctrl.Next);
+    Diag[PE_DIAG_TORQUE_HOLD] = Spd->Trq_Cmd;
+    Diag[PE_DIAG_TORQUE_READ] = Out->Cur_Cmd.Trq_Read;
+    Diag[PE_DIAG_TORQUE_EST] = Out->Cur_Cmd.Point.Trq_Est;
+    Diag[PE_DIAG_SCALE_ABC] = Out->PWM_Mod.Scale[0];
+    Diag[PE_DIAG_SCALE_UVW] = Out->PWM_Mod.Scale[1];
+    Diag[PE_DIAG_SPAN_ABC] = Out->PWM_Mod.Span[0];
+    Diag[PE_DIAG_SPAN_UVW] = Out->PWM_Mod.Span[1];
+    Axes_Write(Diag + PE_DIAG_I_REF_MD, Out->Cur_Cmd.Point.Cur);
+    Axes_Write(Diag + PE_DIAG_I_FBK_MD, Out->Cur_Fbk);
+    Axes_Write(Diag + PE_DIAG_U_PI_PRE_SAT_MD, Out->Cur_Reg.Volt_PI_Pre_Sat);
+    Axes_Write(Diag + PE_DIAG_U_FF_MD, Out->Cur_Reg.Volt_Ff);
+    Axes_Write(Diag + PE_DIAG_U_CMD_MD, Out->Cur_Reg.Volt_Cmd);
+    Axes_Write(Diag + PE_DIAG_INT_OLD_MD, Out->Cur_Integral_Old);
+    Axes_Write(Diag + PE_DIAG_INT_CAND_MD, Out->Cur_Reg.Integral_Cand);
     Axes_Write(Diag + PE_DIAG_INT_STATE_MD, RTE->Drive.Ctrl.Cur.Integral);
 
     Evt[PE_EVT_INSTANCE] = In->Inst;
@@ -106,37 +106,37 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     Evt[PE_EVT_MODE] = Out->e_Mode;
     Evt[PE_EVT_FAULTS] = Out->Flt;
     Evt[PE_EVT_SPEED_DUE] = Target->e_Status == PE_OK && RTE->is_Spd_Due;
-    Evt[PE_EVT_SPEED_CALLED] = Out->is_Spd_Called;
-    Evt[PE_EVT_SPEED_VALID] = Spd->is_Valid;
-    Evt[PE_EVT_SPEED_UPDATED] = Out->is_Spd_Called && Spd->is_Valid && Spd->Evt == In->Evt;
-    Evt[PE_EVT_TORQUE_ORIGIN] = Out->Cmd.Origin;
-    Evt[PE_EVT_CMD_VALID] = Out->Cmd.is_Valid;
-    Evt[PE_EVT_CMD_EVENT] = Out->Cmd.Evt;
-    Evt[PE_EVT_LOOP_CALLED] = Out->is_Loop_Called;
-    Evt[PE_EVT_INTEGRATED] = Out->is_Loop_Called && Out->Req.is_Valid && !Out->Mod.Lim_Mask;
-    Evt[PE_EVT_LIMIT_MASK] = Out->Ctrl.Lim_Mask;
-    Evt[PE_EVT_MOD_LIMITING] = Out->Mod.Lim_Mask;
+    Evt[PE_EVT_SPEED_CALLED] = Out->is_Spd_Ctrl_Called;
+    Evt[PE_EVT_SPEED_CTRL_VALID] = Spd->is_Valid;
+    Evt[PE_EVT_SPEED_UPDATED] = Out->is_Spd_Ctrl_Called && Spd->is_Valid && Spd->Evt == In->Evt;
+    Evt[PE_EVT_TORQUE_ORIGIN] = Out->Cur_Cmd.Origin;
+    Evt[PE_EVT_CUR_CMD_VALID] = Out->Cur_Cmd.is_Valid;
+    Evt[PE_EVT_CUR_CMD_EVENT] = Out->Cur_Cmd.Evt;
+    Evt[PE_EVT_CUR_LOOP_CALLED] = Out->is_Cur_Ctrl_Called;
+    Evt[PE_EVT_CUR_INT_COMMIT] = Out->is_Cur_Ctrl_Called && Out->Gate_Req.is_Valid && !Out->PWM_Mod.Span_Lim_Mask;
+    Evt[PE_EVT_CUR_PI_LIMIT_MASK] = Out->Cur_Reg.PI_Lim_Mask;
+    Evt[PE_EVT_MOD_LIMIT_MASK] = Out->PWM_Mod.Span_Lim_Mask;
     Evt[PE_EVT_BUS_LATCHED] = Target->RTE.Drive.Bus_Latched;
-    Evt[PE_EVT_REQUEST] = Out->Req.is_Valid;
+    Evt[PE_EVT_PWM_REQ_VALID] = Out->Gate_Req.is_Valid;
     Evt[PE_EVT_LOAD_ID] = In->Time.Load_ID;
     Evt[PE_EVT_ASW_CALLS] = RTE->Calls;
     Evt[PE_EVT_SAMPLE_US] = In->Time.Sample_Time[0];
     Evt[PE_EVT_POSITION_US] = In->Time.Pos_Time;
     Evt[PE_EVT_LOAD_US] = In->Time.Load_Time;
     Evt[PE_EVT_CENTER_US] = In->Time.Center_Time[0];
-    Evt[PE_EVT_TRIP_EXIT] = Trip_Phs_Mask;
-    Evt[PE_EVT_MOTION_READY] = Out->Motion.is_Ready;
+    Evt[PE_EVT_EXIT_TRIP_PHASE_MASK] = Trip_Phs_Mask;
+    Evt[PE_EVT_SPEED_FBK_READY] = Out->Motion.is_Spd_Ready;
     Evt[PE_EVT_WAITING] = Out->is_Waiting;
-    Evt[PE_EVT_SPEED_MODE] = In->Cmd.e_Src == PE_SPEED;
+    Evt[PE_EVT_SPEED_MODE] = In->Drive_Cmd.e_Src == PE_SPEED;
     for (int i = 0; i < 6; ++i) {
-        Diag[PE_DIAG_ADC_I_A+i] = In->Phs.X[i];
+        Diag[PE_DIAG_ADC_I_A+i] = In->Cur_Phs_Meas.X[i];
         Evt[PE_EVT_CMP_A+i] = RTE->PWM.Cmp[i];
     }
     for (int i = 0; i < 2; ++i) {
         Diag[PE_DIAG_ADC_I_DC1+i] = Target->Dc_Cur[i];
         Diag[PE_DIAG_ADC_V_DC1+i] = In->Dc_Bus_Volt_Meas[i];
     }
-    Diag[PE_DIAG_RDC_ANGLE] = In->Mech_Ang;
+    Diag[PE_DIAG_THETA_MECH] = In->Theta_Mech;
     for (int i = 0; i < 8; ++i) Diag[PE_DIAG_OFFSET_A+i] = Target->Zero.Offs[i];
     Evt[PE_EVT_RAW_IO] = Raw != NULL;
     Evt[PE_EVT_ADC_READY] = Raw && Raw->is_ADC_Ready;
@@ -146,16 +146,16 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     Evt[PE_EVT_RDC_FAULT] = Raw ? Raw->RDC_Flt : 0;
     Evt[PE_EVT_RDC_FLAGS] = Target->RDC.Flt;
     Evt[PE_EVT_POSITION_VALID] = In->is_Pos_Valid;
-    Evt[PE_EVT_PHASE_VALID] = In->Valid_Mask;
-    Evt[PE_EVT_BUS_VALID] = In->Bus_Mask;
-    Evt[PE_EVT_IDC_VALID] = Target->Dc_Cur_Valid_Mask;
+    Evt[PE_EVT_PHASE_CURRENT_VALID_MASK] = In->Cur_Phs_Valid_Mask;
+    Evt[PE_EVT_BUS_VOLTAGE_VALID_MASK] = In->Dc_Bus_Volt_Valid_Mask;
+    Evt[PE_EVT_IDC_VALID_MASK] = Target->Dc_Cur_Valid_Mask;
     Evt[PE_EVT_ZERO_COUNT] = Target->Zero.Cnt;
     Evt[PE_EVT_ZERO_READY] = Target->Zero.is_Ready;
     Evt[PE_EVT_ZERO_REASON] = Target->Zero.Reason;
-    Evt[PE_EVT_ZERO_BAD] = Target->Zero.Bad_Ch;
-    Evt[PE_EVT_OFFSETS_USED] = Raw && is_Had_Offs && In->is_Present && In->Valid_Mask == 63;
+    Evt[PE_EVT_ZERO_BAD_CH_MASK] = Target->Zero.Bad_Ch_Mask;
+    Evt[PE_EVT_OFFSETS_USED] = Raw && is_Had_Offs && In->is_Present && In->Cur_Phs_Valid_Mask == 63;
     Evt[PE_EVT_SELF_TEST] = In->is_Self_Test_OK;
-    Evt[PE_EVT_ENABLE] = In->Cmd.is_Enb;
+    Evt[PE_EVT_DRIVE_ENABLE] = In->Drive_Cmd.is_Enb;
     Evt[PE_EVT_ADC_MISSES] = Target->ADC_Misses;
     const Struct_ADC_Quality *ADC_Quality = &In->ADC;
     const Struct_ADC_Data *Frame = &Target->ADC.Frame;
@@ -194,21 +194,21 @@ bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
         Raw_Sample_Step(Target,Opt,Samples,k,&Raw);
         if (!k)
             for (int i = 0; i < 6; ++i) Target->RTE.PWM.Cmp[i] = Target->TBPRD/2U;
-        Struct_Drive_Cmd Cmd;
-        Cmd.is_Enb = Samples[8]!=0;
-        Cmd.Target = (float)Samples[7];
-        Cmd.e_Src = Opt->is_Spd_Mode ? PE_SPEED : PE_TORQUE;
-        e_Status = F28335_Target_Virtual_Step(Target, &Raw, &Cmd);
+        Struct_Drive_Cmd Drive_Cmd;
+        Drive_Cmd.is_Enb = Samples[8]!=0;
+        Drive_Cmd.Target = (float)Samples[7];
+        Drive_Cmd.e_Src = Opt->is_Spd_Mode ? PE_SPEED : PE_TORQUE;
+        e_Status = F28335_Target_Virtual_Step(Target, &Raw, &Drive_Cmd);
     } else {
         Struct_Drive_In In;
         if (!Replay_In_Read(&Target->RTE,k,Samples,&In)) return false;
         if (Opt->is_Board_Timing) {
-            const uint32_t Period = Target->RTE.Active.Cfg.Period;
+            const uint32_t Period = Target->RTE.Active.Cfg.PWM_Period;
             In.Time.Sample_Time[0] = In.Time.Sample_Time[1] = In.Now - Period/2U;
             In.Time.Load_Time = In.Now + Period;
             In.Time.Center_Time[0] = In.Time.Center_Time[1] = In.Time.Load_Time + Period/2U;
         }
-        if (Opt->is_Spd_Mode) In.Cmd.e_Src = PE_SPEED;
+        if (Opt->is_Spd_Mode) In.Drive_Cmd.e_Src = PE_SPEED;
         e_Status = F28335_Target_PWM_Step(Target, In.Now, &In);
     }
     const uint16_t Trip_Phs_Mask = Opt->Exit_Trip_At == k ? 1 : 0;

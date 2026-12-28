@@ -6,14 +6,14 @@
 /* 对照零点和两端码值。拒绝时保留调用方原值。 */
 static int Test_ADC(void)
 {
-    const Struct_ADC Calib = {4095, 2048, 0.125f};
+    const Struct_ADC ADC_Calib = {4095, 2048, 0.125f};
     float Value;
-    CHECK(ADC_Convert(0, Calib, &Value) && Value == -256.0f);
-    CHECK(ADC_Convert(2048, Calib, &Value) && Value == 0.0f);
-    CHECK(ADC_Convert(4095, Calib, &Value) && Value == 255.875f);
-    CHECK(!ADC_Convert(4096, Calib, &Value) && Value == 255.875f);
+    CHECK(ADC_Convert(0, ADC_Calib, &Value) && Value == -256.0f);
+    CHECK(ADC_Convert(2048, ADC_Calib, &Value) && Value == 0.0f);
+    CHECK(ADC_Convert(4095, ADC_Calib, &Value) && Value == 255.875f);
+    CHECK(!ADC_Convert(4096, ADC_Calib, &Value) && Value == 255.875f);
     CHECK(!ADC_Convert(0, (Struct_ADC){4095, 0, NAN}, &Value) && Value == 255.875f);
-    CHECK(!ADC_Convert(0,Calib,NULL));
+    CHECK(!ADC_Convert(0,ADC_Calib,NULL));
     const Struct_ADC Invalid[]={{0,0,1},{10,11,1},{10,0,0},{10,0,FLT_MAX}};
     for (unsigned i=0;i<sizeof Invalid/sizeof *Invalid;++i)
         CHECK(!ADC_Convert(2,Invalid[i],&Value) && Value==255.875f);
@@ -24,30 +24,30 @@ static int Test_ADC(void)
 static int Test_PWM(void)
 {
     const Struct_Bridge Bridges[2] = {
-        {3, 0, {0.1f, 0.9f}}, {3, 0, {0.2f, 0.8f}}
+        {3,{0.1f, 0.9f}}, {3,{0.2f, 0.8f}}
     };
-    Struct_Actuation Req = {.is_Valid = true, .is_Permit = true, .e_Gate = PE_GATE_PWM,
+    Struct_Actuation Gate_Req = {.is_Valid = true, .is_Permit = true, .e_Gate = PE_GATE_PWM,
                            .Duty = {{0.125f, 0.375f, 0.875f, 0.25f, 0.5f, 0.75f}}};
     const uint16_t Expected[6] = {13, 38, 88, 25, 50, 75};
     uint16_t Cmp[6] = {0};
-    const Struct_Bridge Reversed[2]={{3,0,{0.9f,0.1f}},Bridges[1]};
-    CHECK(!PWM_Cmp_Step(&Req,Reversed,100,Cmp) && !Cmp[0] && !Cmp[5]);
-    CHECK(PWM_Cmp_Step(&Req, Bridges, 100, Cmp));
+    const Struct_Bridge Reversed[2]={{3,{0.9f,0.1f}},Bridges[1]};
+    CHECK(!PWM_Cmp_Step(&Gate_Req,Reversed,100,Cmp) && !Cmp[0] && !Cmp[5]);
+    CHECK(PWM_Cmp_Step(&Gate_Req, Bridges, 100, Cmp));
     CHECK(!memcmp(Cmp, Expected, sizeof Expected));
-    Req.Duty.X[0] = 0.5f;
+    Gate_Req.Duty.X[0] = 0.5f;
     /* 同一占空比在 C 相取 88，在 U 相取第二桥上限 80。 */
-    Req.Duty.X[3] = Req.Duty.X[2];
+    Gate_Req.Duty.X[3] = Gate_Req.Duty.X[2];
     const uint16_t Limited_U[6] = {50, 38, 88, 80, 50, 75};
-    CHECK(PWM_Cmp_Step(&Req, Bridges, 100, Cmp));
+    CHECK(PWM_Cmp_Step(&Gate_Req, Bridges, 100, Cmp));
     CHECK(!memcmp(Cmp, Limited_U, sizeof Limited_U));
-    Req.Duty.X[3] = 0.25f;
-    Req.Duty.X[5] = 0.875f;
+    Gate_Req.Duty.X[3] = 0.25f;
+    Gate_Req.Duty.X[5] = 0.875f;
     const uint16_t Limited_W[6] = {50, 38, 88, 25, 50, 80};
-    CHECK(PWM_Cmp_Step(&Req, Bridges, 100, Cmp));
+    CHECK(PWM_Cmp_Step(&Gate_Req, Bridges, 100, Cmp));
     CHECK(!memcmp(Cmp, Limited_W, sizeof Limited_W));
-    Req.Duty.X[5] = 0.75f;
-    Req.is_Permit = false;
-    CHECK(!PWM_Cmp_Step(&Req, Bridges, 100, Cmp));
+    Gate_Req.Duty.X[5] = 0.75f;
+    Gate_Req.is_Permit = false;
+    CHECK(!PWM_Cmp_Step(&Gate_Req, Bridges, 100, Cmp));
     CHECK(!memcmp(Cmp, Limited_W, sizeof Limited_W));
     return 0;
 }
@@ -69,13 +69,13 @@ static int Test_PWM_Lim(void)
         {10000,{0.10013f,0.10014f},1,0}, {10000,{0.1001f,0.10011f},1001,1001},
         {65475,{0.1f,0.9f},6548,58927}
     };
-    const Struct_Bridge Full = {3,0,{0,1}};
+    const Struct_Bridge Full = {3,{0,1}};
     Struct_Bridge Bridge_B[2] = {Full,Full};
     const Struct_PWM_Lim Old = {{11,22},{33,44}};
     Struct_PWM_Lim PWM_Lim = Old;
-    Struct_Actuation Req = {.is_Valid=true,.is_Permit=true,.e_Gate=PE_GATE_PWM};
+    Struct_Actuation Gate_Req = {.is_Valid=true,.is_Permit=true,.e_Gate=PE_GATE_PWM};
     uint16_t Cnt[6]={1,2,3,4,5,6};
-    CHECK(!PWM_Cmp_Step(&Req,Bridge_B,0,Cnt) && Cnt[0]==1 && Cnt[5]==6);
+    CHECK(!PWM_Cmp_Step(&Gate_Req,Bridge_B,0,Cnt) && Cnt[0]==1 && Cnt[5]==6);
     for (unsigned i=0; i<sizeof Cases/sizeof Cases[0]; ++i) {
         const uint16_t Top=Cases[i].Top;
         const Struct_Range Range=Cases[i].Duty;
@@ -101,7 +101,7 @@ static int Test_PWM_Lim(void)
 /* 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。 */
 static int Test_PWM_Quantization(void)
 {
-    Struct_Bridge Bridge_B[2]={{3,0,{0.1f,0.9f}}, {3,0,{0.2f,0.8f}}};
+    Struct_Bridge Bridge_B[2]={{3,{0.1f,0.9f}}, {3,{0.2f,0.8f}}};
     const Struct_Actuation Good={.e_Gate=PE_GATE_PWM, .is_Valid=true, .is_Permit=true,
         .Duty={{0.5f,0.5f,0.5f,0.5f,0.5f,0.5f}}};
     const uint16_t Old[6]={11,22,33,44,55,66};
@@ -141,7 +141,7 @@ static int Test_PWM_Quantization(void)
         for (int i=0; i<3; ++i)
             CHECK(PWM.Cmp[i]==(uint16_t)floorf(Req_A.Duty.X[i]*7500.0f+0.5f));
     }
-    Struct_Bridge Full[2]={{3,0,{0,1}},{3,0,{0,1}}};
+    Struct_Bridge Full[2]={{3,{0,1}},{3,{0,1}}};
     Struct_PWM Largest={.Top=UINT16_MAX};
     CHECK(PWM_Cmp_Lim_Prepare(Full,Largest.Top,&Largest.Lim));
     Req_A.Duty=(Struct_Phs){{0,0.5f,1,1,0,0.5f}};

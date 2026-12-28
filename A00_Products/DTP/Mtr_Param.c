@@ -25,7 +25,7 @@ const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
 bool Mtr_Param_Convert(const Struct_Mtr_Param *Record, Struct_Mtr *Mtr)
 {
     if (!Record || !Mtr || !Record->Ver || !Record->Name || !Record->e_ID ||
-        Record->Shift != PE_PI_DIV_6_F || !isfinite(Record->J) || Record->J <= 0) return false;
+        Record->Wdg_Shift != PE_PI_DIV_6_F || !isfinite(Record->J) || Record->J <= 0) return false;
     Struct_Mtr Cand = {Record->Rs, Record->Psif, Record->Modal, Record->Np};
     if (Record->e_Basis == MTR_SELF_MUTUAL) {
         for (int i = 0; i < PE_AXES; ++i) if (Record->Modal.X[i] != 0) return false;

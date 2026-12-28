@@ -106,7 +106,7 @@ else
 end
 fault = find(E.FAULTS~=0,1);
 if ~isempty(fault)
-    fprintf('MBD first_fault EVENT=%d FAULTS=%u TRIP_EXIT=%d\n',E.EVENT(fault),E.FAULTS(fault),E.TRIP_EXIT(fault));
+    fprintf('MBD first_fault EVENT=%d FAULTS=%u EXIT_TRIP_PHASE_MASK=%d\n',E.EVENT(fault),E.FAULTS(fault),E.EXIT_TRIP_PHASE_MASK(fault));
 end
 % 首次差异、首次故障和指定事件分别保留上下文，故障注入本身不判为失配。
 focus = unique([first(:);fault(:);find(double(E.EVENT)==opt.event)]);
@@ -114,11 +114,11 @@ if isempty(focus), focus = n; end
 for row = focus.'
     ix = max(1,row-1):min(n,row+1);
     fprintf('MBD context EVENT=%u\n',E.EVENT(row));
-    context = E(ix,{'EVENT','SAMPLE','MODE','FAULTS','LOOP_CALLED','INTEGRATED','REQUEST','TRIP_EXIT','LOAD_ID'});
+    context = E(ix,{'EVENT','SAMPLE','MODE','FAULTS','CUR_LOOP_CALLED','CUR_INT_COMMIT','PWM_REQ_VALID','EXIT_TRIP_PHASE_MASK','LOAD_ID'});
     if hasY, context.PERMIT = s.y(ix,7); end
     disp(context);
     if p.speedMode
-        disp([E(ix,{'EVENT','SPEED_DUE','SPEED_CALLED','SPEED_UPDATED','SPEED_VALID','CMD_VALID','TORQUE_ORIGIN'}) ...
+        disp([E(ix,{'EVENT','SPEED_DUE','SPEED_CALLED','SPEED_UPDATED','SPEED_CTRL_VALID','CUR_CMD_VALID','TORQUE_ORIGIN'}) ...
             D(ix,{'SPEED_FBK','SPEED_NOW','TORQUE_HOLD','TORQUE_READ'})]);
     end
     if p.rawIO
@@ -129,7 +129,7 @@ for row = focus.'
     end
     if isequal(row,first) || opt.event==double(E.EVENT(row))
         for axis = ["MD" "MQ" "DD" "DQ"]
-            fields = ["I_REF_" "I_FBK_" "U_RAW_" "U_FF_" "U_CMD_" "INT_OLD_" "INT_CAND_" "INT_STATE_"] + axis;
+            fields = ["I_REF_" "I_FBK_" "U_PI_PRE_SAT_" "U_FF_" "U_CMD_" "INT_OLD_" "INT_CAND_" "INT_STATE_"] + axis;
             disp([E(ix,{'EVENT'}) D(ix,fields)]);
         end
     end

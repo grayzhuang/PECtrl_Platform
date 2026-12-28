@@ -123,6 +123,9 @@ static void GPIO_Init(void)
     GpioCtrlRegs.GPADIR.bit.GPIO16 = 0;
     GpioCtrlRegs.GPAMUX1.bit.GPIO13 = 0;
     GpioCtrlRegs.GPAMUX2.bit.GPIO16 = 0;
+    /* 两桥 VFO 均为异步输入。GPIO15 复用 1 时，输出方向会选中 XHOLDA。 */
+    GpioCtrlRegs.GPADIR.bit.GPIO12 = 0;
+    GpioCtrlRegs.GPADIR.bit.GPIO15 = 0;
     GpioCtrlRegs.GPAQSEL1.bit.GPIO12 = 3;
     GpioCtrlRegs.GPAQSEL1.bit.GPIO15 = 3;
     GpioCtrlRegs.GPAMUX1.bit.GPIO12 = 1; /* TZ1，ABC VFO */
@@ -263,11 +266,11 @@ void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
     AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
     EPwm1Regs.ETCLR.bit.SOCA = 1;
     Raw->Trip_Phs_Mask = F28335_TZ_Read();
-    Raw->is_Inhibited = GPIO_Isolated();
+    Raw->is_PWM_Inhibited = GPIO_Isolated();
     /* 离线校零同时要求六路保持连续强制低。这里只能回读 MCU 内部状态。 */
     for (int i = 0; i < 6; ++i)
         if (PWM[i]->AQCSFRC.all != 5U || PWM[i]->DBCTL.bit.POLSEL != DB_ACTV_HI)
-            Raw->is_Inhibited = false;
+            Raw->is_PWM_Inhibited = false;
 }
 
 void ePWM_Cmp_Write(const uint16_t Cmp[6])

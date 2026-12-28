@@ -91,7 +91,7 @@ def events(node, data, owner, storage):
             call = source(n, data)
             # --base 也可能来自符号迁移前的版本。
             if not re.match(r"(?:(?:__builtin_)?mem\w+|.*(?:Rst|Reset|Latch\w*|Init|Rebind|Commit)|"
-                            r"Drive_Mode_Set|Drive_RTE_Inhibit|change_mode|pe_rte_inhibit)\s*\(", call):
+                            r"Drive_Mode_Set|Drive_Flt_Finish|Drive_RTE_Inhibit|change_mode|pe_rte_inhibit)\s*\(", call):
                 continue
             key = "transfer"
         elif kind == "CompoundAssignOperator" or op in ("=", "++", "--"):

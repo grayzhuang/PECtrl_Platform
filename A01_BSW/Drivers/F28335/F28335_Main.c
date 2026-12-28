@@ -23,7 +23,7 @@ __interrupt void ePWM_ISR(void)
     EPwm1Regs.ETCLR.bit.INT = 1;
     F28335_Drv_Acquire(&Raw);
     const Enum_Status e_Status = F28335_Target_IO_Step(&Target, &Raw);
-    const bool is_Permit = e_Status == PE_OK && !Target.RTE.PWM.is_Inhibited;
+    const bool is_Permit = e_Status == PE_OK && !Target.RTE.PWM.is_Inhibit_Cmd;
     if (is_Permit) ePWM_Cmp_Write(Target.RTE.PWM.Cmp);
     else F28335_ePWM_Inhibit();
 
@@ -69,7 +69,7 @@ static void ePWM_IRQ_Init(void)
 static void Background_Step(void)
 {
     /* 空闲时准备冻结的请求。无输入源时只读状态，不推进控制。 */
-    if (Target.RTE.Calib.e_Status == PE_QUEUED) Calib_Idle_Step(&Target.RTE);
+    if (Target.RTE.Param_Calib.e_Status == PE_QUEUED) Param_Calib_Idle_Step(&Target.RTE);
     ++Idle_Cnt;
 }
 

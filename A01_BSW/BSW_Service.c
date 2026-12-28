@@ -3,26 +3,26 @@
 #include <math.h>
 #include <float.h>
 
-bool Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Cmd)
+bool Drive_Cmd_Pair_Step(uint16_t Enb_Mask, uint16_t Rst_Mask, bool is_Mapped, Struct_Drive_Cmd *Drive_Cmd)
 {
-    if (!Cmd) return false;
-    const bool is_Valid = Cmd->is_Valid && is_Mapped && (Enb_Mask == 0 || Enb_Mask == 3) &&
+    if (!Drive_Cmd) return false;
+    const bool is_Valid = Drive_Cmd->is_Valid && is_Mapped && (Enb_Mask == 0 || Enb_Mask == 3) &&
         (Rst_Mask == 0 || Rst_Mask == 3) && !(Enb_Mask && Rst_Mask) &&
-        (Cmd->e_Src == PE_TORQUE || Cmd->e_Src == PE_SPEED) &&
-        isfinite(Cmd->Target) && In_Range(0, Cmd->Trq) &&
-        (!Enb_Mask || Cmd->Trq.Low != Cmd->Trq.High);
-    Cmd->is_Valid = is_Valid;
-    Cmd->is_Enb = is_Valid && Enb_Mask == 3;
-    Cmd->is_Rst = is_Valid && Rst_Mask == 3;
+        (Drive_Cmd->e_Src == PE_TORQUE || Drive_Cmd->e_Src == PE_SPEED) &&
+        isfinite(Drive_Cmd->Target) && In_Range(0, Drive_Cmd->Trq_Lim) &&
+        (!Enb_Mask || Drive_Cmd->Trq_Lim.Low != Drive_Cmd->Trq_Lim.High);
+    Drive_Cmd->is_Valid = is_Valid;
+    Drive_Cmd->is_Enb = is_Valid && Enb_Mask == 3;
+    Drive_Cmd->is_Rst = is_Valid && Rst_Mask == 3;
     return is_Valid;
 }
 
-bool ADC_Convert(uint16_t Code, Struct_ADC Calib, float *Value)
+bool ADC_Convert(uint16_t Code, Struct_ADC ADC_Calib, float *Value)
 {
-    if (!Value || !Calib.Max_Code || Code > Calib.Max_Code ||
-        !In_Range(Calib.Zero, (Struct_Range){0, (float)Calib.Max_Code}) ||
-        !isfinite(Calib.Scale) || Calib.Scale == 0) return false;
-    const float Result = ((float)Code - Calib.Zero)*Calib.Scale;
+    if (!Value || !ADC_Calib.Max_Code || Code > ADC_Calib.Max_Code ||
+        !In_Range(ADC_Calib.Zero, (Struct_Range){0, (float)ADC_Calib.Max_Code}) ||
+        !isfinite(ADC_Calib.Scale) || ADC_Calib.Scale == 0) return false;
+    const float Result = ((float)Code - ADC_Calib.Zero)*ADC_Calib.Scale;
     if (!isfinite(Result)) return false;
     *Value = Result;
     return true;
@@ -153,12 +153,12 @@ static uint16_t PWM_Quantize(float Duty, float Top, uint16_t Low, uint16_t High)
     return N < Low ? Low : N > High ? High : N;
 }
 
-bool PWM_Cmp_Step(const Struct_Actuation *Req, const Struct_Bridge Bridge[2], uint16_t Top,
+bool PWM_Cmp_Step(const Struct_Actuation *Gate_Req, const Struct_Bridge Bridge[2], uint16_t Top,
                   uint16_t Cmp[6])
 {
     Struct_PWM_Lim Cmp_Lim;
-    if (!Req || !Cmp || !Bridge || !Top || !Req->is_Valid || !Req->is_Permit ||
-        Req->e_Gate != PE_GATE_PWM || !Bridge_Valid(&Bridge[0]) ||
+    if (!Gate_Req || !Cmp || !Bridge || !Top || !Gate_Req->is_Valid || !Gate_Req->is_Permit ||
+        Gate_Req->e_Gate != PE_GATE_PWM || !Bridge_Valid(&Bridge[0]) ||
         !Bridge_Valid(&Bridge[1]) || !PWM_Cmp_Lim_Prepare(Bridge, Top, &Cmp_Lim))
         return false;
     /* 独立调用可提供任意浮点值。整组成功才写调用者的数组。 */
@@ -167,7 +167,7 @@ bool PWM_Cmp_Step(const Struct_Actuation *Req, const Struct_Bridge Bridge[2], ui
         const Struct_Range Range = Bridge[j].Duty;
         for (unsigned k = 0; k < 3; ++k) {
             const unsigned i = 3U*j + k;
-            const float Duty = Req->Duty.X[i];
+            const float Duty = Gate_Req->Duty.X[i];
             if (!isfinite(Duty)) return false;
             Next[i] = Duty <= Range.Low ? Cmp_Lim.Low[j] : Duty >= Range.High ? Cmp_Lim.High[j] :
                       PWM_Quantize(Duty, Top, Cmp_Lim.Low[j], Cmp_Lim.High[j]);

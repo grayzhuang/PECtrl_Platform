@@ -25,7 +25,7 @@ int main(int argc, char **argv)
            PE_PARAM_SOURCE,(unsigned)CFG_MOTOR);
     printf(" \"configuration\":{\"phaseCount\":6,\"windingCount\":2,\"windingShiftDeg\":%.9g,"
            "\"polePairs\":%u,\"periodUs\":%lu},\n",
-           Record->Shift*180.0f/PE_PI_F,(unsigned)Record->Np,(unsigned long)Cfg.Period);
+           Record->Wdg_Shift*180.0f/PE_PI_F,(unsigned)Record->Np,(unsigned long)Cfg.PWM_Period);
     printf(" \"electrical\":{\"Rs\":%.9g,\"Psif\":%.9g,",Record->Rs,Record->Psif);
     if (is_Modal) {
         printf("\"inductanceBasis\":\"modal\",\"LdMu\":%.9g,\"LqMu\":%.9g,"

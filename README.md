@@ -2,7 +2,7 @@
 
 面向电机驱动和数字电源的电力电子控制开发平台。用同一份 C99 控制算法运行 PC 闭环示例，并通过 Simulink C Caller 复用该算法。
 
-公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM 和 Trip Zone。当前仅做离线检查，功率引脚保持隔离。
+公开示例覆盖单回路 PI、静止绕组、同步 Buck 和双三相 PMSM。PC 测试可独立运行。Simulink 试验复用主机 C 库。F28335 的 CCS RAM 工程已接入八路电流自动校零、AD2S1210 位置与故障采集、六路内部 ePWM 和 Trip Zone。目前只做了离线验证，板端运行及功率输出尚未实测。
 
 ## 第一次运行
 
@@ -36,7 +36,10 @@ pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label Unit
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'Unit,BSW'
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Label 'BSW,FaultInjection'
 pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Case 'pi,invalid'
+pwsh -NoProfile -File ./A09_Tools/TestPc.ps1 -Case 'motion_feedback,timing,asw_limits'
 ```
+
+旧筛选名 `motion_division` 已改为 `motion_feedback`，用于固定十拍测速和单拍保护。角度预测归入 `timing`。原码启动时序用 `pwm_raw_startup`，独立控制单元的数值边界用 `asw_limits`，整机限矩与撤权用 `dynamic_limits`。
 
 多个标签取交集，`-Case` 接受一个或多个完整登记名，大小写均须匹配。筛选为空或指定名称未全部命中时失败。筛选运行不更新两份 CSV。每轮结果位于 `Build/TestResults/<本轮目录>/`，包含 `summary.json`、`junit.xml` 和 `cases/<用例名>/` 的输出与错误日志。脚本在 `Build/pc/TestResult.json` 保留最近一轮的状态。目录职责见[测试组织](A08_Doc/Architecture.md#测试组织)。
 
@@ -145,7 +148,7 @@ open_system(libraryFile);
 
 Plant 的两路直流源由 `plant.Dc_Bus_Volt_Set` 设置，默认均为 48 V。PC 回放在原 11 列之后逐拍追加 ABC、UVW 的母线电压和有效掩码，正常示例追加 `48 48 3`。[回放接口](A08_Doc/DualThreePhase.md#sim-controller)和电机快照已换版，旧记录需要补齐对应的实测列。使用新版本前重新构建并从初态启动。
 
-两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。第 7 路控制量 `PWM_PERMIT` 表示本拍软件许可。Plant 的 `PwmPermit` 为零时当拍封锁十二路门极，重新许可要等新命令装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，板端 RAM 工程仍固定禁用。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
+两个模式均每 100 μs 调用一次 C99 控制器。电流在峰值锁存，50 μs 后过零中断读取旋变和 ADC，新比较值在再过 100 μs 的下一过零点装载。第 7 路控制量 `PWM_PERMIT` 表示本拍软件许可。Plant 的 `PwmPermit` 为零时当拍封锁十二路门极，重新许可要等新命令装载。仿真将虚拟外设的原始帧交给产品采集、校零与控制服务，运行命令由仿真环境提供。死区与每周期步数可以在 `Plant` 参数窗口调整。开关模式下执行 `open_system('PeDualHarness/Plant/Inverters/Switching/PWM/PWM Scope')` 可查看载波、占空比与两桥的代表相门极。详见[双三相算例与验证范围](A08_Doc/DualThreePhase.md#simscape-plant)。
 
 可在 MATLAB 中按[测点名](A08_Doc/DualThreePhase.md#sim-controller)查看内部信号。每一行对应一个 PWM 事件，事件从 0 开始计数。
 
@@ -165,13 +168,21 @@ legend('给定','反馈')
 
 ## 状态审核与调用方迁移
 
-双三相 `Struct_Drive_State` 的控制状态保存在 `Ctrl` 子结构中，依次为 `Spd`、`Cur`、`is_Published`。外部直接访问成员的代码需改路径并重编。整拍速度模式首次获准到期时从拍初反馈起步。详见[运行和重建边界](A08_Doc/DualThreePhase.md#入口和所有权)。
+双三相控制入口接收 `In.Drive_Cmd`（整机命令），内部函数 `Drive_Cmd_Edge_Step` 识别使能和复位上升沿。控制器在 `Out.Cur_Cmd` 发布四轴电流给定，`Out.Gate_Req` 保存门极请求。普通 PWM 软件许可还取决于 RTE 和出口复核。ADC 校零状态为 `PE_ADC_CALIB`，参数标定使用 `Param_Calib_*` 系列接口。
+
+升级时按[符号迁移表](A08_Doc/Symbol_Names.csv)中的所属类型或函数区分同名字段，更新调用方并一起重编。仿真脚本按[观测目录](A06_Simulation/PC/PC_PWM_ISR.h)更新列名。例如，电流给定有效位改用 `E.CUR_CMD_VALID`，软件 PWM 请求有效位改用 `E.PWM_REQ_VALID`。`Diag` 与 `Event` 的列序、类型和单位保持不变。
+
+按名称连接 Plant 时，机械角和机械角速度端口分别使用 `Theta_Mech` 和 `Omega_Mech`。单独运行 `PePlantProbe` 时，原工作区变量 `command` 改为 `dutyCmd`，仍传入六相占空比列向量。调用示例见 [TestPeDrive](A06_Simulation/Simulink/TestPeDrive.m)。
+
+双三相 `Struct_Drive_State` 的控制状态保存在 `Ctrl` 子结构中，依次为 `Spd`、`Cur`、`is_Cur_Cmd_Published`。外部直接访问成员的代码需改路径并重编。整拍速度模式首次获准到期时从拍初反馈起步。详见[运行和重建边界](A08_Doc/DualThreePhase.md#入口和所有权)。
 
 修改跨拍状态时运行 `pwsh -File ./A09_Tools/TestPc.ps1 -StateAudit`。此入口需要 Python 3.9+ 和 Clang，执行声明与写入比对、反例和 PC 回归。普通全量回归在工具齐备时自动比对。差异定位与候选文件见[主机状态审核](A08_Doc/Architecture.md#主机状态审核)。
 
 ## 复用控制库
 
 双三相产品通过构建或受控切版发布参数。调用 ASW 时保持参数及本拍快照只读。整拍回放用 `Drive_Ctrl_Step`，独立电机回放用 `Mtr_Ctrl_Step`。外部四轴输入用控制库 `Cur_Ctrl_By_Ref_Step` 或 `Cur_Ctrl_Step`，调用方自行处理状态提交。独立给定失败时的斜坡状态及 PWM 量化约束见[双三相接口说明](A08_Doc/DualThreePhase.md)。
+
+双三相速度与转矩给定按零直轴换算并限流，电压限制在调节和调制中处理。`Cur_Cmd_Gen_Step` 和 `Cur_Cmd_Gen_Range_Step` 已移除母线电压数组形参。`Struct_Bridge` 移除预留电压，给定配置与结果移除候选表、弱磁与投影选项。故障字位 16 留空，其他位号保持。升级时同步调整初始化、调用和故障解码，重新编译全部使用方。见[双三相接口说明](A08_Doc/DualThreePhase.md)。
 
 从旧版升级时，先按[工程文件名迁移对照](A08_Doc/File_Names.md)更新头文件引用和编译清单。例如，PI 模块使用 [PI_Reg.h](A03_ControlLib/PI_Reg.h) 和 [PI_Reg.c](A03_ControlLib/PI_Reg.c)，仍链接 CMake 目标 `pe_control`。按 [C 符号迁移表](A08_Doc/Symbol_Names.csv)更新函数、类型和成员引用。原 `pe_pi_step` 改为 `PI_Reg_Step`，未保留旧名别名，所有调用方须一起重编。
 
@@ -181,6 +192,7 @@ legend('给定','反馈')
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。`Struct_Drive_Param` 新增[快环派生量](A08_Doc/DualThreePhase.md#入口和所有权)，升级时重新编译全部调用方并初始化整机状态，旧版二进制状态不能复用。
 - [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。有限占空比和舍入后的计数分别按桥限幅，六路整组交付。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `Struct_PWM` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。
+- [旋变测速](A08_Doc/DualThreePhase.md#motion-feedback)每 100 µs 用固定十拍机械角差分和两级低通更新控制速度，超速保护独立使用单拍差分和一级低通。换算比例在参数构建时确定。升级须重新编译、重建参数并冷启动。工程量帧接入时应在使能前提供连续位置历史。
 - 复用整个控制回路时，链接 `pe_rte`，由产品实现 [BSP_Intf.h](A04_Interface/BSP_Intf.h) 的两个函数。配置 `-DPE_BUILD_PC=OFF` 可关闭 PC 驱动、演示与测试。
 - 在 Windows 上可用 `pwsh -File ./A09_Tools/TestC28x.ps1 -CompilerRoot <TI编译器根目录>` 做离线编译。编译器根目录应包含 `bin/cl2000.exe` 和 `include`。脚本使用 C28x、FPU32 和 COFF ABI，只生成目标文件。
 - 加上 `-C2000WareRoot <C2000Ware根目录>` 会用 F28335 命令文件和 TI 标准 RTS 链接[离线探针](A07_Tests/Target/F28335/Test_DTP_Link.c)，输出 `Build/c28/link_dtp.map`。探针没有设备初始化和 ISR，禁止烧录。

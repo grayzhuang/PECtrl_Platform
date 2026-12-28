@@ -18,7 +18,7 @@ typedef struct {
     uint16_t RDC_Flt;            /* 帧尾 8 位，仅在 PE_RDC_OK 时有效 */
     Enum_RDC_Status e_Pos_Status;
     uint16_t Trip_Phs_Mask;          /* 六个 OST 锁存位，顺序 A B C U V W */
-    bool is_ADC_Ready, is_Inhibited;     /* 仅确认 MCU 内部禁止状态 */
+    bool is_ADC_Ready, is_PWM_Inhibited;     /* 仅确认 MCU 内部禁止状态 */
 } Struct_F28335_Raw;
 
 /* 两次接收各 12 位，先取位置字，再取低八位故障。 */

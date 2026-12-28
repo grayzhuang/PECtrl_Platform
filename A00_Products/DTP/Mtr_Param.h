@@ -11,7 +11,7 @@ typedef struct {
     Enum_Mtr_ID e_ID;
     const char *Name;
     uint16_t Ver, Np;
-    float Rs, Psif, Shift, J; /* 每相 Ω、每组 Wb、电角 rad、kg·m² */
+    float Rs, Psif, Wdg_Shift, J; /* 每相 Ω、每组 Wb、电角 rad、kg·m² */
     Enum_Mtr_Basis e_Basis;
     Struct_Axes Modal; /* H */
     float Self_Dx, Self_Qx, Mutual_Dx, Mutual_Qx; /* H，与 Modal 互斥 */

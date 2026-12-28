@@ -26,7 +26,7 @@ bool Mtr_Valid(const Struct_Mtr *Mtr)
 
 bool Bridge_Valid(const Struct_Bridge *Bridge)
 {
-    return Bridge && Bridge->Peak > 0 && isfinite(Bridge->Peak) && Bridge->Reserve >= 0 && isfinite(Bridge->Reserve) &&
+    return Bridge && Bridge->Cur_Peak_Max > 0 && isfinite(Bridge->Cur_Peak_Max) &&
            Bridge->Duty.Low >= 0 && Bridge->Duty.Low < Bridge->Duty.High && Bridge->Duty.High <= 1;
 }
 
@@ -66,9 +66,9 @@ bool Dual_Dq_iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
     return true;
 }
 
-static inline void Phs_Trig(const float Ang[2], bool is_Shared, Struct_Rotation Pair[2])
+static inline void Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2])
 {
-    const float Cos = cosf(Ang[0]), Sin = sinf(Ang[0]);
+    const float Cos = cosf(Theta_Elec[0]), Sin = sinf(Theta_Elec[0]);
     Pair[0].Cos = Cos;
     Pair[0].Sin = Sin;
     if (is_Shared) {
@@ -77,30 +77,30 @@ static inline void Phs_Trig(const float Ang[2], bool is_Shared, Struct_Rotation 
         Pair[1].Cos = Cos*Cos_30 + Sin*0.5f;
         Pair[1].Sin = Sin*Cos_30 - Cos*0.5f;
     } else {
-        Pair[1].Cos = cosf(Ang[1]);
-        Pair[1].Sin = sinf(Ang[1]);
+        Pair[1].Cos = cosf(Theta_Elec[1]);
+        Pair[1].Sin = sinf(Theta_Elec[1]);
     }
 }
 
 #if PE_UNIT_TEST
-void UT_Phs_Trig(const float Ang[2], bool is_Shared, Struct_Rotation Pair[2])
+void UT_Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2])
 {
-    Phs_Trig(Ang, is_Shared, Pair);
+    Phs_Trig(Theta_Elec, is_Shared, Pair);
 }
 #endif
 
-bool Phs_To_Axes(const Struct_Phs *Phs, const float Ang[2], Struct_Axes *Axes)
+bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes)
 {
-    if (!Phs || !Ang || !Axes) return false;
-    const float Sample[2] = {Ang_Wrap(Ang[0]), Ang_Wrap(Ang[1])};
-    return isfinite(Sample[0]) && isfinite(Sample[1]) && Cur_Fbk_Step(Phs, Sample, false, Axes);
+    if (!Phs || !Theta_Elec || !Axes) return false;
+    const float Sample[2] = {Ang_Wrap(Theta_Elec[0]), Ang_Wrap(Theta_Elec[1])};
+    return isfinite(Sample[0]) && isfinite(Sample[1]) && Phs_To_Axes_Prepared(Phs, Sample, false, Axes);
 }
 
-bool Cur_Fbk_Step(const Struct_Phs *Phs, const float Sample[2], bool is_Shared, Struct_Axes *Axes)
+bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bool is_Shared, Struct_Axes *Axes)
 {
     Struct_Dq Pair[2];
     Struct_Rotation Rotation[2];
-    Phs_Trig(Sample, is_Shared, Rotation);
+    Phs_Trig(Theta_Sample, is_Shared, Rotation);
     for (int j = 0; j < 2; ++j) {
         const float *Phs_Value = Phs->X + 3*j;
         const float Alpha = (2.0f*Phs_Value[0] - Phs_Value[1] - Phs_Value[2]) * PE_INV_3_F;
@@ -111,24 +111,24 @@ bool Cur_Fbk_Step(const Struct_Phs *Phs, const float Sample[2], bool is_Shared, 
     return Dual_Dq_TransCmdm(Pair, Axes);
 }
 
-bool Axes_To_Phs(const Struct_Axes *Axes, const float Ang[2], Struct_Phs *Phs)
+bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs *Phs)
 {
-    if (!Axes || !Ang || !Phs) return false;
-    const float Center[2] = {Ang_Wrap(Ang[0]), Ang_Wrap(Ang[1])};
+    if (!Axes || !Theta_Elec || !Phs) return false;
+    const float Center[2] = {Ang_Wrap(Theta_Elec[0]), Ang_Wrap(Theta_Elec[1])};
     Struct_Phs Result;
-    if (!isfinite(Center[0]) || !isfinite(Center[1]) || !Cur_Phs_Step(Axes, Center, false, &Result))
+    if (!isfinite(Center[0]) || !isfinite(Center[1]) || !Axes_To_Phs_Prepared(Axes, Center, false, &Result))
         return false;
     for (int i = 0; i < 6; ++i) if (!isfinite(Result.X[i])) return false;
     *Phs = Result;
     return true;
 }
 
-bool Cur_Phs_Step(const Struct_Axes *Axes, const float Center[2], bool is_Shared, Struct_Phs *Phs)
+bool Axes_To_Phs_Prepared(const Struct_Axes *Axes, const float Theta_Center[2], bool is_Shared, Struct_Phs *Phs)
 {
     Struct_Dq Pair[2];
     if (!Dual_Dq_iTransCmdm(Axes, Pair)) return false;
     Struct_Rotation Rotation[2];
-    Phs_Trig(Center, is_Shared, Rotation);
+    Phs_Trig(Theta_Center, is_Shared, Rotation);
     for (int j = 0; j < 2; ++j) {
         const float Cos = Rotation[j].Cos, Sin = Rotation[j].Sin;
         const float Alpha = Pair[j].Dx*Cos - Pair[j].Qx*Sin;
@@ -169,7 +169,7 @@ bool PWM_Mod_Staged_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
 
 static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min, Struct_Range Duty_Range,
                           const Struct_Duty_Window *Window, float Duty[3], float *Span, float *Scale,
-                          bool *is_Limited, bool *is_Corrected)
+                          bool *is_Span_Limited, bool *is_Duty_Corrected)
 {
     float High = Phs_Value[0], Low = Phs_Value[0];
     if (!(fabsf(Phs_Value[0]) <= FLT_MAX * 0.5f)) return false;
@@ -180,28 +180,28 @@ static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min
     }
     const float Center = (High + Low) * 0.5f;
     const float Mid = Window->Mid, Width = Window->Width;
-    const float Effective = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
-    const float Range = High - Low;
-    const bool is_Time_Lim = Range > Effective * Width;
-    float Gain = 1.0f / (is_Time_Lim ? Range : Effective);
-    if (is_Time_Lim) {
+    const float Vdc_Mod = Vdc < Vdc_Mod_Min ? Vdc_Mod_Min : Vdc;
+    const float Volt_Span = High - Low;
+    const bool is_Span_Exceeded = Volt_Span > Vdc_Mod * Width;
+    float Gain = 1.0f / (is_Span_Exceeded ? Volt_Span : Vdc_Mod);
+    if (is_Span_Exceeded) {
         Gain = Width * Gain;
-        *Scale = Effective * Gain;
+        *Scale = Vdc_Mod * Gain;
         if (!(*Scale > 0 && isfinite(*Scale))) return false;
     } else *Scale = 1.0f;
     if (!(Gain > 0 && isfinite(Gain))) return false;
-    *Span = Range;
-    *is_Limited = is_Time_Lim;
-    *is_Corrected = false;
+    *Span = Volt_Span;
+    *is_Span_Limited = is_Span_Exceeded;
+    *is_Duty_Corrected = false;
     for (int i = 0; i < 3; ++i) {
         float Value = Mid + (Phs_Value[i] - Center) * Gain;
         if (!isfinite(Value)) return false;
         if (Value < Duty_Range.Low) {
             Value = Duty_Range.Low;
-            *is_Corrected = true;
+            *is_Duty_Corrected = true;
         } else if (Value > Duty_Range.High) {
             Value = Duty_Range.High;
-            *is_Corrected = true;
+            *is_Duty_Corrected = true;
         }
         Duty[i] = Value;
     }
@@ -212,63 +212,63 @@ bool PWM_Mod_Prepared_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2]
                            const Struct_Duty_Window Window[2], const float Dc_Bus_Volt_Meas[2],
                            float Vdc_Mod_Min, Struct_Mod *Out)
 {
-    Out->Lim_Mask = 0;
-    Out->is_Corrected = false;
+    Out->Span_Lim_Mask = 0;
+    Out->is_Duty_Corrected = false;
     for (int j = 0; j < 2; ++j) {
-        bool is_Limited, is_Corrected;
+        bool is_Span_Limited, is_Duty_Corrected;
         if (!PWM_3Phs_Step(Volt->X + 3*j, Dc_Bus_Volt_Meas[j], Vdc_Mod_Min, Bridge[j].Duty,
                           &Window[j], Out->Duty.X + 3*j,
-                          &Out->Span[j], &Out->Scale[j], &is_Limited, &is_Corrected))
+                          &Out->Span[j], &Out->Scale[j], &is_Span_Limited, &is_Duty_Corrected))
             return false;
-        if (is_Limited) Out->Lim_Mask |= (uint16_t)(1U << j);
-        Out->is_Corrected |= is_Corrected;
+        if (is_Span_Limited) Out->Span_Lim_Mask |= (uint16_t)(1U << j);
+        Out->is_Duty_Corrected |= is_Duty_Corrected;
     }
     return true;
 }
 
-static bool Decouple_Core(const Struct_Mtr *Mtr, const Struct_Axes *Fbk, float Omega, Struct_Axes *Out)
+static bool Cur_Decouple_Core(const Struct_Mtr *Mtr, const Struct_Axes *Fbk, float Omega_Elec, Struct_Axes *Out)
 {
     const float *Inductance = Mtr->Inductance.X, *Cur = Fbk->X;
-    Out->X[PE_MD] = -Omega*Inductance[PE_MQ]*Cur[PE_MQ];
-    Out->X[PE_MQ] = Omega*(Mtr->Psif + Inductance[PE_MD]*Cur[PE_MD]);
-    Out->X[PE_DD] = -Omega*Inductance[PE_DQ]*Cur[PE_DQ];
-    Out->X[PE_DQ] = Omega*Inductance[PE_DD]*Cur[PE_DD];
+    Out->X[PE_MD] = -Omega_Elec*Inductance[PE_MQ]*Cur[PE_MQ];
+    Out->X[PE_MQ] = Omega_Elec*(Mtr->Psif + Inductance[PE_MD]*Cur[PE_MD]);
+    Out->X[PE_DD] = -Omega_Elec*Inductance[PE_DQ]*Cur[PE_DQ];
+    Out->X[PE_DQ] = Omega_Elec*Inductance[PE_DD]*Cur[PE_DD];
     return Axes_Finite(Out);
 }
 
-bool Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega, Struct_Axes *Out)
+bool Cur_Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega_Elec, Struct_Axes *Out)
 {
     Struct_Axes Ff;
-    if (!Out || !Mtr_Valid(Mtr) || !isfinite(Omega) || !Decouple_Core(Mtr, &Fbk, Omega, &Ff))
+    if (!Out || !Mtr_Valid(Mtr) || !isfinite(Omega_Elec) || !Cur_Decouple_Core(Mtr, &Fbk, Omega_Elec, &Ff))
         return false;
     *Out = Ff;
     return true;
 }
 
 bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
-                          const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                          const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out)
 {
-    if (!Gain || !Ref || !Fbk || !Old || !Out || !Mtr_Valid(Mtr) ||
-        !isfinite(Omega) || !Cur_Gain_Valid(Gain, Old)) return false;
-    return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega, Old, Out);
+    if (!Gain || !Ref || !Fbk || !Integral_Old || !Out || !Mtr_Valid(Mtr) ||
+        !isfinite(Omega_Elec) || !Cur_Gain_Valid(Gain, Integral_Old)) return false;
+    return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega_Elec, Integral_Old, Out);
 }
 
 bool Cur_Ctrl_Staged_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
-                          const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                          const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out)
 {
     Struct_Cur_Reg Result;
-    if (!Cur_Ctrl_Prepared_Step(Mtr, Gain, Ref, Fbk, Omega, Old, &Result)) return false;
+    if (!Cur_Ctrl_Prepared_Step(Mtr, Gain, Ref, Fbk, Omega_Elec, Integral_Old, &Result)) return false;
     *Out = Result;
     return true;
 }
 
-bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Old)
+bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Integral_Old)
 {
     for (int i = 0; i < PE_AXES; ++i) {
         const Struct_Range Range = Gain->Volt[i];
-        if (!In_Range(0, Range) || Range.Low == Range.High || !isfinite(Old->X[i]) ||
+        if (!In_Range(0, Range) || Range.Low == Range.High || !isfinite(Integral_Old->X[i]) ||
             !isfinite(Gain->Kp.X[i]) || Gain->Kp.X[i] < 0 ||
             !isfinite(Gain->Ki_Ts.X[i]) || Gain->Ki_Ts.X[i] < 0) return false;
     }
@@ -276,30 +276,30 @@ bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Old)
 }
 
 bool Cur_Ctrl_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
-                            const Struct_Axes *Fbk, float Omega, const Struct_Axes *Old,
+                            const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                             Struct_Cur_Reg *Out)
 {
-    Out->Lim_Mask = 0;
+    Out->PI_Lim_Mask = 0;
     if (Gain->is_Decouple) {
-        if (!Decouple_Core(Mtr, Fbk, Omega, &Out->Ff)) return false;
+        if (!Cur_Decouple_Core(Mtr, Fbk, Omega_Elec, &Out->Volt_Ff)) return false;
     } else {
         static const Struct_Axes Zero = {{0}};
-        Out->Ff = Zero;
+        Out->Volt_Ff = Zero;
     }
     for (int i = 0; i < PE_AXES; ++i) {
         const float Err = Ref->X[i] - Fbk->X[i];
         const Struct_Range Range = Gain->Volt[i];
         float Volt;
-        if (!PI_Axis_Step(Err, Gain->Kp.X[i], Gain->Ki_Ts.X[i], Range.Low, Range.High, Old->X[i],
-                          &Volt, &Out->Next.X[i], &Out->Raw.X[i])) return false;
-        if (Out->Raw.X[i] != Volt) Out->Lim_Mask |= (uint16_t)(1U << i);
-        Out->Volt.X[i] = Volt + Out->Ff.X[i];
+        if (!PI_Axis_Step(Err, Gain->Kp.X[i], Gain->Ki_Ts.X[i], Range.Low, Range.High, Integral_Old->X[i],
+                          &Volt, &Out->Integral_Cand.X[i], &Out->Volt_PI_Pre_Sat.X[i])) return false;
+        if (Out->Volt_PI_Pre_Sat.X[i] != Volt) Out->PI_Lim_Mask |= (uint16_t)(1U << i);
+        Out->Volt_Cmd.X[i] = Volt + Out->Volt_Ff.X[i];
     }
-    return !Gain->is_Decouple || Axes_Finite(&Out->Volt);
+    return !Gain->is_Decouple || Axes_Finite(&Out->Volt_Cmd);
 }
 
 bool Cur_Ctrl_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, Struct_Axes Ref, Struct_Axes Fbk,
-                   float Omega, Struct_Axes Old, Struct_Cur_Reg *Out)
+                   float Omega_Elec, Struct_Axes Integral_Old, Struct_Cur_Reg *Out)
 {
-    return Cur_Ctrl_By_Ref_Step(Mtr, Gain, &Ref, &Fbk, Omega, &Old, Out);
+    return Cur_Ctrl_By_Ref_Step(Mtr, Gain, &Ref, &Fbk, Omega_Elec, &Integral_Old, Out);
 }
