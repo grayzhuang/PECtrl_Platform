@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_CAN.c
+ * @brief F28335 eCAN-A 邮箱配置、中断收帧与后台发送。
+ */
+
 #include "DSP28x_Project.h"
 #include "F28335_Drv_Internal.h"
 
@@ -9,6 +14,14 @@ static volatile struct MBOX *const CAN_Tx[PE_CAN_COUNT] = {
 };
 static const uint16_t CAN_Box[PE_CAN_COUNT] = {31,30,28,27,26,25,24};
 
+/**
+ * @brief 有界轮询 eCAN 配置模式确认位。
+ *
+ * @param[in]  Expected  掩码后的 CCE 期望值，置位为 16，清零为 0
+ *
+ * @retval true   期限内已读到期望位型。
+ * @retval false  等待超时。
+ */
 static bool CAN_CCE_Wait(uint32_t Expected)
 {
     const uint32_t Start = F28335_Timer_Read();
@@ -22,6 +35,7 @@ static bool CAN_CCE_Wait(uint32_t Expected)
     return false;
 }
 
+/** @brief 用 CCE 握手包围位时序配置，再启用命令和反馈邮箱。 */
 bool F28335_CAN_Init(void)
 {
     /* SPRUI07 §13，控制寄存器均用 32 位访问。时钟 75 MHz / 5 / (1+8+6)。 */
@@ -69,6 +83,7 @@ bool F28335_CAN_Init(void)
     return true;
 }
 
+/** @brief 复制过程中若邮箱被覆盖则重取一次，仍不稳定时留待后续中断。 */
 void F28335_CAN_Read(volatile Struct_CAN_FIFO *Rx, uint32_t Rx_us)
 {
     if (!(ECanaRegs.CANRMP.all & CAN_RX_MASK)) return;
@@ -118,6 +133,7 @@ void F28335_CAN_Read(volatile Struct_CAN_FIFO *Rx, uint32_t Rx_us)
     }
 }
 
+/** @brief 写入前检查待发位和总线状态，再按索引请求对应邮箱发送。 */
 bool F28335_CAN_Send(uint16_t Index, const Struct_CAN_Data *Data)
 {
     const uint32_t Mask = 1UL << CAN_Box[Index];

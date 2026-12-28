@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file DTP_Ctrl.c
+ * @brief 双三相坐标变换、四轴电压解耦与电流 PI 调节。
+ */
+
 #include "DTP_Ctrl_Internal.h"
 #include "PI_Reg_Internal.h"
 #include <math.h>
@@ -10,12 +15,14 @@
 
 typedef struct { float Cos, Sin; } Struct_Rotation;
 
+/** @brief 判断共模和差模的四个分量是否均为有限值。 */
 static bool Axes_Finite(const Struct_Axes *Axes)
 {
     return isfinite(Axes->X[PE_MD]) && isfinite(Axes->X[PE_MQ]) &&
            isfinite(Axes->X[PE_DD]) && isfinite(Axes->X[PE_DQ]);
 }
 
+/** @brief 先检查极对数、电阻和磁链，再逐轴排除非正或非有限电感。 */
 bool Mtr_Valid(const Struct_Mtr *Mtr)
 {
     if (!Mtr || !Mtr->Np || !isfinite(Mtr->Psif) || !(Mtr->Psif > 0) ||
@@ -26,12 +33,21 @@ bool Mtr_Valid(const Struct_Mtr *Mtr)
     return true;
 }
 
+/** @brief 按归一化占空比检查严格有序的上下限，允许端点取 0 和 1。 */
 bool Bridge_Valid(const Struct_Bridge *Bridge)
 {
     return Bridge && Bridge->Cur_Peak_Max > 0 && isfinite(Bridge->Cur_Peak_Max) &&
            Bridge->Duty.Low >= 0 && Bridge->Duty.Low < Bridge->Duty.High && Bridge->Duty.High <= 1;
 }
 
+/**
+ * @brief 将对齐的两组旋转坐标分量组合为共差模四轴量。
+ *
+ * @param[in]   Pair  按 ABC、UVW 排列的两组 dq 分量
+ * @param[out]  Axes  共模 d、q 与差模 d、q 分量，与对应相分量同单位
+ *
+ * @return 四轴结果均有限并已写出时为 true。
+ */
 static bool Dual_Dq_TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes)
 {
     const Struct_Dq Dq_A = Pair[0], Dq_B = Pair[1];
@@ -42,16 +58,19 @@ static bool Dual_Dq_TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes)
     return true;
 }
 
+/** @brief 在独立入口核对地址，四轴结果由共用变换内核整组写出。 */
 bool TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes)
 {
     return Pair && Axes && Dual_Dq_TransCmdm(Pair, Axes);
 }
 
+/** @brief 在独立入口核对地址，再复用双绕组 dq 重建内核。 */
 bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
 {
     return Axes && Pair && Dual_Dq_iTransCmdm(Axes, Pair);
 }
 
+/** @brief 用共模减差模得到 ABC，用共模加差模得到 UVW，全部有限才写出。 */
 bool Dual_Dq_iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
 {
     const float *X = Axes->X;
@@ -63,6 +82,13 @@ bool Dual_Dq_iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2])
     return true;
 }
 
+/**
+ * @brief 计算两组变换的正余弦系数，共用基准角时按绕组相移推算第二组。
+ *
+ * @param[in]   Theta_Elec  扣除对应绕组相移后的两组电角，rad
+ * @param[in]   is_Shared   两组是否共用基准角并按固定 30° 相移换算
+ * @param[out]  Pair        两组绕组的正余弦系数
+ */
 static inline void Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Rotation Pair[2])
 {
     const float Cos = cosf(Theta_Elec[0]), Sin = sinf(Theta_Elec[0]);
@@ -79,6 +105,7 @@ static inline void Phs_Trig(const float Theta_Elec[2], bool is_Shared, Struct_Ro
     }
 }
 
+/** @brief 逐组回绕输入电角后走独立角度路径，不假定两组同时采样。 */
 bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes)
 {
     if (!Phs || !Theta_Elec || !Axes) return false;
@@ -86,6 +113,7 @@ bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *
     return isfinite(Sample[0]) && isfinite(Sample[1]) && Phs_To_Axes_Prepared(Phs, Sample, false, Axes);
 }
 
+/** @brief 按绕组计算旋转投影，最后以半和、半差合成四轴反馈。 */
 bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bool is_Shared, Struct_Axes *Axes)
 {
     Struct_Dq Pair[2];
@@ -101,6 +129,7 @@ bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bo
     return Dual_Dq_TransCmdm(Pair, Axes);
 }
 
+/** @brief 在局部缓冲区完成逆变换，确认六个相值均有限后再写出。 */
 bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs *Phs)
 {
     if (!Axes || !Theta_Elec || !Phs) return false;
@@ -113,6 +142,7 @@ bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs 
     return true;
 }
 
+/** @brief 先恢复双绕组 dq 分量，再按各自的作用中心角重建三相量。 */
 bool Axes_To_Phs_Prepared(const Struct_Axes *Axes, const float Theta_Center[2], bool is_Shared, Struct_Phs *Phs)
 {
     Struct_Dq Pair[2];
@@ -131,6 +161,16 @@ bool Axes_To_Phs_Prepared(const Struct_Axes *Axes, const float Theta_Center[2], 
     return true;
 }
 
+/**
+ * @brief 计算四轴交叉耦合和永磁磁链对应的前馈电压。
+ *
+ * @param[in]   Mtr         共差模基准下的电机参数
+ * @param[in]   Fbk         四轴电流反馈，A
+ * @param[in]   Omega_Elec  电角速度，rad/s
+ * @param[out]  Out         共差模四轴解耦电压，V
+ *
+ * @return 四轴前馈均有限时为 true。
+ */
 static bool Cur_Decouple_Core(const Struct_Mtr *Mtr, const Struct_Axes *Fbk, float Omega_Elec, Struct_Axes *Out)
 {
     const float *Inductance = Mtr->Inductance.X, *Cur = Fbk->X;
@@ -141,6 +181,7 @@ static bool Cur_Decouple_Core(const Struct_Mtr *Mtr, const Struct_Axes *Fbk, flo
     return Axes_Finite(Out);
 }
 
+/** @brief 校验电机、反馈和电角速度，仅在四轴前馈均有效时复制结果。 */
 bool Cur_Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega_Elec, Struct_Axes *Out)
 {
     Struct_Axes Ff;
@@ -150,6 +191,7 @@ bool Cur_Decouple_Step(const Struct_Mtr *Mtr, Struct_Axes Fbk, float Omega_Elec,
     return true;
 }
 
+/** @brief 在独立入口检查地址、增益和拍初积分，把输出提交交给分阶段入口。 */
 bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
                           const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out)
@@ -159,6 +201,7 @@ bool Cur_Ctrl_By_Ref_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, co
     return Cur_Ctrl_Staged_Step(Mtr, Gain, Ref, Fbk, Omega_Elec, Integral_Old, Out);
 }
 
+/** @brief 用局部结果隔离逐轴写入，避免失败时将部分候选交给调用方。 */
 bool Cur_Ctrl_Staged_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
                           const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                           Struct_Cur_Reg *Out)
@@ -169,6 +212,7 @@ bool Cur_Ctrl_Staged_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, co
     return true;
 }
 
+/** @brief 逐轴核对含零且非退化的电压区间、增益和积分初值。 */
 bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Integral_Old)
 {
     for (int i = 0; i < PE_AXES; ++i) {
@@ -180,6 +224,7 @@ bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Integral_Old
     return true;
 }
 
+/** @brief 在同拍候选区记录 PI 限幅前电压、叠加前馈后的指令和积分候选。 */
 bool Cur_Ctrl_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
                             const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                             Struct_Cur_Reg *Out)

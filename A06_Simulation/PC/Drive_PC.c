@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_PC.c
+ * @brief PC 整机回放的输入快照与执行窗口构造。
+ */
+
 #include "Drive_PC.h"
 
+/** @brief 由事件号推导装载号，按产品周期设置采样、装载和作用中心时刻。 */
 Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32_t Now,
                                const float Dc_Bus_Volt_Meas[2], uint16_t Dc_Bus_Volt_Valid_Mask)
 {
@@ -34,6 +40,7 @@ Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32
     return In;
 }
 
+/** @brief 复制帧内装载号和时钟域，并将可用掩码设为六相齐备。 */
 Struct_Window_State PC_Window_Build(const Struct_Drive_In *In)
 {
     return (Struct_Window_State){.Load_ID = In->Time.Load_ID, .Clk = In->Time.Clk, .PWM_Available_Mask = 63};

@@ -1,15 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Ref_SFun.c
+ * @brief 单回路参考模型的 Simulink S-Function 回调。
+ */
+
 #define S_FUNCTION_NAME Ref_SFun
 #define S_FUNCTION_LEVEL 2
 #include "simstruc.h"
 #include "Loop_Ctrl.h"
 #include "Loop_Plant.h"
 
+/** @brief 读取对象选择参数，非零选择 Buck，零选择绕组。 */
 static int Buck_Selected(SimStruct *S)
 {
     return mxGetScalar(ssGetSFcnParam(S,0)) != 0;
 }
 
+/**
+ * @brief 声明参数、输入输出端口、离散状态和候选工作区尺寸。
+ *
+ * @param[in,out]  S  当前 S-Function 实例
+ */
 static void mdlInitializeSizes(SimStruct *S)
 {
     ssSetNumSFcnParams(S,1);
@@ -27,6 +38,11 @@ static void mdlInitializeSizes(SimStruct *S)
     ssSetNumRWork(S,3);
 }
 
+/**
+ * @brief 设置 Buck 的 20 μs 或绕组的 100 μs 离散周期。
+ *
+ * @param[in,out]  S  当前 S-Function 实例
+ */
 static void mdlInitializeSampleTimes(SimStruct *S)
 {
     ssSetSampleTime(S,0,Buck_Selected(S) ? 20e-6 : 100e-6);
@@ -34,11 +50,22 @@ static void mdlInitializeSampleTimes(SimStruct *S)
 }
 
 #define MDL_INITIALIZE_CONDITIONS
+/**
+ * @brief 将对象和 PI 的三个离散状态清零。
+ *
+ * @param[in,out]  S  当前 S-Function 实例
+ */
 static void mdlInitializeConditions(SimStruct *S)
 {
     for (int i = 0; i < 3; ++i) ssGetRealDiscStates(S)[i] = 0;
 }
 
+/**
+ * @brief 按拍初状态计算输出，将对象与积分的下一拍候选写入工作区。
+ *
+ * @param[in,out]  S    当前 S-Function 实例
+ * @param[in]      Tid  Simulink 任务编号，单速率回调中未使用
+ */
 static void mdlOutputs(SimStruct *S, int_T Tid)
 {
     const real_T *X = ssGetRealDiscStates(S);
@@ -82,11 +109,22 @@ static void mdlOutputs(SimStruct *S, int_T Tid)
 }
 
 #define MDL_UPDATE
+/**
+ * @brief 把本拍工作区的三个候选值提交为离散状态。
+ *
+ * @param[in,out]  S    当前 S-Function 实例
+ * @param[in]      Tid  Simulink 任务编号，单速率回调中未使用
+ */
 static void mdlUpdate(SimStruct *S, int_T Tid)
 {
     (void)Tid;
     for (int i = 0; i < 3; ++i) ssGetRealDiscStates(S)[i] = ssGetRWork(S)[i];
 }
 
+/**
+ * @brief 结束参考模型回调，所有工作区均由 Simulink 管理。
+ *
+ * @param[in]  S  当前 S-Function 实例
+ */
 static void mdlTerminate(SimStruct *S) { (void)S; }
 #include "simulink.c"

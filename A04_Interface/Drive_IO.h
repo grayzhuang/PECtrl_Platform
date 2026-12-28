@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_IO.h
+ * @brief 双三相整机的输入快照、执行请求与事件时序类型。
+ */
+
 #ifndef DRIVE_IO_H
 #define DRIVE_IO_H
 

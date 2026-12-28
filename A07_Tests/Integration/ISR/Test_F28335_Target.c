@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_F28335_Target.c
+ * @brief F28335 产品层的时钟、事件派发和跳闸处理测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include <string.h>
 #include "F28335_Target.h"
 #include "Drive_PC.h"
@@ -7,6 +14,7 @@
 
 static const float Test_Bus[2] = {48,48};
 
+/** @brief 核对目标时基与周期计数的边界。 */
 static int Test_Clk_Lim(void)
 {
     Struct_F28335_Target Target;
@@ -33,7 +41,11 @@ static int Test_Clk_Lim(void)
     return 0;
 }
 
-/* 同一窄区间在两种计数周期下恰有一方可用，防止按默认周期提前判空。 */
+/**
+ * @brief 检查不同 PWM 周期下的目标配置与时标。
+ *
+ * 同一窄区间在两种计数周期下恰有一方可用，防止按默认周期提前判空。
+ */
 static int Test_PWM_Periods(void)
 {
     Struct_F28335_Target Target;
@@ -105,6 +117,7 @@ static int Test_PWM_Periods(void)
     return 0;
 }
 
+/** @brief 核对等待期间的跳闸处理和退出复核。 */
 static int Test_Wait_And_Trip(void)
 {
     Struct_F28335_Target Target;
@@ -138,6 +151,7 @@ static int Test_Wait_And_Trip(void)
     return 0;
 }
 
+/** @brief 验证 PWM 事件派发和实例重入处理。 */
 static int Test_Dispatch(void)
 {
     Struct_F28335_Target Target;
@@ -212,6 +226,7 @@ static int Test_Dispatch(void)
     return 0;
 }
 
+/** @brief 检查目标实例的时钟、整拍派发及异常退出。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "f28335_dispatch") != 0) return 2;

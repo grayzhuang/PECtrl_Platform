@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_PWM_ISR.c
+ * @brief 主机虚拟采集、PWM 中断入口与观测映射测试。
+ */
+
 #include "Sim_PWM_ISR.h"
 #if PE_INTEGRATION_TEST
 #include "Drive_Ctrl_Internal.h"
@@ -19,7 +24,11 @@ typedef struct {
 static const Struct_ISR_Opt Raw_Opt={.is_Board_Timing=true,.is_Raw_IO=true,.Exit_Trip_At=-1,
     .ADC_Miss_At=-1,.RDC_Timeout_At=-1,.RDC_Flt_At=-1,.Bad_Zero_At=-1};
 
-/* 参考向量由引脚电压独立量化。相电流为零，八路传感器具有不同的偏置。 */
+/**
+ * @brief 检查虚拟原码启动、校零及首个输出事件。
+ *
+ * 参考向量由引脚电压独立量化。相电流为零，八路传感器具有不同的偏置。
+ */
 static int Test_Raw_Startup(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -215,7 +224,11 @@ static int Test_Raw_Startup(void)
     return 0;
 }
 
-/* 主机接口、原码校正和诊断缓冲区的边界。 */
+/**
+ * @brief 核对主机 ISR 入口异常输入和边界。
+ *
+ * 主机接口、原码校正和诊断缓冲区的边界。
+ */
 static int Test_Host_Edges(void)
 {
     const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -263,7 +276,17 @@ static int Test_Host_Edges(void)
     return 0;
 }
 
-/* 极宽窗的数学边界。一码阶跃经两级低通，第 5、6 个间隔分处规约边界两侧。 */
+/**
+ * @brief 检查扩大预测范围时的角度与控制结果。
+ *
+ * 极宽窗的数学边界。一码阶跃经两级低通，第 5、6 个间隔分处规约边界两侧。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Opt     主机时序、命令模式与故障注入选项
+ * @param[in,out]  U       供各拍修改的 14 列主机输入
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Wide_Prediction(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
                                 double U[PE_REPLAY_INPUTS])
 {
@@ -283,7 +306,11 @@ static int Test_Wide_Prediction(Struct_F28335_Target *Target, const Struct_ISR_O
     return 0;
 }
 
-/* 原码冷启动各用自己的配置。装载、作用中心、规约和两级调节失败的观察拍不同。 */
+/**
+ * @brief 验证主机适配层的输入范围与处理结果。
+ *
+ * 原码冷启动各用自己的配置。装载、作用中心、规约和两级调节失败的观察拍不同。
+ */
 static int Test_Host_Limits(void)
 {
     enum { Load, Center, Wide, Speed, Current };
@@ -330,7 +357,11 @@ static int Test_Host_Limits(void)
     return 0;
 }
 
-/* 工程量帧和 C Caller 入口。 */
+/**
+ * @brief 验证主机 ISR 启动选项、输入字段及错误处理。
+ *
+ * 工程量帧和 C Caller 入口。
+ */
 static int Test_Host_In(void)
 {
     const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -392,7 +423,11 @@ static int Test_Host_In(void)
     return 0;
 }
 
-/* 交错推进两个实例。带观测的模型入口和不采集诊断的连续 C 服务逐拍比较。 */
+/**
+ * @brief 校验虚拟 PWM 中断的观测映射与多实例隔离。
+ *
+ * 交错推进两个实例。带观测的模型入口和不采集诊断的连续 C 服务逐拍比较。
+ */
 int Test_Case_Step(const char *Case_Name)
 {
     if (!strcmp(Case_Name, "raw")) return Test_Raw_Startup();

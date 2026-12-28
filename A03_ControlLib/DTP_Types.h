@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file DTP_Types.h
+ * @brief 双三相算法共用的六相相序和单桥约束类型。
+ */
+
 #ifndef DTP_TYPES_H
 #define DTP_TYPES_H
 

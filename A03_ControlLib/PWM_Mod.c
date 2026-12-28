@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file PWM_Mod.c
+ * @brief 双桥独立的三相电压居中、跨度限制与占空比生成。
+ */
+
 #include "DTP_Ctrl_Internal.h"
 #include <math.h>
 #include <float.h>
@@ -7,11 +12,13 @@
 #error "Requires binary32 float"
 #endif
 
+/** @brief 复用桥参数校验，只检查实测母线值是否有限，调制下限在换算时处理。 */
 bool PWM_Bridge_Valid(const Struct_Bridge *Bridge, float Vdc)
 {
     return Bridge_Valid(Bridge) && isfinite(Vdc);
 }
 
+/** @brief 检查两桥配置、母线读数和调制下限后调用整组暂存入口。 */
 bool PWM_Mod_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2], const float Dc_Bus_Volt_Meas[2],
                   float Vdc_Mod_Min, Struct_Mod *Out)
 {
@@ -22,6 +29,7 @@ bool PWM_Mod_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2], const f
     return PWM_Mod_Staged_Step(Volt, Bridge, Dc_Bus_Volt_Meas, Vdc_Mod_Min, Out);
 }
 
+/** @brief 从硬限求各桥窗口中点和宽度，第二桥失败时也保留原输出。 */
 bool PWM_Mod_Staged_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
                          const float Dc_Bus_Volt_Meas[2], float Vdc_Mod_Min, Struct_Mod *Out)
 {
@@ -38,6 +46,23 @@ bool PWM_Mod_Staged_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
     return true;
 }
 
+/**
+ * @brief 按三相极值居中，跨度超限时等比例缩放后逐相修正占空比。
+ *
+ * @param[in]   Phs_Value          同一桥的三相电压指令，V
+ * @param[in]   Vdc                单桥实测母线电压，V
+ * @param[in]   Vdc_Mod_Min        调制换算的母线电压下限，V
+ * @param[in]   Duty_Range         单桥占空比闭区间
+ * @param[in]   Window             单桥占空比中点与宽度
+ * @param[out]  Duty               三相归一化占空比
+ * @param[out]  Span               三相最大与最小指令电压之差，V
+ * @param[out]  Scale              单桥电压缩放系数，无量纲
+ * @param[out]  is_Span_Limited    电压跨度是否超过可用范围
+ * @param[out]  is_Duty_Corrected  是否有相占空比被修正到硬限
+ *
+ * @retval true   单桥调制成功，正常限幅由标志位报告。
+ * @retval false  数值无效，调用方须丢弃本次候选。
+ */
 static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min, Struct_Range Duty_Range,
                           const Struct_Duty_Window *Window, float Duty[3], float *Span, float *Scale,
                           bool *is_Span_Limited, bool *is_Duty_Corrected)
@@ -79,6 +104,7 @@ static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min
     return true;
 }
 
+/** @brief 逐桥写入候选区，分别保留跨度受限的桥号与逐相修正标志。 */
 bool PWM_Mod_Prepared_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
                            const Struct_Duty_Window Window[2], const float Dc_Bus_Volt_Meas[2],
                            float Vdc_Mod_Min, Struct_Mod *Out)

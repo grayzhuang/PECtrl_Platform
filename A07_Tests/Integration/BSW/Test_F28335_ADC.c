@@ -1,7 +1,22 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_F28335_ADC.c
+ * @brief F28335 采样质量、启动校零与停机配置切换测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_F28335_Drv_Internal.h"
 #include <float.h>
 
+/**
+ * @brief 初始化原码采集并推进到校零阶段。
+ *
+ * @param[out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[out]  Raw     板级原码帧及采集状态
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_ADC_Zero_Begin(Struct_F28335_Target *Target, Struct_F28335_Raw *Raw)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -20,6 +35,7 @@ static int Test_ADC_Zero_Begin(Struct_F28335_Target *Target, Struct_F28335_Raw *
     return 0;
 }
 
+/** @brief 检查完整校零过程及候选零点的生效时刻。 */
 int Test_ADC_Zero(void)
 {
     Struct_F28335_Target Target;
@@ -61,6 +77,7 @@ int Test_ADC_Zero(void)
     return 0;
 }
 
+/** @brief 验证异常采样下的校零失败及原因记录。 */
 int Test_ADC_Zero_Fail(void)
 {
     Struct_F28335_Target Start, Target;
@@ -146,7 +163,11 @@ int Test_ADC_Zero_Fail(void)
     return 0;
 }
 
-/* 固定信号码 2064、实测地线 16。第三组专门区分乘单精度倒数与直接除法。 */
+/**
+ * @brief 检查自动和手动零码、增益来源的组合。
+ *
+ * 固定信号码 2064、实测地线 16。第三组专门区分乘单精度倒数与直接除法。
+ */
 int Test_ADC_Sources(void)
 {
     static const uint16_t Refs[] = {2816,2800,2766};
@@ -207,7 +228,16 @@ int Test_ADC_Sources(void)
     return 0;
 }
 
-/* 用真实的校零调度到达待机，不能靠写 ready 位获得控制资格。 */
+/**
+ * @brief 以有效采样完成校零并进入待机。
+ *
+ * 用真实的校零调度到达待机，不能靠写 ready 位获得控制资格。
+ *
+ * @param[out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[out]  Raw     板级原码帧及采集状态
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Standby_ADC(Struct_F28335_Target *Target, Struct_F28335_Raw *Raw)
 {
     CHECK(!Test_ADC_Zero_Begin(Target,Raw));
@@ -220,6 +250,7 @@ static int Test_Standby_ADC(Struct_F28335_Target *Target, Struct_F28335_Raw *Raw
     return 0;
 }
 
+/** @brief 验证停机切换 ADC 配置的前提和版本处理。 */
 int Test_ADC_Switch(void)
 {
     Struct_F28335_Target Target;
@@ -323,6 +354,7 @@ int Test_ADC_Switch(void)
     return 0;
 }
 
+/** @brief 核对 ADC 质量掩码和首个异常帧证据。 */
 int Test_ADC_Evidence(void)
 {
     const float Values[]={nextafterf(0.6f,0),0.6f,nextafterf(0.6f,1),
@@ -381,6 +413,7 @@ int Test_ADC_Evidence(void)
     return 0;
 }
 
+/** @brief 核对同拍多路 ADC 异常的独立记录。 */
 int Test_ADC_Concurrent(void)
 {
     Struct_F28335_Target Start;

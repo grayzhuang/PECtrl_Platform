@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Common.h
+ * @brief 主机测试共用的断言与失败定位宏。
+ */
+
 #ifndef TEST_COMMON_H
 #define TEST_COMMON_H
 

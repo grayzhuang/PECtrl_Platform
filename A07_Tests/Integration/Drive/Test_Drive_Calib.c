@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Calib.c
+ * @brief 标定候选构建、切换时机与版本一致性测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 
+/** @brief 检查标定动作、权限和版本的拒绝条件。 */
 static int Test_Param_Calib_Edges(void)
 {
     Struct_Drive_RTE RTE={0};
@@ -91,6 +99,8 @@ static int Test_Param_Calib_Edges(void)
     CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_01);
     return 0;
 }
+
+/** @brief 验证标定请求、候选构建和生效流程。 */
 int Test_Param_Calib(void)
 {
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -178,6 +188,7 @@ int Test_Param_Calib(void)
     return 0;
 }
 
+/** @brief 检查候选版本的发布时间和参数一致性。 */
 int Test_Publication(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -253,6 +264,7 @@ int Test_Publication(void)
     return 0;
 }
 
+/** @brief 检查运行中收紧速度斜率的条件与生效拍。 */
 int Test_Rate_Update(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();

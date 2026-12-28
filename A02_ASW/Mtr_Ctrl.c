@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Mtr_Ctrl.c
+ * @brief 速度调节、转矩与电流给定、角度预测和电流环状态提交。
+ */
+
 #include "Drive_Ctrl_Internal.h"
 #include "DTP_Ctrl_Internal.h"
 #include "PI_Reg_Internal.h"
@@ -15,12 +20,23 @@ static const Struct_Axes Empty_Cur_Fbk = {{0}};
 static const Struct_Cur_Reg Empty_Cur_Reg = {0};
 static const Struct_Mod Empty_PWM_Mod = {0};
 
-/* Time_Offs 以 s 计，在扣除绕组相移前保留未回绕的电角预测值。 */
+/** @brief 按秒计的有符号偏移外推电角（rad），保留未回绕、未扣绕组相移的结果。 */
 static inline float Theta_Elec_At(float Time_Offs, Struct_Motion Motion)
 {
     return Motion.Theta_Elec + Motion.Omega_Elec*Time_Offs;
 }
 
+/**
+ * @brief 按本地或外部时序预测两桥采样与电压作用中心的电角。
+ *
+ * @param[in]   Param     已构建的整机参数组
+ * @param[in]   Timing    位置、采样、装载与作用中心时标，μs
+ * @param[in]   Motion    本拍电角、转速及速度就绪标志
+ * @param[in]   is_Local  是否使用采集端构造的本地时序
+ * @param[out]  Out       两桥采样角与作用中心角，rad
+ *
+ * @return 时序和角度满足对应路径的预测约束时为 true。
+ */
 static bool Phs_Ang_Pred_Step(const Struct_Drive_Param *Param, const Struct_Timing *Timing,
                               Struct_Motion Motion, bool is_Local, Struct_Phs_Ang *Out)
 {
@@ -57,13 +73,25 @@ static bool Phs_Ang_Pred_Step(const Struct_Drive_Param *Param, const Struct_Timi
     return true;
 }
 
+/** @brief 在独立入口检查速度资格，按外部时标路径处理两桥采样偏差。 */
 bool Phs_Ang_Step(const Struct_Drive_Param *Param, const Struct_Timing *Timing, Struct_Motion Motion,
                   Struct_Phs_Ang *Out)
 {
     return Param && Timing && Out && Motion.is_Spd_Ready && Phs_Ang_Pred_Step(Param, Timing, Motion, false, Out);
 }
 
-/* 速度、转矩共用已构建的对称步长。目标、增量和更新值是三个不同的量。 */
+/**
+ * @brief 先裁剪目标，再用预计算步长限制单拍变化，步长为零时直通目标。
+ *
+ * 速度、转矩共用已构建的对称步长。目标、增量和更新值是三个不同的量。
+ *
+ * @param[in]      Req    速度或转矩目标，r/min 或 N·m
+ * @param[in]      Range  与输入同单位的幅值闭区间
+ * @param[in]      Inc    单拍允许的最大变化量，与请求同单位
+ * @param[in,out]  State  上一拍的斜坡值，受限更新时写回
+ *
+ * @return 本拍数值、有效性与限幅标志。
+ */
 static inline Struct_Scalar Ramp_By_Inc_Step(float Req, Struct_Range Range, float Inc, float *State)
 {
     const float Target = Req < Range.Low ? Range.Low : Req > Range.High ? Range.High : Req;
@@ -77,6 +105,20 @@ static inline Struct_Scalar Ramp_By_Inc_Step(float Req, Struct_Range Range, floa
     return (Struct_Scalar){*State, true, Target != Req || Change != Delta || Updated != *State};
 }
 
+/**
+ * @brief 按拍初速度反馈推进速度斜坡和调节器，记录转矩的生成时刻。
+ *
+ * @param[in,out]  State    速度调节与转矩斜坡状态
+ * @param[in]      Param    已构建的整机参数组
+ * @param[in]      In       本拍整机输入快照
+ * @param[in]      Trq_Lim  本拍含零的有效转矩区间，N·m
+ * @param[in]      Old_Spd  拍初速度反馈，r/min
+ *
+ * @retval true   已提交速度斜坡、转矩给定和本拍时标。
+ * @retval false  斜坡或 PI 计算失败，不提交速度斜坡和时标。
+ *
+ * @note 转矩上下限同时为零时输出零转矩，不更新 PI 积分。
+ */
 static bool Spd_Reg_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param,
                          const Struct_Drive_In *In, Struct_Range Trq_Lim, float Old_Spd)
 {
@@ -101,6 +143,7 @@ static bool Spd_Reg_Step(Struct_Spd_State *State, const Struct_Drive_Param *Para
     return true;
 }
 
+/** @brief 检查拍初反馈、目标和含零限矩，再交给共用速度调节器。 */
 bool Spd_Ctrl_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    Struct_Range Trq_Lim, float Old_Spd)
 {
@@ -108,6 +151,7 @@ bool Spd_Ctrl_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, con
            isfinite(In->Drive_Cmd.Target) && Spd_Reg_Step(State, Param, In, Trq_Lim, Old_Spd);
 }
 
+/** @brief 复用预计算转矩步长，斜坡结果有效后才写出本拍目标。 */
 bool Trq_Cmd_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, Struct_Range Trq_Lim,
                   float Trq_Req, float *Trq)
 {
@@ -118,13 +162,36 @@ bool Trq_Cmd_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, Stru
     return true;
 }
 
+/**
+ * @brief 取产品转矩范围与本拍命令限矩的交集。
+ *
+ * @param[in]  Param  已构建的整机参数组
+ * @param[in]  In     本拍整机输入快照
+ *
+ * @return 取较大下限和较小上限得到的转矩区间，N·m。
+ */
 static Struct_Range Trq_Range_Intersect(const Struct_Drive_Param *Param, const Struct_Drive_In *In)
 {
     const Struct_Range Trq_Lim_Cfg = Param->Cfg.Cur_Cmd_Cfg.Trq_Lim, Trq_Lim_Cmd = In->Drive_Cmd.Trq_Lim;
     return (Struct_Range){fmaxf(Trq_Lim_Cfg.Low, Trq_Lim_Cmd.Low), fminf(Trq_Lim_Cfg.High, Trq_Lim_Cmd.High)};
 }
 
-/* 调用方只在给定对象无效时进入。交集仅在活动组的 RUN 拍预先形成。 */
+/**
+ * @brief 按调用来源选取有效转矩或直给电流并生成本拍四轴给定。
+ *
+ * 调用方只在给定对象无效时进入。交集仅在活动组的 RUN 拍预先形成。
+ *
+ * @param[in]      Param             已构建的整机参数组
+ * @param[in]      In                本拍整机输入快照
+ * @param[in]      Motion            本拍电角、转速及速度就绪标志
+ * @param[in,out]  State             速度调节与转矩斜坡状态
+ * @param[out]     Out               本拍四轴给定、转矩与有效性记录
+ * @param[in]      Trq_Lim_Prepared  预先求得的限矩交集，N·m，尚未求交时传 NULL
+ * @param[in]      e_Path            本地采集、外部快照或独立单元的调用来源
+ *
+ * @retval true   已写入本拍给定。
+ * @retval false  给定无效，独立路径失败前可能已推进斜坡。
+ */
 static bool Cur_Cmd_Path_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                               Struct_Motion Motion, Struct_Spd_State *State, Struct_Cur_Cmd *Out,
                               const Struct_Range *Trq_Lim_Prepared, Enum_Mtr_Path e_Path)
@@ -175,6 +242,7 @@ static bool Cur_Cmd_Path_Step(const Struct_Drive_Param *Param, const Struct_Driv
     return true;
 }
 
+/** @brief 先使旧给定失效，再沿独立路径核对命令身份、时效和运动反馈。 */
 bool Cur_Cmd_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In, Struct_Motion Motion,
                   Struct_Spd_State *Spd_State, Struct_Cur_Cmd *Out)
 {
@@ -186,11 +254,13 @@ bool Cur_Cmd_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In, St
 
 static const Struct_Mtr_Ctrl_State Stopped = {0};
 
+/** @brief 用公共停机零态覆盖运行组，运动历史和故障记录由整机管理。 */
 void Mtr_Ctrl_Rst(Struct_Mtr_Ctrl_State *State)
 {
     *State = Stopped;
 }
 
+/** @brief 先处理撤权，再更新反馈资格和装载请求，最后决定是否接纳积分候选。 */
 void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out)
 {
@@ -220,7 +290,23 @@ void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, En
     }
 }
 
-/* 仅处理已获准的 PWM。返回提交门极，正式状态由调用者统一写回。 */
+/**
+ * @brief 从采样角预测和反馈计算调节与调制候选。
+ *
+ * @param[in]      State              电流环积分与前拍反馈资格
+ * @param[in]      Param              已构建的整机参数组
+ * @param[in]      In                 本拍整机输入快照
+ * @param[in,out]  Out                本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      e_Path             本地采集、外部快照或独立单元的调用来源
+ * @param[in]      is_Boot_Run_Entry  本拍是否刚从自举进入运行
+ *
+ * @retval PE_GATE_OFF  等待有效运动信息或角度预测失败。
+ * @retval PE_GATE_PWM  进入 PWM 提交判断，仍须检查故障和调节资格。
+ *
+ * @pre 仅在 PWM 路径获准且尚无本拍故障时进入。
+ * @post 返回门极模式供调用方决定提交，同时须检查 Out 中的故障位。
+ * @see Cur_Ctrl_Commit
+ */
 static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_Drive_Param *Param,
                                const Struct_Drive_In *In, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path,
                                bool is_Boot_Run_Entry)
@@ -273,7 +359,22 @@ static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_
     return PE_GATE_PWM;
 }
 
-/* 无须给定时也返回 true，只有 Cur_Cmd.is_Valid 表示本拍已发布。 */
+/**
+ * @brief 根据门极模式、等待状态和故障决定是否发布本拍给定。
+ *
+ * @param[in,out]  State             本实例的整机运行与故障状态
+ * @param[in]      Param             已构建的整机参数组
+ * @param[in]      In                本拍整机输入快照
+ * @param[in]      e_Gate            本拍拟提交的门极模式
+ * @param[in,out]  Out               本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      Trq_Lim_Prepared  预先求得的限矩交集，N·m，尚未求交时传 NULL
+ * @param[in]      e_Path            本地采集、外部快照或独立单元的调用来源
+ *
+ * @retval true   无须生成或已成功生成。
+ * @retval false  本拍需要给定但生成失败。
+ *
+ * @post 仅 Cur_Cmd.is_Valid 表示本拍已发布给定。
+ */
 static bool Cur_Cmd_Publish(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, Enum_Gate e_Gate, Struct_Drive_Out *Out,
                             const Struct_Range *Trq_Lim_Prepared, Enum_Mtr_Path e_Path)
@@ -288,12 +389,14 @@ static bool Cur_Cmd_Publish(Struct_Drive_State *State, const Struct_Drive_Param 
     return true;
 }
 
+/** @brief 以独立调用来源进入共用控制流程，不触发自举转运行首拍逻辑。 */
 void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out)
 {
     Mtr_Ctrl_Path_Step(State, Param, In, is_Spd_Due, Old_Spd, false, Out, PE_PATH_UNIT);
 }
 
+/** @brief 复用本拍限矩交集，在速度任务到期时更新转矩，再统一提交电流环。 */
 void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                         const Struct_Drive_In *In, bool is_Spd_Due, float Old_Spd, bool is_Boot_Run_Entry, Struct_Drive_Out *Out,
                         Enum_Mtr_Path e_Path)

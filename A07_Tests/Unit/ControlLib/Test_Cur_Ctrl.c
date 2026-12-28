@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Cur_Ctrl.c
+ * @brief 四轴电流调节、解耦及积分候选测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
+/** @brief 核对四轴调节电压、前馈与积分候选。 */
 int Test_Cur(void)
 {
     Struct_Axes Ff, Zero = {{0}}, Fbk = {{-1,2,1,-2}};

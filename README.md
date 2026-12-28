@@ -210,7 +210,7 @@ legend('给定','反馈')
 
 直接维护 [PeDtpF28335 原生工程](A00_Products/DTP/F28335/CCS/)，活动配置为 `RAM`，目标配置为 [F28335 + XDS100v3](A00_Products/DTP/F28335/CCS/targetConfigs/F28335XDS100v3.ccxml)。**仅做离线构建，不加载到设备或连接功率级。** [启动与中断说明](A08_Doc/Architecture.md#f28335) 给出通道、定时、保护与验证范围。
 
-[eCAN 邮箱驱动](A01_BSW/Drivers/F28335/F28335_CAN.c)负责配置和收发，[外设采集](A01_BSW/Drivers/F28335/F28335_Drv.c#L287)在 Bus-Off 时取消待发请求。手工维护源清单时，两份驱动都要编入板端工程。
+[eCAN 邮箱驱动](A01_BSW/Drivers/F28335/F28335_CAN.c)负责配置和收发，[外设采集](A01_BSW/Drivers/F28335/F28335_Drv.c#L326)在 Bus-Off 时取消待发请求。手工维护源清单时，两份驱动都要编入板端工程。
 
 板端默认从上位机收取整机命令。无命令可完成校零并在待机等待。本地选源用 `Target.Drive_Cmd_Ovrd.enb`，整机使能用同一结构中的 `is_Enb`。本地转矩 `Trq_Target`（N·m）与机械转速 `Spd_Target`（r/min）独立保存，主控每 100 μs 按 `e_Src` 直接采样，无需额外提交。配置顺序、换源、心跳断联和故障恢复见[板端命令与通信](A08_Doc/Architecture.md#f28335-command)。两种来源均能在满足条件时启动功率输出。主机寄存器替身用于离线测试。
 

@@ -1,9 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file PI_Reg.c
+ * @brief 调用方持有积分状态的单步离散 PI 调节器。
+ */
+
 #include "PI_Reg.h"
 #include "PI_Reg_Internal.h"
 #include <math.h>
 #include <stddef.h>
 
+/** @brief 先排除空指针和输出别名，再建立失败零值并复用单轴 PI。 */
 uint16_t PI_Reg_Step(float Err, float Kp, float Ki_Ts, float Lower, float Upper, float Integral,
                      float *Cmd, float *Next_Integral)
 {
@@ -22,6 +28,7 @@ uint16_t PI_Reg_Step(float Err, float Kp, float Ki_Ts, float Lower, float Upper,
     return PI_Axis_Step(Err, Kp, Ki_Ts, Lower, Upper, Integral, Cmd, Next_Integral, &Raw);
 }
 
+/** @brief 用未限幅输出计算积分可用余量，待三个结果均有效后一次写出。 */
 uint16_t PI_Axis_Step(float Err, float Kp, float Ki_Ts, float Lower, float Upper, float Integral,
                       float *Cmd, float *Next_Integral, float *Raw_Value)
 {

@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file BSW_Service.c
+ * @brief ADC 码值换算、通道质量判定与六相 PWM 量化。
+ */
+
 #include "BSW_Service_Internal.h"
 #include <math.h>
 #include <float.h>
 
+/** @brief 先扣零码再乘通道比例，只有结果有限时才写出工程量。 */
 bool ADC_Convert(uint16_t Code, Struct_ADC ADC_Calib, float *Value)
 {
     if (!Value || !ADC_Calib.Max_Code || Code > ADC_Calib.Max_Code ||
@@ -18,6 +24,7 @@ bool ADC_Convert(uint16_t Code, Struct_ADC ADC_Calib, float *Value)
 #define ADC_LSB (3.0f / 4095.0f)
 #define ADC_INV_REFERENCE_V (1.0f / 2.048f)
 
+/** @brief 检查来源和手动参数，并为下游换算保留足够的单精度数值范围。 */
 bool ADC_Prepare(const Struct_ADC_Cfg *Cfg, uint32_t Ver, Struct_ADC_Setup *Out)
 {
     if (!Cfg || !Out || !Ver ||
@@ -37,6 +44,7 @@ bool ADC_Prepare(const Struct_ADC_Cfg *Cfg, uint32_t Ver, Struct_ADC_Setup *Out)
 #if defined(__TI_COMPILER_VERSION__)
 #pragma FUNC_ALWAYS_INLINE(ADC_Cur_Window_Step)
 #endif
+/** @brief 在有效电压区排除饱和通道，再独立记录恢复窗口命中。 */
 bool ADC_Cur_Window_Step(const Struct_ADC_Board *Board, float Volt, uint16_t Bit,
                          Struct_ADC_Quality *ADC_Quality)
 {
@@ -49,6 +57,7 @@ bool ADC_Cur_Window_Step(const Struct_ADC_Board *Board, float Volt, uint16_t Bit
     return false;
 }
 
+/** @brief 先核对地与参考码，按板级引脚顺序换算并分别记录电流与母线质量。 */
 uint16_t ADC_Decode(const Struct_ADC_Board *Board, const Struct_ADC_Setup *Setup, Struct_ADC_Data *Frame,
                     Struct_ADC_Quality *ADC_Quality)
 {
@@ -102,6 +111,7 @@ uint16_t ADC_Decode(const Struct_ADC_Board *Board, const Struct_ADC_Setup *Setup
     return (uint16_t)(ADC_Quality->Received_Mask & ~(ADC_Quality->Failed_Mask | ADC_Quality->Sat_Mask | ADC_Quality->Low_Mask | ADC_Quality->High_Mask));
 }
 
+/** @brief 按实际单精度计数比搜索首末可用整数，避免乘积取整误判端点。 */
 bool PWM_Cmp_Lim_Prepare(const Struct_Bridge Bridge[2], uint16_t Top, Struct_PWM_Lim *Out)
 {
     Struct_PWM_Lim Cmp_Lim;
@@ -132,6 +142,16 @@ bool PWM_Cmp_Lim_Prepare(const Struct_Bridge Bridge[2], uint16_t Top, Struct_PWM
 #if defined(__TI_COMPILER_VERSION__)
 #pragma FUNC_ALWAYS_INLINE(PWM_Quantize)
 #endif
+/**
+ * @brief 将非负占空比换算为最近整数并限制在计数闭区间内。
+ *
+ * @param[in]  Duty  已限幅的单相占空比
+ * @param[in]  Top   PWM 周期寄存器的计数上限
+ * @param[in]  Low   最小可用比较计数
+ * @param[in]  High  最大可用比较计数
+ *
+ * @return 单相比较计数。
+ */
 static uint16_t PWM_Quantize(float Duty, float Top, uint16_t Low, uint16_t High)
 {
     /* 两入口均保证 0 ≤ duty ≤ 1。非负单精度值截断后至多为 top。 */
@@ -139,6 +159,7 @@ static uint16_t PWM_Quantize(float Duty, float Top, uint16_t Low, uint16_t High)
     return N < Low ? Low : N > High ? High : N;
 }
 
+/** @brief 用局部数组暂存六相比较值，全部成功后才覆盖调用方缓冲区。 */
 bool PWM_Cmp_Step(const Struct_Actuation *Gate_Req, const Struct_Bridge Bridge[2], uint16_t Top,
                   uint16_t Cmp[6])
 {
@@ -163,6 +184,7 @@ bool PWM_Cmp_Step(const Struct_Actuation *Gate_Req, const Struct_Bridge Bridge[2
     return true;
 }
 
+/** @brief 逐相复用对应桥的计数上下限，直接写入本实例比较值数组。 */
 void PWM_Cmp_Prepared_Step(const Struct_Phs *Duty, Struct_PWM *PWM)
 {
     const float Top = PWM->Top;

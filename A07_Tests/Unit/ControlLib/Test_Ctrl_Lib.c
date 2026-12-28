@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Ctrl_Lib.c
+ * @brief 信号处理、故障诊断测试和控制库用例分派。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Intf.h"
 #include "Test_Ctrl_Lib_Internal.h"
 #include "Flt_Diag.h"
@@ -9,6 +16,7 @@
 const Struct_Bridge Standard = {3,{0.1f,0.9f}};
 const Struct_Mtr Nominal_Mtr = {0.1f,0.05f,{{0.002f,0.003f,0.001f,0.0015f}},4};
 
+/** @brief 验证故障阈值、确认时限与锁存逻辑。 */
 static int Test_Diag(void)
 {
     CHECK(Flt_High(380,380,300).is_Trip && Flt_High(300,380,300).is_Healthy);
@@ -98,6 +106,7 @@ static int Test_Diag(void)
     return 0;
 }
 
+/** @brief 检查限幅、斜坡、滤波与角度回绕。 */
 static int Test_Signal(void)
 {
     /* 用双精度公式独立求值，最后一次舍入到单精度。 */
@@ -161,6 +170,7 @@ static int Test_Signal(void)
     return 0;
 }
 
+/** @brief 按清单选择场景并返回首个失败结果。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (!strcmp(Case_Name, "phase_coefficients")) return Test_Phs_Coefficients();

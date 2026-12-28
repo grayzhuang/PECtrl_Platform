@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Cmd.c
+ * @brief 整机命令边沿、保持和自举状态转换测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 
+/** @brief 核对命令序号和使能、复位边沿。 */
 static int Test_Drive_Cmd_Edge(void)
 {
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -107,6 +115,8 @@ static int Test_Drive_Cmd_Edge(void)
     }
     return 0;
 }
+
+/** @brief 验证整机使能、保持和复位命令的处理。 */
 int Test_Drive_Cmd(void)
 {
     Struct_Drive_RTE RTE;
@@ -142,6 +152,7 @@ int Test_Drive_Cmd(void)
     return 0;
 }
 
+/** @brief 核对充电期间的门极请求与转运行交接。 */
 int Test_Bootstrap(void)
 {
     Struct_Drive_RTE RTE;

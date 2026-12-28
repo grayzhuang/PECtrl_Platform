@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_RTE.c
+ * @brief 双三相整机的帧准入、速度分频、参数切换与执行请求交接。
+ */
+
 #include "Drive_RTE_Internal.h"
 #include "Drive_Ctrl_Internal.h"
 #include "BSW_Service_Internal.h"
@@ -6,6 +11,7 @@
 #include <math.h>
 #include <stddef.h>
 
+/** @brief 将通用计数上限及端点策略传入目标共用的初始化入口。 */
 Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
                            uint32_t Now, uint32_t Clk)
 {
@@ -13,6 +19,7 @@ Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, u
     return Drive_RTE_PWM_Init(RTE, Cfg, Inst, Now, Clk, 10000U, false);
 }
 
+/** @brief 在禁止输出的初态下构建活动组，求硬限与驱动计数域的交集。 */
 Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
                                uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior)
 {
@@ -43,6 +50,7 @@ Invalid:
     return PE_INVALID;
 }
 
+/** @brief 重置首帧资格与分频计数，跨重建保留首次故障及其事件号。 */
 void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now)
 {
     const uint32_t Cause = RTE->Drive.First_Cause, Evt = RTE->Drive.First_Evt;
@@ -54,6 +62,7 @@ void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now)
     RTE->Start_Time = Now;
 }
 
+/** @brief 在局部对象中验证新机和转矩系数，通过后递增版本并重建控制状态。 */
 Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, bool is_Disabled,
                        bool is_PWM_Inhibited)
 {
@@ -81,6 +90,14 @@ Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, b
     return PE_OK;
 }
 
+/**
+ * @brief 核对帧内 ADC 证据、母线读数以及各相身份和测量值。
+ *
+ * @param[in]  State  本实例的整机运行与故障状态
+ * @param[in]  In     本拍整机输入快照
+ *
+ * @return 所需反馈完整且符合当前绑定时为 true。
+ */
 static bool Fbk_Frame_Valid(const Struct_Drive_State *State, const Struct_Drive_In *In)
 {
     const Struct_ADC_Quality *ADC_Quality = &In->ADC;
@@ -95,6 +112,7 @@ static bool Fbk_Frame_Valid(const Struct_Drive_State *State, const Struct_Drive_
     return true;
 }
 
+/** @brief 置软件禁止并撤销复位低电平记录，沿用模式时标锁存故障。 */
 void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Cause, uint32_t Evt)
 {
     if (!RTE || !Out) return;
@@ -107,6 +125,18 @@ void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Ca
     Out->is_Waiting = false;
 }
 
+/**
+ * @brief 在帧准入期间决定是否采用就绪参数。
+ *
+ * @param[in,out]  RTE       当前实例的调度、参数与控制状态
+ * @param[in]      In        本拍整机输入快照
+ * @param[in]      Flt       本拍已有的故障位掩码
+ * @param[in,out]  Ver       本拍输入版本，采用候选时更新
+ * @param[in]      is_Board  是否按本地原码路径处理
+ *
+ * @pre 候选已经发布为 PE_READY，调用时尚未推进本拍速度分频。
+ * @post 在线斜率仅在速度任务到期时生效。未到期且资格有效时保留候选，拒绝时保留活动版。
+ */
 static void Param_Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, uint32_t Flt, uint32_t *Ver,
                               bool is_Board)
 {
@@ -150,6 +180,24 @@ typedef struct {
 
 static const Struct_Drive_Out Empty_Out = {0};
 
+/**
+ * @brief 判定本事件能否进入控制计算并产生准入信息。
+ *
+ * @param[in,out]  RTE     当前实例的调度、参数与控制状态
+ * @param[in]      In      本拍整机输入快照
+ * @param[in]      Window  本拍装载标识、时钟域、通道可用性和入口故障
+ * @param[out]     Out     本拍模式、控制结果、执行请求与故障记录
+ * @param[out]     Stamp   本拍准入确定的参数版本与复位授权
+ * @param[in]      e_Path  本地采集、外部快照或独立单元的调用来源
+ *
+ * @retval PE_OK         事件已准入，可以继续执行应用层控制。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   首帧故障或执行窗口不合格。
+ *
+ * @pre 输入帧和执行窗口在本次同步调用期间保持有效。
+ * @post 仅准入成功才提交事件号、样本号和速度分频。重复事件不重算，但仍处理入口故障。
+ */
 static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                                         const Struct_Window_State *Window, Struct_Drive_Out *Out,
                                         Struct_Frame_Stamp *Stamp, Enum_Mtr_Path e_Path)
@@ -261,6 +309,13 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
     return PE_OK;
 }
 
+/**
+ * @brief 复制原始快照，仅覆盖准入给出的版本和复位授权。
+ *
+ * @param[out]  Prepared  供本拍应用层使用的独立输入快照
+ * @param[in]   In        本拍整机输入快照
+ * @param[in]   Stamp     本拍准入确定的参数版本与复位授权
+ */
 static void Frame_Prepare(Struct_Drive_In *Prepared, const Struct_Drive_In *In,
                           const Struct_Frame_Stamp *Stamp)
 {
@@ -269,6 +324,7 @@ static void Frame_Prepare(Struct_Drive_In *Prepared, const Struct_Drive_In *In,
     Prepared->is_Rst_Authorized = Stamp->is_Rst_Authorized;
 }
 
+/** @brief 先查分阶段调用的存储区，再仅为准入成功的事件生成独立快照。 */
 Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                             const Struct_Window_State *Window, Struct_Drive_Out *Out,
                             Struct_Drive_In *Prepared)
@@ -287,6 +343,7 @@ Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
     return e_Ready;
 }
 
+/** @brief 沿用准入阶段的默认禁止，仅在六通道齐备且请求获准时量化 PWM。 */
 Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
                              const Struct_Window_State *Window, Struct_Drive_Out *Out,
                              Enum_Status e_Status)
@@ -305,7 +362,19 @@ Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepa
     return PE_OK;
 }
 
-/* 仅切版或撤销复位授权时生成私有帧。正常拍不分配副本。 */
+/**
+ * @brief 使用修正了版本或复位授权的私有快照调用整机控制。
+ *
+ * 仅切版或撤销复位授权时生成私有帧。正常拍不分配副本。
+ *
+ * @param[in,out]  RTE     当前实例的调度、参数与控制状态
+ * @param[in]      In      本拍整机输入快照
+ * @param[in,out]  Out     本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      Stamp   本拍准入确定的参数版本与复位授权
+ * @param[in]      e_Path  本地采集、外部快照或独立单元的调用来源
+ *
+ * @return 已准入的应用层调用状态。
+ */
 static Enum_Status RTE_Adjusted_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                                      Struct_Drive_Out *Out, const Struct_Frame_Stamp *Stamp,
                                      Enum_Mtr_Path e_Path)
@@ -315,6 +384,7 @@ static Enum_Status RTE_Adjusted_Step(Struct_Drive_RTE *RTE, const Struct_Drive_I
     return Drive_Ctrl_Active_Step(&RTE->Drive, &RTE->Active, &Adjusted_In, RTE->is_Spd_Due, Out, e_Path);
 }
 
+/** @brief 直接借用原快照，只有版本或复位授权改变时才构造本拍副本。 */
 Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                           const Struct_Window_State *Window, Struct_Drive_Out *Out, Enum_Mtr_Path e_Path)
 {
@@ -327,6 +397,7 @@ Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
     return Drive_RTE_Finish(RTE, In, Window, Out, e_Status);
 }
 
+/** @brief 检查外部快照入口的实例与指针，按 PE_PATH_FRAME 调用共用调度。 */
 Enum_Status Drive_RTE_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                            const Struct_Window_State *Window, Struct_Drive_Out *Out)
 {

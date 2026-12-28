@@ -1,10 +1,28 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Flt_Diag_Internal.h
+ * @brief 整机保护逻辑使用的故障证据处理入口。
+ */
+
 #ifndef FLT_DIAG_INTERNAL_H
 #define FLT_DIAG_INTERNAL_H
 
 #include "Flt_Diag.h"
 
-/* 独占的状态和只读证据均已提供，二者不重叠。返回本次证据是否有效。 */
+/**
+ * @brief 根据上游构造的证据推进故障确认和恢复计时。
+ *
+ * @param[in,out]  State  本测点的确认计时与恢复状态
+ * @param[in]      In     本拍测点证据及其时标
+ * @param[in]      On     动作确认时长，与证据 Tick 同单位
+ * @param[in]      Off    恢复确认时长，与证据 Tick 同单位
+ *
+ * @retval true   证据种类为新样本或保持。
+ * @retval false  证据间断或种类无效。
+ *
+ * @pre State 与 In 有效且不重叠，动作与健康证据互斥。
+ * @note 强制动作优先于证据有效性，保持值不提供新的计时依据。
+ */
 bool Flt_Prot_Step(Struct_Flt_Confirm *State, const Struct_Flt_Evidence *In, uint32_t On, uint32_t Off);
 
 #endif

@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Product_Cfg.h
+ * @brief 双三相产品默认配置、参数校验与离散系数构建接口。
+ */
+
 #ifndef PRODUCT_CFG_H
 #define PRODUCT_CFG_H
 
@@ -60,8 +65,25 @@ typedef struct {
     uint32_t Ver, Derived_Ver; /* 仅完整构建成功后，两者才同版 */
 } Struct_Drive_Param;
 
-/* 全部为 PC 合成配置。不能直接用于驱动功率级。 */
+/**
+ * @brief 装配软件验证用的默认产品配置。
+ *
+ * 全部为 PC 合成配置。不能直接用于驱动功率级。
+ *
+ * @return 尚未构建离散系数的配置副本。
+ */
 Struct_Drive_Cfg Product_Cfg_Default(void);
+
+/**
+ * @brief 核验产品约束，计算周期相关增益和限值后一次写出参数组。
+ *
+ * @param[in]   Cfg  产品原始配置
+ * @param[in]   Ver  待构建的非零版本号
+ * @param[out]  Out  含派生系数和版本的完整参数组
+ *
+ * @retval true   已构建并写出指定版本的运行参数。
+ * @retval false  输入、输出地址或派生量无效，不写输出。
+ */
 bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Param *Out);
 
 #endif

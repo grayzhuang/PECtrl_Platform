@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Sim_PWM_ISR.c
+ * @brief Simulink C Caller 的 PWM 中断适配与跨拍状态传递。
+ */
+
 #include "Sim_PWM_ISR.h"
 #include "PC_PWM_ISR.h"
 #include <string.h>
@@ -6,7 +11,7 @@
 typedef char State_Fits[(sizeof(Struct_F28335_Target) <= PE_ISR_STATE) ? 1 : -1];
 typedef char Diag_Fits[(PE_ISR_DIAG == PE_DIAG_COUNT && PE_ISR_EVENT == PE_EVT_COUNT) ? 1 : -1];
 
-/* C Caller 只交换主机快照。一次离散事件只反馈一份状态，重复求值不修改拍初值。 */
+/** @brief 在局部副本上执行控制，出口序列化完整实例并清零快照尾部。 */
 void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],
                  const uint8_t Pre[PE_ISR_STATE], double Ctrl[19], float Diag[PE_ISR_DIAG],
                  uint32_t Evt[PE_ISR_EVENT], uint8_t Next[PE_ISR_STATE], uint16_t *is_OK)

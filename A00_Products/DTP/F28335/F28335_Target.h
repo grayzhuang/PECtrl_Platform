@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_Target.h
+ * @brief F28335 原始采集、ADC 校零和整机 PWM 调度接口。
+ */
+
 #ifndef F28335_TARGET_H
 #define F28335_TARGET_H
 
@@ -65,25 +70,109 @@ typedef struct {
     volatile uint32_t Entries, Completed, Reentries;
 } Struct_F28335_Target;
 
-/* 每个实例由一个非嵌套的中断源拥有。 */
+/**
+ * @brief 创建独立的采集、通信与调度实例。
+ *
+ * @param[out]  Target  目标实例的独立存储区
+ * @param[in]   Cfg     产品原始配置
+ *
+ * @retval PE_OK       目标实例已建立。
+ * @retval PE_INVALID  存储区、配置或周期计数无效。
+ *
+ * @pre 初始化时独占实例，运行时由同一个不可重入的 PWM 事件源调度。
+ * @post 成功后软件禁止 PWM，等待首帧。载波寄存器由驱动层另行初始化。
+ */
 Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_Cfg *Cfg);
-/* 独占停机入口。调用方须停触发、排空旧转换并确认禁止。成功后从新首帧重新校零。
- * Base 为当前 ADC 配置版，Now 与采集时基相同，旧控制参数和事件号保留。 */
+
+/**
+ * @brief 在首次启动或停机待机时切换 ADC 工作组。
+ *
+ * @param[in,out]  Target               本实例的板级采集、通信与控制上下文
+ * @param[in]      Cfg                  零码、增益与两者的来源选择
+ * @param[in]      Base                 当前 ADC 配置版本
+ * @param[in]      Now                  当前时刻，μs
+ * @param[in]      is_Triggers_Stopped  已停止采样触发并排空旧转换
+ * @param[in]      is_PWM_Inhibited     已确认 PWM 处于禁止状态
+ *
+ * @retval PE_OK        新工作组已绑定。
+ * @retval PE_REJECTED  停机、独占、故障、标定或版本条件不满足。
+ * @retval PE_INVALID   实例或换算参数无效。
+ *
+ * @pre 调用方独占目标，停止触发、排空旧转换并确认 PWM 已禁止。Now 与采集时基同源。
+ * @post 成功后从新首帧重新校零，保留控制参数、事件计数和首因。拒绝或失败不替换工作组。
+ */
 Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_Cfg *Cfg, uint32_t Base,
                                  uint32_t Now, bool is_Triggers_Stopped, bool is_PWM_Inhibited);
-/* Now 从开放触发前的零点起计。调度器给出事件号，快照携带独立采样号。
- * NULL 表示无帧。PE_OK 只代表完成控制调用，输出许可由本拍软件禁止命令决定。 */
+
+/**
+ * @brief 使用外部工程量快照派发一次 PWM 事件。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Now     当前时刻，μs
+ * @param[in]      Frame   外部工程量快照，NULL 表示缺帧
+ *
+ * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   重入、首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @pre Now 从开放触发前的零点起计。快照在调用期间保持只读。
+ * @note 调度器分配事件号，快照提供独立采样号。Frame 为 NULL 时按缺帧路径处理。
+ */
 Enum_Status F28335_Target_PWM_Step(Struct_F28335_Target *Target, uint32_t Now, const Struct_Drive_In *Frame);
+
+/**
+ * @brief 从板级原码和当前命令源执行一次 PWM 调度。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Raw     板级原码帧及采集状态
+ *
+ * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   重入、首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @pre PWM 中断已完成采集，由同一中断独占目标及本拍原码。
+ * @post 产生软件请求。调用方按许可处理输出后，须读取出口跳闸并执行一次 F28335_Target_Finish。
+ * @see F28335_Drv_Acquire, F28335_Target_Finish
+ */
 Enum_Status F28335_Target_IO_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw);
 #if defined(PE_VIRTUAL_IO)
 #if defined(__TMS320C28XX__) || defined(__TI_COMPILER_VERSION__)
 #error Virtual drive commands are restricted to the PC simulation
 #endif
-/* 仅主机编译。虚拟负载只提供命令，测量、校零与时钟全部取自原始帧。 */
+/**
+ * @brief 在主机原码路径注入命令并复用板级调度。
+ *
+ * @param[in,out]  Target     本实例的板级采集、通信与控制上下文
+ * @param[in]      Raw        板级原码帧及采集状态
+ * @param[in]      Drive_Cmd  仿真注入的使能、模式和目标值
+ *
+ * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   重入、首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @pre 仅限 PE_VIRTUAL_IO 主机构建。时标、采样和校零依据来自 Raw。
+ * @note 主机调用方同样执行出口跳闸复核。
+ * @see F28335_Target_Finish
+ */
 Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                                        const Struct_Drive_Cmd *Drive_Cmd);
 #endif
-/* 每次 IO 调度后复核一次，校零候选组只能在此处生效。 */
+/**
+ * @brief 复核出口跳闸并决定是否采用校零候选。
+ *
+ * @param[in,out]  Target         本实例的板级采集、通信与控制上下文
+ * @param[in]      Trip_Phs_Mask  出口重新读取的 OST 掩码，低六位依次为 ABCUVW
+ *
+ * @pre 每个 IO 调度事件在输出处理后调用一次，传入本次出口重新读取的六相跳闸掩码。
+ * @post 新跳闸撤销软件许可。校零候选仅在状态、禁止命令及跳闸条件全部合格时生效，下一拍使用。
+ * @warning 此处处理软件状态，硬件锁存和强制禁止由板级路径独立处理。
+ */
 void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask);
 
 #endif

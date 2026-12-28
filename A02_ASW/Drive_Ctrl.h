@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_Ctrl.h
+ * @brief 双三相整机反馈诊断、命令判定、运行状态转换与故障锁存接口。
+ */
+
 #ifndef DRIVE_CTRL_H
 #define DRIVE_CTRL_H
 
@@ -83,28 +88,173 @@ typedef struct {
     bool is_Ctrl_Limited; /* 汇总速度环、给定降额或撤注入、电流 PI 和调制跨度限制 */
 } Struct_Drive_Out;
 
-/* 单写者。指针非空，输入、状态与输出区不重叠。时间戳同一微秒时基。
- * 仅在零初始化或已获准的完整重建时调用 Init。正常复位通过 Drive_Ctrl_Step。 */
+/**
+ * @brief 将整机控制状态绑定到实例与已构建的参数组。
+ *
+ * @param[out]  State  待初始化的整机运行与故障状态
+ * @param[in]   Inst   非零驱动实例号
+ * @param[in]   Param  已构建的整机参数组
+ *
+ * @retval PE_OK       已建立初始状态和参数绑定。
+ * @retval PE_INVALID  存储区、实例号或参数版本无效。
+ *
+ * @pre 单写者独占零初始化或获准完整重建的状态区，状态与参数不重叠。
+ * @note 正常故障复位由控制拍处理，不重新初始化实例。
+ * @see Drive_Ctrl_Step
+ */
 Enum_Status Drive_Ctrl_Init(Struct_Drive_State *State, uint32_t Inst, const Struct_Drive_Param *Param);
+
+/**
+ * @brief 核对实例、电机、配置版和派生版是否与当前许可一致。
+ *
+ * @param[in]  State  当前实例保存的参数许可
+ * @param[in]  Param  已构建的整机参数组
+ *
+ * @return 许可有效且各项匹配时为 true。
+ */
 bool Drive_Ctrl_Param_Matches(const Struct_Drive_State *State, const Struct_Drive_Param *Param);
+
+/**
+ * @brief 判断 ADC 质量证据能否用于当前帧。
+ *
+ * @param[in]  State  本实例的整机运行与故障状态
+ * @param[in]  In     本拍整机输入快照
+ *
+ * @return 原码证据匹配，或实例和输入均使用零版本的工程量约定时为 true。
+ *
+ * @pre State 和 In 指针有效。
+ * @note 原码路径要求版本、实例、事件、样本和两桥采样时标匹配，且样本未被消费。
+ */
 bool Drive_Ctrl_ADC_Matches(const Struct_Drive_State *State, const Struct_Drive_In *In);
+
+/**
+ * @brief 根据本拍快照执行一次独立整机控制。
+ *
+ * @param[in,out]  State       本实例的整机运行与故障状态
+ * @param[in]      Param       已构建的整机参数组
+ * @param[in]      In          本拍整机输入快照
+ * @param[in]      is_Spd_Due  本拍是否到达速度调节时刻
+ * @param[out]     Out         本拍模式、控制结果、执行请求与故障记录
+ *
+ * @retval PE_OK       已完成调用，仍须检查本拍故障。
+ * @retval PE_INVALID  缺少必要对象或实例、版本无效。
+ *
+ * @pre 单写者独占实例。参数与输入同步只读，状态和输出独立，时间戳同源且以 μs 计。
+ * @post 正常返回后读取 Out 中的故障字、模式与门极请求。可诊断的参数失配通过配置故障报告。
+ */
 Enum_Status Drive_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, bool is_Spd_Due, Struct_Drive_Out *Out);
+
+/**
+ * @brief 检查速度资格和外部时标，计算两组绕组各自的变换角。
+ *
+ * @param[in]   Param   已构建的整机参数组
+ * @param[in]   Timing  位置、采样、装载与作用中心时标，μs
+ * @param[in]   Motion  本拍电角、转速及速度就绪标志
+ * @param[out]  Out     两桥采样角与作用中心角，rad
+ *
+ * @return 两组预测均可用时为 true。
+ */
 bool Phs_Ang_Step(const Struct_Drive_Param *Param, const Struct_Timing *Timing, Struct_Motion Motion,
                   Struct_Phs_Ang *Out);
+
+/**
+ * @brief 在速度任务到期时按拍初反馈调节转矩。
+ *
+ * @param[in,out]  State    速度调节与转矩斜坡状态
+ * @param[in]      Param    已构建的整机参数组
+ * @param[in]      In       包含目标转速（r/min）、事件号与微秒时标的输入快照
+ * @param[in]      Trq_Lim  本拍含零的有效转矩区间，N·m
+ * @param[in]      Old_Spd  拍初速度反馈，r/min
+ *
+ * @retval true   已更新速度调节结果。
+ * @retval false  输入或调节结果无效。
+ *
+ * @pre 调用方按速度周期调度并提供本拍有效转矩区间。
+ * @post 成功时记录转矩、事件号及生成时刻，供后续非速度拍保持。
+ */
 bool Spd_Ctrl_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    Struct_Range Trq_Lim, float Old_Spd);
+
+/**
+ * @brief 在本拍限矩区间内处理转矩请求和斜坡。
+ *
+ * @param[in,out]  State    速度调节与转矩斜坡状态
+ * @param[in]      Param    已构建的整机参数组
+ * @param[in]      Trq_Lim  本拍含零的有效转矩区间，N·m
+ * @param[in]      Trq_Req  限幅前的转矩请求，N·m
+ * @param[out]     Trq      经过斜坡和限幅的转矩，N·m
+ *
+ * @retval true   已写出本拍转矩。
+ * @retval false  输入或斜坡结果无效。
+ *
+ * @note 转矩步长为零时直接使用限幅目标，不推进斜坡历史。
+ */
 bool Trq_Cmd_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, Struct_Range Trq_Lim,
                   float Trq_Req, float *Trq);
+
+/**
+ * @brief 从独立命令生成带事件和来源标识的本拍电流给定。
+ *
+ * @param[in]      Param      已构建的整机参数组
+ * @param[in]      In         本拍整机输入快照
+ * @param[in]      Motion     本拍电角、转速及速度就绪标志
+ * @param[in,out]  Spd_State  读取速度环保持值，按需更新转矩斜坡
+ * @param[out]     Out        本拍四轴给定、转矩与有效性记录
+ *
+ * @retval true   本拍给定有效。
+ * @retval false  输入、命令、运动量或斜坡条件无效。
+ *
+ * @post 失败时可写的 Out 保持无效。运动量检查失败前，转矩斜坡可能已经推进。
+ * @note 速度模式使用仍在有效期内的转矩保持值，给定来源事件与当前事件可不同。
+ */
 bool Cur_Cmd_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In, Struct_Motion Motion,
                   Struct_Spd_State *Spd_State, Struct_Cur_Cmd *Out);
+
+/**
+ * @brief 独立执行电机给定、调节和状态提交。
+ *
+ * @param[in,out]  State       本实例的整机运行与故障状态
+ * @param[in]      Param       已构建的整机参数组
+ * @param[in]      In          本拍整机输入快照
+ * @param[in]      is_Spd_Due  本拍是否到达速度调节时刻
+ * @param[in]      Old_Spd     拍初速度反馈，r/min
+ * @param[in,out]  Out         读取运动反馈、故障和等待状态，写回给定、调节结果及执行请求
+ *
+ * @pre 调用方提供当前模式、拍初速度、有效运动反馈和独立的本拍输出区。
+ * @note 由调用方传入速度任务是否到期。该入口不推进整机状态机。
+ */
 void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                    bool is_Spd_Due, float Old_Spd, Struct_Drive_Out *Out);
 
-/* 仅提交同拍计算的电流候选。 */
+/**
+ * @brief 根据本拍执行条件提交电流环状态和 PWM 请求。
+ *
+ * 有故障或门极模式退出 PWM 时清除电流状态。执行调节后，任一桥跨度受限就保持四轴拍初积分。
+ *
+ * @param[in,out]  State         电流环积分与前拍反馈资格
+ * @param[in]      In            提供本拍装载号和时钟域的输入快照
+ * @param[in]      e_Gate        本拍拟提交的门极模式
+ * @param[in]      is_Boot_Hold  自举交接期间是否保持六相 50% 占空比
+ * @param[in,out]  Out           本拍调节和调制候选，写回执行请求与限幅标志
+ *
+ * @pre 调节和调制候选来自同一控制拍，门极模式已确定。
+ * @post 合格 PWM 拍保留反馈资格。未调节时积分归零，自举交接保持时请求六相 50% 占空比。
+ * @note 本函数只提交候选，不重复执行 PI 或调制。
+ */
 void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out);
-/* 记录分桥首发证据并锁存整拍故障，无故障时同步当前模式。 */
+
+/**
+ * @brief 锁存整拍故障并同步输出模式。
+ *
+ * @param[in,out]  State  本实例的整机运行与故障状态
+ * @param[in]      In     本拍整机输入快照
+ * @param[in,out]  Out    本拍模式、控制结果、执行请求与故障记录
+ *
+ * @pre 本拍反馈诊断和电机计算均已结束。
+ * @post 分别保存两桥本轮首次确认的过欠压事件。无故障时沿用当前模式。
+ */
 void Drive_Flt_Finish(Struct_Drive_State *State, const Struct_Drive_In *In, Struct_Drive_Out *Out);
 
 #endif

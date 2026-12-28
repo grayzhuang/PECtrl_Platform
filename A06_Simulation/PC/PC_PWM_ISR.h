@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file PC_PWM_ISR.h
+ * @brief PC 虚拟外设的采样编码、板级 ISR 调度及观测导出接口。
+ */
+
 #ifndef PC_PWM_ISR_H
 #define PC_PWM_ISR_H
 
@@ -179,9 +184,36 @@ typedef struct {
     double ADC_Miss_At, RDC_Timeout_At, RDC_Flt_At, Bad_Zero_At;
 } Struct_ISR_Opt;
 
-/* 原始帧启动参数依次为手动零码开关、手动倍率开关、零码、倍率。 */
+/**
+ * @brief 在主机原码路径的首个事件前选择 ADC 零码与倍率。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Opt     手动零码开关、手动倍率开关、零码和倍率
+ *
+ * @retval true   启动设置有效并已生效。
+ * @retval false  选项不合法、启动时机不符或重配被拒绝。
+ *
+ * @pre Target 已初始化，尚未接收 PWM 事件。
+ */
 bool PC_ADC_Init(Struct_F28335_Target *Target, const double Opt[4]);
 
+/**
+ * @brief 执行一次主机虚拟 PWM 中断并导出本拍结果。
+ *
+ * @param[in,out]  Target   本实例的板级采集、通信与控制上下文
+ * @param[in]      Opt      主机时序、命令模式与故障注入选项
+ * @param[in]      Samples  按回放端口顺序排列的 14 列输入
+ * @param[out]     Ctrl     按回放端口顺序排列的 19 列控制结果
+ * @param[out]     Diag     浮点观测数组，仅与 Evt 均非空时写出
+ * @param[out]     Evt      整数事件数组，仅与 Diag 均非空时写出
+ *
+ * @retval true   已导出本拍结果，业务状态由结果列给出。
+ * @retval false  输入、实例状态或调度结果不支持导出。
+ *
+ * @pre 实例已初始化且空闲。原码路径使用板级时序，不同时处理回放改阻请求。
+ * @post 仅当 Diag 和 Evt 同时提供时写入观测。返回 false 时丢弃本次输出，实例可能已推进。
+ * @note 原码路径前六列为比较值除以周期计数，工程量路径前六列为逻辑请求占空比。
+ */
 bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
                 const double Samples[PE_REPLAY_INPUTS], double Ctrl[PE_REPLAY_OUTPUTS],
                 float Diag[PE_DIAG_COUNT], uint32_t Evt[PE_EVT_COUNT]);

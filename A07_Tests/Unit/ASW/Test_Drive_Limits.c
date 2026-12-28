@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Limits.c
+ * @brief 应用层斜坡、限矩与电机控制阶段测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Drive_Ctrl.h"
 #include "Test_Intf.h"
 #include <float.h>
@@ -12,6 +19,7 @@ static const Struct_Drive_In Frame={
           .e_Src=PE_TORQUE,.Trq_Lim={-3,3}}
 };
 
+/** @brief 检查速度和转矩斜坡边界。 */
 static int Test_Ramp_Limits(void)
 {
     /* 1 s 周期只用于构造可表示的极大步长，不属于 F28335 的定时范围。 */
@@ -50,7 +58,11 @@ static int Test_Ramp_Limits(void)
     return 0;
 }
 
-/* Mtr_Ctrl_Step 的外部相量与旧积分由调用者提供。分阶段检查失败前已经交付的结果。 */
+/**
+ * @brief 核对电机控制各阶段的输入条件与结果。
+ *
+ * Mtr_Ctrl_Step 的外部相量与旧积分由调用者提供。分阶段检查失败前已经交付的结果。
+ */
 static int Test_Mtr_Stages(void)
 {
     enum { Sensor, Inverse, Modulation, Regulator, Harmonic };
@@ -96,6 +108,7 @@ static int Test_Mtr_Stages(void)
     return 0;
 }
 
+/** @brief 依次检查斜坡边界和独立电机控制阶段。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name,"asw_limits")) return 2;

@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file DTP_Com.h
+ * @brief 双三相驱动的 CAN 命令接收、心跳监视与反馈组帧接口。
+ */
+
 #ifndef DTP_COM_H
 #define DTP_COM_H
 
@@ -69,12 +74,64 @@ typedef struct {
     bool is_Calibrated, is_Lost, is_Switched;
 } Struct_DTP_Com;
 
+/**
+ * @brief 后台每次最多解码并发布一帧命令。
+ *
+ * @param[in,out]  Com  当前实例的命令、心跳与反馈交接状态
+ *
+ * @pre CAN 中断只写接收队列，本函数是唯一的后台消费者。
+ * @post 上一条命令未被 PWM 中断取走时保留队列。格式错误或重复心跳只计数，不发布新命令。
+ */
 void DTP_Com_Rx_Step(Struct_DTP_Com *Com);
+
+/**
+ * @brief 在 PWM 拍首选择本地或 CAN 命令并更新复位授权。
+ *
+ * @param[in,out]  Com   当前实例的命令、心跳与反馈交接状态
+ * @param[in]      Ovrd  本地命令覆盖字段
+ * @param[in,out]  In    本拍整机输入快照
+ * @param[in]      Raw   板级原码帧及采集状态
+ * @param[in]      Cfg   产品原始配置
+ *
+ * @note CAN 心跳与本地覆盖选源分别处理。切换来源时清空旧命令，返回 CAN 后拒绝切换前收到的帧。
+ * @post 是否收到新命令见 is_Drive_Cmd_New，载荷可用性另查 Drive_Cmd.is_Valid。
+ */
 void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovrd, Struct_Drive_In *In,
                   const Struct_F28335_Raw *Raw, const Struct_Drive_Cfg *Cfg);
+
+/**
+ * @brief 从 PWM 中断出口发布同拍的状态和示波快照。
+ *
+ * @param[in,out]  Com    当前实例的命令、心跳与反馈交接状态
+ * @param[in]      In     本拍整机输入快照
+ * @param[in]      Out    本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      State  本实例的整机运行与故障状态
+ * @param[in]      Pos    旋变的 12 位机械位置码
+ *
+ * @pre 每个 100 μs 控制拍完成出口复核后调用一次。
+ * @post 每 10 拍检查示波发布条件，每 100 拍更新状态心跳。待取组未消费时保留旧组并累计丢组数。
+ * @see DTP_Com_Pack
+ */
 void DTP_Com_Publish(Struct_DTP_Com *Com, const Struct_Drive_In *In, const Struct_Drive_Out *Out,
                      const Struct_Drive_State *State, uint16_t Pos);
+
+/**
+ * @brief 将锁存故障、桥别和相别映射为反馈故障字。
+ *
+ * @param[in]  Flt  状态发布时冻结的分路故障证据
+ *
+ * @return 反馈帧的 32 位故障码，未定义位为零。
+ */
 uint32_t DTP_Flt_Code(const volatile Struct_DTP_Flt *Flt);
+
+/**
+ * @brief 后台将状态和示波快照编码为待发 CAN 数据。
+ *
+ * @param[in,out]  Com  当前实例的命令、心跳与反馈交接状态
+ *
+ * @pre 仅由发送后台写入 Tx。中断先完成快照内容，再发布就绪标志。
+ * @post 总线离线或发送代次改变时作废旧组。Pending 仅表示等待提交给邮箱。
+ */
 void DTP_Com_Pack(Struct_DTP_Com *Com);
 
 #endif

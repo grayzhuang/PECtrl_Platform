@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Math_Const.h
+ * @brief 单精度数学常量、坐标变换系数与角度和转速换算系数。
+ */
+
 #ifndef MATH_CONST_H
 #define MATH_CONST_H
 

@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_ADC_Vectors.h
+ * @brief 按 ADCRESULT 顺序独立构造的通道映射与校零向量。
+ */
+
 #ifndef F28335_ADC_VECTORS_H
 #define F28335_ADC_VECTORS_H
 

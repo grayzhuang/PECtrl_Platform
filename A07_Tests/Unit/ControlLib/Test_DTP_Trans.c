@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_DTP_Trans.c
+ * @brief 双三相坐标变换和相角系数测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
+/** @brief 从正式逆变换的 A、U 相结果读出正余弦，与独立角度路径逐点比较。 */
 int Test_Phs_Coefficients(void)
 {
     /* 两台电机，各扫一整周、两个时刻和正反向码差。 */
@@ -34,7 +42,11 @@ int Test_Phs_Coefficients(void)
     return 0;
 }
 
-/* 参考相轴直接投影。逆变换另给四轴输入，避免正逆两个错误互相抵消。 */
+/**
+ * @brief 检查内部变换入口的数值与边界行为。
+ *
+ * 参考相轴直接投影。逆变换另给四轴输入，避免正逆两个错误互相抵消。
+ */
 static int Test_Internal_Transform(void)
 {
     const double PI = acos(-1.0);
@@ -73,6 +85,7 @@ static int Test_Internal_Transform(void)
     return 0;
 }
 
+/** @brief 验证双三相正逆变换与共差模轴序。 */
 int Test_Transform(void)
 {
     CHECK(!Test_Internal_Transform());

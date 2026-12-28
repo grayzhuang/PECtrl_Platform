@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_F28335_PWM.c
+ * @brief 六相 PWM 强制、充电、运行交接与异步跳闸测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_F28335_Drv_Internal.h"
 
+/** @brief 验证强制低、自举和运行模式的寄存器交接。 */
 int Test_PWM(void)
 {
     Struct_F28335_Target Target;
@@ -207,6 +215,7 @@ int Test_PWM(void)
     return 0;
 }
 
+/** @brief 核对分桥跳闸锁存和整组输出禁止。 */
 int Test_Trips(void)
 {
     Struct_F28335_Target Target;

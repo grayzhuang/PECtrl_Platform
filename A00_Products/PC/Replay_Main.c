@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Replay_Main.c
+ * @brief 从标准输入逐拍回放整机快照或虚拟外设数据。
+ */
+
 #include "PC_PWM_ISR.h"
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +12,19 @@
 #include <errno.h>
 #include <math.h>
 
+/**
+ * @brief 解析回放选项并逐行读入采样，向标准输出写出每拍结果。
+ *
+ * @param[in]  argc  含程序名的参数个数
+ * @param[in]  argv  程序名、电机型号和可选的 ISR 回放参数
+ *
+ * @retval 0  回放成功。
+ * @retval 1  无有效行或流读写失败。
+ * @retval 2  命令行参数无效。
+ * @retval 3  控制实例初始化失败。
+ * @retval 4  输入行格式错误。
+ * @retval 5  单拍回放失败。
+ */
 int main(int argc, char **argv)
 {
     const bool is_Raw = (argc == 10 || argc == 14) && !strcmp(argv[2],"--raw");

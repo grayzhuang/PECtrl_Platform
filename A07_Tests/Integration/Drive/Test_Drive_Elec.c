@@ -1,10 +1,21 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Elec.c
+ * @brief 反馈质量、相电流保护与电流积分提交测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 #include <float.h>
 #if PE_UNIT_TEST
 #include "Drive_Ctrl_Internal.h"
 
-/* 独立实例区分当拍故障与恢复资格，绝不在正式整拍前重复消费同一实例。 */
+/**
+ * @brief 验证反馈健康条件和异常恢复资格。
+ *
+ * 独立实例区分当拍故障与恢复资格，绝不在正式整拍前重复消费同一实例。
+ */
 static int Test_Fbk_Health(void)
 {
     Struct_Drive_RTE RTE;
@@ -35,7 +46,11 @@ static int Test_Fbk_Health(void)
 }
 #endif
 
-/* C、U 同时达到持续过流阈值，两桥时间不同，确认边沿相差一拍。 */
+/**
+ * @brief 核对分相测量异常与保护证据。
+ *
+ * C、U 同时达到持续过流阈值，两桥时间不同，确认边沿相差一拍。
+ */
 static int Test_Phs_Evidence(void)
 {
     Struct_Drive_RTE RTE;
@@ -130,7 +145,11 @@ static int Test_Phs_Evidence(void)
     return 0;
 }
 
-/* 拍初、候选与清零值互异。四个桥掩码逐一判定提交或保持。 */
+/**
+ * @brief 核对积分候选在提交、保持和清零路径下的终值。
+ *
+ * 拍初、候选与清零值互异。四个桥掩码逐一判定提交或保持。
+ */
 static int Test_Commit_Paths(void)
 {
     const Struct_Drive_In In={.Time={.Load_ID=41,.Clk=7}};
@@ -156,6 +175,7 @@ static int Test_Commit_Paths(void)
     return 0;
 }
 
+/** @brief 验证电气反馈、调节和调制结果。 */
 int Test_Elec(void)
 {
     CHECK(!Test_Commit_Paths());

@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Loop_Ctrl.c
+ * @brief 单回路 PI 应用的初始化、使能与故障处理。
+ */
+
 #include "Loop_Ctrl.h"
 #include "PI_Reg.h"
 #include <math.h>
 
+/** @brief 先复制配置再清空实例，全部有效才置初始化标志。 */
 Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg)
 {
     if (!State) return PE_INVALID;
@@ -15,6 +21,7 @@ Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg)
     return PE_OK;
 }
 
+/** @brief 调用无效时将可写输出置于禁用态，否则使用实例保存的配置。 */
 Enum_Status Loop_Ctrl_Step(Struct_Loop_Ctrl *State, const Struct_Sample *In, Struct_Loop_Out *Out)
 {
     if (!Out) return PE_INVALID;
@@ -26,6 +33,7 @@ Enum_Status Loop_Ctrl_Step(Struct_Loop_Ctrl *State, const Struct_Sample *In, Str
     return PE_OK;
 }
 
+/** @brief 先处理异常锁存与禁用复位，只有运行拍才更新积分。 */
 Struct_Loop_Out Loop_Step(Struct_Loop_State *Loop, const Struct_Loop_Cfg *Cfg, Struct_Sample Sample)
 {
     Struct_Loop_Out Out = {0.0f, PE_DISABLED};

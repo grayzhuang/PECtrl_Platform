@@ -1,7 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Motion.c
+ * @brief 运动估计、带速启动与速度分频测试。
+ */
+
 #include "Test_Drive_Internal.h"
 
-/* 双精度连续机械角提供独立十拍端点。只在负下标处用零角，保护始终取真实相邻样本。 */
+/**
+ * @brief 检查滑动窗口的机械角差及速度估计。
+ *
+ * 双精度连续机械角提供独立十拍端点。只在负下标处用零角，保护始终取真实相邻样本。
+ */
 static int Test_Motion_Window(void)
 {
     const double Tau=6.283185307179586;
@@ -43,7 +52,11 @@ static int Test_Motion_Window(void)
     return 0;
 }
 
-/* 17 码阶跃检验物理量、固定窗、时标回绕和独立保护。 */
+/**
+ * @brief 检查机械角连续性、电角换算与速度反馈。
+ *
+ * 17 码阶跃检验物理量、固定窗、时标回绕和独立保护。
+ */
 int Test_Motion_Feedback(void)
 {
     CHECK(!Test_Motion_Window());
@@ -106,7 +119,19 @@ int Test_Motion_Feedback(void)
 /* 工程量帧。120 ms 后给出自检完成，再经历两个速度到期拍。 */
 enum { Moving_Init=1200, Moving_Stop=Moving_Init+20 };
 
-/* 从停机前一拍的同一提交状态分叉。正常停机保留反馈，失样复位后重新等待。 */
+/**
+ * @brief 比较带速停机与故障退出后的重启反馈。
+ *
+ * 从停机前一拍的同一提交状态分叉。正常停机保留反馈，失样复位后重新等待。
+ *
+ * @param[in]  Running  停机前的运行实例，测试在副本上执行
+ * @param[in]  Ang      停机前的机械角，rad
+ * @param[in]  Sign     机械旋转方向，正转取 1，反转取 -1
+ * @param[in]  First    首次速度调节后的斜坡值，r/min
+ * @param[in]  is_Flt   是否通过故障退出运行
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Moving_Restart(const Struct_Drive_RTE *Running, double Ang, float Sign,
                                float First, bool is_Flt)
 {
@@ -155,6 +180,13 @@ static int Test_Moving_Restart(const Struct_Drive_RTE *Running, double Ang, floa
     return 0;
 }
 
+/**
+ * @brief 检查指定旋转方向下的带速启动。
+ *
+ * @param[in]  Sign  机械旋转方向，正转取 1，反转取 -1
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Moving_Start(float Sign)
 {
     const uint32_t Init=Moving_Init;
@@ -201,7 +233,11 @@ static int Test_Moving_Start(float Sign)
     return 0;
 }
 
-/* 带速与复位走完整等待。零初角短序列只核速度调度、保持及入口限幅。 */
+/**
+ * @brief 核对速度调节分频、反馈和转矩保持。
+ *
+ * 带速与复位走完整等待。零初角短序列只核速度调度、保持及入口限幅。
+ */
 int Test_Spd(void)
 {
     Struct_Drive_RTE RTE;

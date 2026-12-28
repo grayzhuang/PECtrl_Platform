@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Cur_Cmd_Gen.c
+ * @brief 双三相电机的转矩换算、四轴电流限幅与谐波注入。
+ */
+
 #include "DTP_Ctrl_Internal.h"
 #include <math.h>
 #include <stddef.h>
 
+/** @brief 分开检查固定约束与已启用的谐波项，未启用时跳过谐波速度上限。 */
 bool Cur_Cmd_Cfg_Valid(const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg)
 {
     if (!Cur_Cmd_Cfg || !In_Range(0, Cur_Cmd_Cfg->Trq_Lim) ||
@@ -21,12 +27,21 @@ bool Cur_Cmd_Cfg_Valid(const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg)
     return true;
 }
 
+/**
+ * @brief 计算指定共模直轴电流下的交轴转矩系数。
+ *
+ * @param[in]  Mtr  共差模基准下的电机参数
+ * @param[in]  Dx   共模直轴电流，A
+ *
+ * @return 共模转矩系数，N·m/A。
+ */
 static float Trq_Factor(const Struct_Mtr *Mtr, float Dx)
 {
     const float *Inductance = Mtr->Inductance.X;
     return 3.0f*Mtr->Np*(Mtr->Psif + (Inductance[PE_MD] - Inductance[PE_MQ])*Dx);
 }
 
+/** @brief 利用系数对直轴电流的线性关系，只在绑定阶段检查所需区间的端点。 */
 bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                              float Dx_Max, float *Trq_Factor_Zero_Dx)
 {
@@ -43,6 +58,15 @@ bool Trq_Factor_Zero_Dx_Bind(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cu
     return true;
 }
 
+/**
+ * @brief 合并共模转矩和差模磁阻转矩。
+ *
+ * @param[in]  Mtr     共差模基准下的电机参数
+ * @param[in]  Cur     共差模四轴电流，A
+ * @param[in]  Factor  共模转矩系数，N·m/A
+ *
+ * @return 估算电磁转矩，N·m。
+ */
 static float Trq_Est_Core(const Struct_Mtr *Mtr, const Struct_Axes *Cur, float Factor)
 {
     const float *Inductance = Mtr->Inductance.X;
@@ -50,11 +74,13 @@ static float Trq_Est_Core(const Struct_Mtr *Mtr, const Struct_Axes *Cur, float F
            3.0f*Mtr->Np*(Inductance[PE_DD] - Inductance[PE_DQ])*Cur->X[PE_DD]*Cur->X[PE_DQ];
 }
 
+/** @brief 先按共模直轴电流计算转矩系数，再叠加差模磁阻转矩。 */
 float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur)
 {
     return Mtr_Valid(Mtr) ? Trq_Est_Core(Mtr, &Cur, Trq_Factor(Mtr, Cur.X[PE_MD])) : NAN;
 }
 
+/** @brief 核对输入域并绑定两桥较小峰值，限矩后保留原请求的降额证据。 */
 bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, Struct_Range Trq_Lim,
                             const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
                             const Struct_Dq *Direct, Struct_Cur_Point *Out)
@@ -78,6 +104,7 @@ bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur
     return true;
 }
 
+/** @brief 先生成受限基波，在副本上叠加谐波，逐桥核验后才替换基波。 */
 void Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                                Struct_Range Trq_Lim, const Struct_Bridge Bridge[2],
                                const Struct_Base_Lim *Base, float Omega_Elec, float Theta_Elec, float Trq,

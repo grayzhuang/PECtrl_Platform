@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_Main.c
+ * @brief F28335 RAM 启动、PWM 与 CAN 中断及后台任务。
+ */
+
 /* F28335 RAM 入口。先建立双低，再接出 ePWM。 */
 #include "DSP28x_Project.h"
 #include "F28335_Target.h"
@@ -18,6 +23,13 @@ static Struct_F28335_Raw Raw;
 static volatile uint32_t Idle_Cnt;
 enum { PWM_START_WAIT_US = 200U };
 
+/**
+ * @brief 在 ePWM1 过零事件中完成采集、控制、输出和出口复核。
+ *
+ * @pre 运行期间本中断独占控制状态、采样缓冲区及六相输出寄存器，可抢占 CAN 接收中断。
+ * @post 出口复核完成后冻结通信反馈，再应答 PIE 第 3 组。
+ * @warning 普通输出、自举和关断都要读取出口 OST。写入期间到达的跳闸仍须处理。
+ */
 __interrupt void ePWM_ISR(void)
 {
     /* 先清本次事件。计算期间再次置位的事件保留给下一次入口。 */
@@ -39,6 +51,12 @@ __interrupt void ePWM_ISR(void)
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
 }
 
+/**
+ * @brief 记录命令到达时刻并将邮箱原码交给后台。
+ *
+ * @note 先读取时标，再仅允许 PWM 中断抢占。接收中断不解析命令，不直接修改执行请求。
+ * @see F28335_CAN_Read, DTP_Com_Rx_Step
+ */
 __interrupt void eCAN0_ISR(void)
 {
     /* 先取本次到达时刻，避免嵌套的主控时长延后心跳截止。 */
@@ -54,6 +72,7 @@ __interrupt void eCAN0_ISR(void)
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP9;
 }
 
+/** @brief 配置外设时钟和提供微秒时基的 CPU Timer 2。 */
 static void Clk_Init(void)
 {
     DisableDog();
@@ -72,6 +91,7 @@ static void Clk_Init(void)
     CpuTimer2Regs.TCR.bit.TRB = 1;
 }
 
+/** @brief 连接 PWM 和 CAN 中断向量并开放相应中断组。 */
 static void ePWM_IRQ_Init(void)
 {
     EALLOW;
@@ -89,6 +109,11 @@ static void ePWM_IRQ_Init(void)
     IER = M_INT3 | M_INT9;
 }
 
+/**
+ * @brief 处理一轮命令解码、标定准备与反馈发送。
+ *
+ * @note 由主循环调用，允许中断抢占。发送前复核发送代次与示波使能，邮箱忙时保留待发位。
+ */
 static void Background_Step(void)
 {
     DTP_Com_Rx_Step(&Target.Com);
@@ -103,6 +128,14 @@ static void Background_Step(void)
     ++Idle_Cnt;
 }
 
+/**
+ * @brief 初始化板级资源，确认首拍关断条件后切换引脚并进入后台循环。
+ *
+ * @return 板端常驻运行，寄存器替身构建返回启动验证结果。
+ *
+ * @post 启动条件未满足时关闭中断，记录配置故障并保持软件禁止。
+ * @note 主循环处理通信和标定。PWM 与 CAN 由各自的中断入口调度。
+ */
 int main(void)
 {
     DINT;

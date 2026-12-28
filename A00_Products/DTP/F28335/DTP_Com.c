@@ -1,9 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file DTP_Com.c
+ * @brief 双三相驱动的 CAN 命令接收、心跳监视与反馈组帧。
+ */
+
 #include "DTP_Com.h"
 #include <math.h>
 #include <string.h>
 
-/* CAN ISR 仅追加原码。后台每次最多处理一帧，已发布的禁用必须先由主控消费。 */
+/** @brief 上条命令未消费时暂停出队，标识符、长度和心跳检查通过后再置就绪位。 */
 void DTP_Com_Rx_Step(Struct_DTP_Com *Com)
 {
     volatile Struct_CAN_FIFO *Rx = &Com->Rx;
@@ -32,8 +37,18 @@ void DTP_Com_Rx_Step(Struct_DTP_Com *Com)
     Cmd->is_Ready = true;
 }
 
-/* 仅在相邻接收事件间比较时刻，差值按 32 位无符号 μs 回绕。
- * 截止前已接收且可见的变化优先。恰在截止到达时，本拍先报告断联。 */
+/**
+ * @brief 按接收时间更新心跳记录和断联计数。
+ *
+ * 仅在相邻接收事件间比较时刻，差值按 32 位无符号 μs 回绕。
+ * 截止前已接收且可见的变化优先。恰在截止到达时，本拍先报告断联。
+ *
+ * @param[in,out]  Com     当前实例的命令、心跳与反馈交接状态
+ * @param[in]      is_New  是否有可用于更新心跳的新命令
+ *
+ * @retval true   本拍报告断联，包括新帧恰在截止时到达。
+ * @retval false  本拍不报告断联。
+ */
 static bool DTP_Heartbeat_Step(Struct_DTP_Com *Com, bool is_New)
 {
     const uint32_t Now = Com->Now;
@@ -61,6 +76,7 @@ static bool DTP_Heartbeat_Step(Struct_DTP_Com *Com, bool is_New)
     return is_Expired || Com->is_Lost;
 }
 
+/** @brief 在选源变化时清除旧命令，按本地字段或接收时间决定本拍更新。 */
 void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovrd, Struct_Drive_In *In,
                   const Struct_F28335_Raw *Raw, const Struct_Drive_Cfg *Cfg)
 {
@@ -124,7 +140,7 @@ void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovr
     Cmd->Target = Request.Target;
 }
 
-/* 100 μs 控制拍。出口只冻结必要的同拍量，丢组时也推进发送心跳。 */
+/** @brief 在分频到期时冻结同拍信号，状态组丢失时仍推进发送心跳。 */
 void DTP_Com_Publish(Struct_DTP_Com *Com, const Struct_Drive_In *In, const Struct_Drive_Out *Out,
                      const Struct_Drive_State *State, uint16_t Pos)
 {
@@ -174,6 +190,7 @@ void DTP_Com_Publish(Struct_DTP_Com *Com, const Struct_Drive_In *In, const Struc
     S->is_Ready = true;
 }
 
+/** @brief 按协议位序编码桥别与相别，未实现的直流诊断位保持为零。 */
 uint32_t DTP_Flt_Code(const volatile Struct_DTP_Flt *Flt)
 {
     uint32_t Code = (Flt->Flt & PE_F_LINK) ? 1U : 0U;
@@ -190,6 +207,16 @@ uint32_t DTP_Flt_Code(const volatile Struct_DTP_Flt *Flt)
     return Code;
 }
 
+/**
+ * @brief 对有限码值作饱和与半码远离零舍入，累计越界次数。
+ *
+ * @param[in,out]  Tx     反馈发送状态及饱和计数
+ * @param[in]      Value  缩放后的有限码值
+ * @param[in]      Low    允许的最小码值
+ * @param[in]      High   允许的最大码值
+ *
+ * @return 有符号结果的 16 位位型。
+ */
 static uint16_t CAN_Code(Struct_DTP_Tx *Tx, float Value, int16_t Low, int16_t High)
 {
     /* 对有限实测值先检查饱和，再按半码远离零舍入。 */
@@ -198,6 +225,7 @@ static uint16_t CAN_Code(Struct_DTP_Tx *Tx, float Value, int16_t Low, int16_t Hi
     return (uint16_t)(int16_t)(Value < 0 ? Value - 0.5f : Value + 0.5f);
 }
 
+/** @brief 复制单精度浮点数的原始位型，返回 CAN 数据寄存器所需的 32 位字。 */
 static uint32_t CAN_Float(float Value)
 {
     uint32_t Word;
@@ -205,6 +233,15 @@ static uint32_t CAN_Float(float Value)
     return Word;
 }
 
+/**
+ * @brief 将两个有符号码值分别量化并拼入同一数据字。
+ *
+ * @param[in,out]  Tx    反馈发送状态及饱和计数
+ * @param[in]      Low   低半字对应的码值
+ * @param[in]      High  高半字对应的码值
+ *
+ * @return 首个码占低 16 位的组合字。
+ */
 static uint32_t CAN_Pair(Struct_DTP_Tx *Tx, float Low, float High)
 {
     const uint16_t L = CAN_Code(Tx, Low, INT16_MIN, INT16_MAX);
@@ -212,12 +249,20 @@ static uint32_t CAN_Pair(Struct_DTP_Tx *Tx, float Low, float High)
     return L | ((uint32_t)H << 16);
 }
 
+/**
+ * @brief 将同一绕组的三相电流作等幅 Clarke 变换。
+ *
+ * @param[in]   Cur    同一绕组按相序排列的三相电流，A
+ * @param[out]  Alpha  静止坐标系 α 轴电流，A
+ * @param[out]  Beta   静止坐标系 β 轴电流，A
+ */
 static void CAN_Clarke(const volatile float *Cur, float *Alpha, float *Beta)
 {
     *Alpha = (2.0f * Cur[0] - Cur[1] - Cur[2]) * (1.0f/3.0f);
     *Beta = (Cur[1] - Cur[2]) * 0.57735026919f;
 }
 
+/** @brief 按待发位分组占用发送区，离线或发送代次改变时作废旧数据。 */
 void DTP_Com_Pack(Struct_DTP_Com *Com)
 {
     Struct_DTP_Tx *Tx = &Com->Tx;

@@ -1,18 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Flt_Diag.c
+ * @brief 阈值与窗口判定、故障确认计时和锁存。
+ */
+
 #include "Flt_Diag_Internal.h"
 #include <math.h>
 
+/** @brief 先检查三项有限且恢复阈值较低，再独立判断动作和健康。 */
 Struct_Flt_Judge Flt_High(float Value, float Trip, float Release)
 {
     const bool is_OK = isfinite(Value) && isfinite(Trip) && isfinite(Release) && Release < Trip;
     return (Struct_Flt_Judge){is_OK, is_OK && Value >= Trip, is_OK && Value <= Release};
 }
 
+/** @brief 同时取反测量值和两个阈值，复用高限判定的端点规则。 */
 Struct_Flt_Judge Flt_Low(float Value, float Trip, float Release)
 {
     return Flt_High(-Value, -Trip, -Release);
 }
 
+/** @brief 先验证内外窗口严格嵌套，再按两侧各自的端点规则记录越界方向。 */
 Struct_Flt_Window_Result Flt_Window(float Value, const Struct_Flt_Window *Window)
 {
     Struct_Flt_Window_Result Result = {0};
@@ -27,11 +35,13 @@ Struct_Flt_Window_Result Flt_Window(float Value, const Struct_Flt_Window *Window
     return Result;
 }
 
+/** @brief 用无符号减法处理一次计数回绕，到达截止值即到期。 */
 bool Flt_Timeout(uint32_t Now, uint32_t Start, uint32_t Time_Lim)
 {
     return (uint32_t)(Now - Start) >= Time_Lim;
 }
 
+/** @brief 在证据副本上处理矛盾标志，保留强制动作交给保护内核。 */
 bool Flt_Confirm_Step(Struct_Flt_Confirm *State, Struct_Flt_Evidence In, uint32_t On, uint32_t Off)
 {
     if (!State) return false;
@@ -39,6 +49,7 @@ bool Flt_Confirm_Step(Struct_Flt_Confirm *State, Struct_Flt_Evidence In, uint32_
     return Flt_Prot_Step(State, &In, On, Off);
 }
 
+/** @brief 先处理间断和强制命中，再按新样本的方向更新计时，最后提交状态。 */
 bool Flt_Prot_Step(Struct_Flt_Confirm *State, const Struct_Flt_Evidence *In, uint32_t On, uint32_t Off)
 {
     Struct_Flt_Confirm Next = *State;
@@ -73,6 +84,7 @@ bool Flt_Prot_Step(Struct_Flt_Confirm *State, const Struct_Flt_Evidence *In, uin
     return is_Valid;
 }
 
+/** @brief 清除条件只作用于历史锁存，当前故障始终优先。 */
 bool Flt_Latch(bool is_Old, bool is_Flt, bool is_Released, bool is_Authorized)
 {
     return is_Flt || (is_Old && !(is_Released && is_Authorized));

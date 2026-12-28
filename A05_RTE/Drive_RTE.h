@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_RTE.h
+ * @brief 双三相整机的帧准入、速度分频、参数切换与执行请求交接接口。
+ */
+
 #ifndef DRIVE_RTE_H
 #define DRIVE_RTE_H
 
@@ -36,32 +41,169 @@ typedef struct {
     bool is_Init, is_Acquired, is_Spd_Due; /* is_Acquired 后 Evt 与 Sample 才有历史值 */
 } Struct_Drive_RTE;
 
-/* 时标和间隔以 μs 计。同步交接。输入和交付对象不重叠。每次调用对应一个外部事件。
- * PE_OK 仅表示完成调用。PWM.is_Inhibit_Cmd 为本拍命令，物理输出取决于板级保护。 */
+/**
+ * @brief 建立整机调度实例，使用通用 PWM 计数范围。
+ *
+ * @param[out]  RTE   本实例的调度、控制与参数存储区
+ * @param[in]   Cfg   产品原始配置
+ * @param[in]   Inst  非零驱动实例号
+ * @param[in]   Now   当前时刻，μs
+ * @param[in]   Clk   非零时钟域标识
+ *
+ * @retval PE_OK       实例和 PWM 边界已建立。
+ * @retval PE_INVALID  实例、时钟、配置或可用计数区间无效。
+ *
+ * @pre 冷建或完整重建期间独占实例。Now 与后续控制事件使用同一微秒时基。
+ * @post 成功时活动参数从第 1 版开始，PWM 保持软件禁止，等待首帧。
+ */
 Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
                            uint32_t Now, uint32_t Clk);
-/* 整拍借用调用方的只读快照。返回前 In、Window 不得被其他写者改动。
- * 切版和撤销复位授权只作用于本拍的内部视图，不回写 In。 */
+
+/**
+ * @brief 以一帧外部工程量执行一次双三相驱动调度。
+ *
+ * 帧准入时处理就绪参数，随后推进速度分频，再运行整机控制并交接两桥请求。
+ *
+ * @param[in,out]  RTE     当前实例的调度、参数与控制状态
+ * @param[in]      In      本拍整机输入快照
+ * @param[in]      Window  本拍装载标识、时钟域、通道可用性和入口故障
+ * @param[out]     Out     本拍模式、故障、控制结果及两桥执行请求
+ *
+ * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @pre 实例已初始化，输入、状态和输出互不重叠。返回前不得修改 In 和 Window。
+ * @post 版本切换与复位授权调整只作用于本拍内部视图，不回写输入快照。
+ * @note 每次调用对应一个外部事件，时标与间隔以 μs 计。重复事件不推进分频，入口故障仍可撤权。
+ * @warning PE_OK 不保证 PWM 已开放。须核对本拍故障、门极请求、软件禁止和板级保护。
+ * @see Drive_RTE_Begin, Drive_RTE_Finish
+ */
 Enum_Status Drive_RTE_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                            const Struct_Window_State *Window, Struct_Drive_Out *Out);
-/* 分阶段调度与 Drive_RTE_Step 二选一。仅 Drive_RTE_Begin 返回 PE_OK 后，用同一事件、窗口和
- * Prepared 依次执行 ASW 和一次 Drive_RTE_Finish。Prepared 与 In 分离，仅成功时写入。
- * Drive_RTE_Begin 独立初始化 Out，中途不允许其他写者或跨拍保存。 */
+
+/**
+ * @brief 进行分阶段调度的帧准入并准备本拍输入。
+ *
+ * @param[in,out]  RTE       当前实例的调度、参数与控制状态
+ * @param[in]      In        本拍整机输入快照
+ * @param[in]      Window    本拍装载标识、时钟域、通道可用性和入口故障
+ * @param[out]     Out       本拍模式、控制结果、执行请求与故障记录
+ * @param[out]     Prepared  供本拍应用层使用的独立输入快照
+ *
+ * @retval PE_OK         事件已准入，可以继续执行应用层控制。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @pre 与整拍入口二选一。Prepared 与 In 分离，本拍结束前独占准备区和输出区。
+ * @post 仅 PE_OK 写入 Prepared。此时已推进准入和分频，须对同一事件执行一次 ASW 和一次收尾。
+ * @see Drive_Ctrl_Step, Drive_RTE_Finish
+ */
 Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                             const Struct_Window_State *Window, Struct_Drive_Out *Out,
                             Struct_Drive_In *Prepared);
+
+/**
+ * @brief 根据应用层结果交接本拍 PWM 命令。
+ *
+ * @param[in,out]  RTE       当前实例的调度、参数与控制状态
+ * @param[in]      Prepared  本次准入准备的快照，当前收尾逻辑未读取
+ * @param[in]      Window    本拍装载标识、时钟域、通道可用性和入口故障
+ * @param[in,out]  Out       应用层结果，缺少 PWM 通道时可能撤销自举请求
+ * @param[in]      e_Status  应用层调用状态
+ *
+ * @return 原样返回 e_Status，执行许可另查 PWM.is_Inhibit_Cmd 和门极模式。
+ *
+ * @pre 分阶段调用时，使用本次成功准入的实例、窗口和 ASW 输出，仅收尾一次。
+ * @post 应用层失败时直接返回。普通 PWM 仅在无故障、请求获准且六通道齐备时解除软件禁止。
+ * @note 本函数更新内存中的比较值，板级写入与出口跳闸复核由目标入口完成。
+ * @see Drive_RTE_Begin
+ */
 Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
                              const Struct_Window_State *Window, Struct_Drive_Out *Out,
                              Enum_Status e_Status);
-/* 当拍故障撤权。首次进入故障态复位调节器，保留已生成的请求和计算记录。 */
+
+/**
+ * @brief 撤销本拍软件 PWM 许可并锁存故障。
+ *
+ * @param[in,out]  RTE    当前实例的调度、参数与控制状态
+ * @param[in,out]  Out    本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      Cause  待锁存的故障位掩码
+ * @param[in]      Evt    本拍控制事件号
+ *
+ * @post 首次进入故障态时复位运行组，保留已生成的请求和计算记录供诊断。
+ * @note 调用方仍需执行板级禁止，不能仅凭留存的请求判断输出许可。
+ */
 void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Cause, uint32_t Evt);
-/* 同一后台写者。Param_Calib_Req 冻结单个请求，Param_Calib_Idle_Step 准备整组，只有 ISR 能采用 READY。
- * 无并发调度时可在两拍间直接调用 Param_Calib_Step 完成入队和准备。
- * 活动版、已就绪的候选和相应资格只读。换机还需独占、停机并确认输出禁止。 */
+
+/**
+ * @brief 冻结单个授权标定请求或返回已有回执。
+ *
+ * @param[in,out]  RTE          当前实例的调度、参数与控制状态
+ * @param[in]      Param_Calib  含请求号、基准版本、操作和载荷的标定请求
+ *
+ * @retval PE_QUEUED       请求已在队列中。
+ * @retval PE_DENIED       请求不符合受理条件或已有拒绝回执。
+ * @retval PE_IDLE         同号请求已完成草稿操作。
+ * @retval PE_READY        同号请求已生成候选。
+ * @retval PE_APPLIED      同号请求已生效。
+ * @retval PE_UNSUPPORTED  同号请求的动作不受支持。
+ *
+ * @pre 同一实例只由一个后台写者提交请求。请求号递增，基准版对应活动参数。
+ * @post 新请求先复制载荷再置 PE_QUEUED。同号同动作、同基准版返回已有状态，不替换载荷。
+ * @see Param_Calib_Idle_Step
+ */
 Enum_Param_Calib_Status Param_Calib_Req(Struct_Drive_RTE *RTE, Struct_Param_Calib Param_Calib);
-/* 仅由同一后台写者在请求已为 PE_QUEUED 时调用。轮询直接读取 cal.status。 */
+
+/**
+ * @brief 在后台处理排队请求，准备草稿或待采用的参数组。
+ *
+ * @param[in,out]  RTE  当前实例的调度、参数与控制状态
+ *
+ * @retval PE_IDLE         已编辑、恢复默认值或丢弃草稿。
+ * @retval PE_READY        候选已就绪，等待帧准入。
+ * @retval PE_DENIED       动作、参数或当前状态不满足要求。
+ * @retval PE_UNSUPPORTED  不支持持久化保存。
+ *
+ * @pre 仅由同一后台写者在 PE_QUEUED 时调用，轮询时直接读取 Param_Calib.e_Status。
+ * @post 不改写活动版。PE_READY 后保持候选只读，由控制调度在帧准入时决定是否采用。
+ */
 Enum_Param_Calib_Status Param_Calib_Idle_Step(Struct_Drive_RTE *RTE);
+
+/**
+ * @brief 在两次控制事件之间同步提交并处理标定请求。
+ *
+ * @param[in,out]  RTE          当前实例的调度、参数与控制状态
+ * @param[in]      Param_Calib  含请求号、基准版本、操作和载荷的标定请求
+ *
+ * @return 同步处理后的标定状态或已有回执，含义见 Param_Calib_Req 和 Param_Calib_Idle_Step。
+ *
+ * @pre 无并发后台处理或控制调度。
+ * @note 返回 PE_READY 时尚未切换活动版本，采用事件见 Applied_Evt。
+ * @see Param_Calib_Req, Param_Calib_Idle_Step
+ */
 Enum_Param_Calib_Status Param_Calib_Step(Struct_Drive_RTE *RTE, Struct_Param_Calib Param_Calib);
+
+/**
+ * @brief 停机时切换电机参数并重新绑定控制实例。
+ *
+ * @param[in,out]  RTE               当前实例的调度、参数与控制状态
+ * @param[in]      e_Mtr             新电机型号
+ * @param[in]      Now               当前时刻，μs
+ * @param[in]      is_Disabled       已确认整机禁用
+ * @param[in]      is_PWM_Inhibited  已确认 PWM 处于禁止状态
+ *
+ * @retval PE_OK        换机完成。
+ * @retval PE_REJECTED  实例、停机条件、标定状态或版本余量不符合要求。
+ * @retval PE_INVALID   电机参数或转矩系数无效。
+ *
+ * @pre 独占实例，确认停机与 PWM 禁止，标定请求不得处于排队或待采用状态。
+ * @post 成功时递增活动版、重建标定草稿并等待新首帧。失败时保持原活动组。
+ */
 Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, bool is_Disabled,
                        bool is_PWM_Inhibited);
 #endif

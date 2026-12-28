@@ -1,7 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Loop_Plant.c
+ * @brief PC 闭环示例的静止绕组和同步 Buck 离散对象。
+ */
+
 #include "Loop_Plant.h"
 
-/* 静止时单轴绕组的 RL 等效模型，忽略反电动势和轴间耦合。 */
+/** @brief 忽略反电动势和轴间耦合，按绕组端电压扣除电阻压降后作显式欧拉积分。 */
 void Wdg_Plant_Step(Struct_Wdg *Plant, float Volt, float Period)
 {
     const float Rs = 0.6f;
@@ -10,7 +15,7 @@ void Wdg_Plant_Step(Struct_Wdg *Plant, float Volt, float Period)
                       / Inductance;
 }
 
-/* 理想同步 Buck 的周期平均模型，显式欧拉法。导数使用同一拍状态。 */
+/** @brief 用同一拍初状态求两个导数，随后分别作显式欧拉积分。 */
 void Buck_Plant_Step(Struct_Buck *Plant, float Duty, float Period)
 {
     const float Src_Volt = 24.0f;

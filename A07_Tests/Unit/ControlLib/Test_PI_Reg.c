@@ -1,9 +1,17 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_PI_Reg.c
+ * @brief 离散 PI 的限幅、积分与异常输入测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Intf.h"
 #include "PI_Reg.h"
 #include "PI_Reg_Internal.h"
 #include <float.h>
 
+/** @brief 检查 PI 饱和、反向解饱和与边界积分。 */
 static int Test_PI_Lim(void)
 {
     float U, Next;
@@ -30,6 +38,7 @@ static int Test_PI_Lim(void)
     return 0;
 }
 
+/** @brief 核对非法 PI 参数与输出指针处理。 */
 static int Test_Bad_In(void)
 {
     float U = 1, Next = 1;
@@ -58,6 +67,7 @@ static int Test_Bad_In(void)
     return 0;
 }
 
+/** @brief 按用例名执行离散 PI 的限幅、积分与异常输入测试。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "pi") == 0) return Test_PI_Lim();

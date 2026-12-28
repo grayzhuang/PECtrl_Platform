@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Loop_IO.h
+ * @brief 单回路应用的采样、配置与输出类型。
+ */
+
 #ifndef LOOP_IO_H
 #define LOOP_IO_H
 

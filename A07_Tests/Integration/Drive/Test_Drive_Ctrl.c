@@ -1,9 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Ctrl.c
+ * @brief 整机集成测试的输入构造、启动验证与用例分派。
+ */
+
 #include "Test_Intf.h"
 #include "Test_Drive_Internal.h"
 
 const float Test_Bus[2] = {48,48};
 
+/** @brief 按 100 μs 周期构造两桥 48 V 的测试帧。 */
 Struct_Drive_In Test_Frame(const Struct_Drive_RTE *RTE, uint32_t k)
 {
     Struct_Drive_In In = PC_Frame_Build(RTE,k,k*100U,Test_Bus,3);
@@ -11,13 +17,18 @@ Struct_Drive_In Test_Frame(const Struct_Drive_RTE *RTE, uint32_t k)
     return In;
 }
 
+/** @brief 根据测试帧构造执行窗口并调用一次正式调度。 */
 Enum_Status Test_Step(Struct_Drive_RTE *RTE, Struct_Drive_In In, Struct_Drive_Out *Out)
 {
     const Struct_Window_State Window = PC_Window_Build(&In);
     return Drive_RTE_Step(RTE,&In,&Window,Out);
 }
 
-/* 零初角工程量帧已给出自检和偏置许可。原码启动时刻由 pwm_raw_startup 核对。 */
+/**
+ * @brief 检查工程量入口启动至运行首拍的反馈资格与输出。
+ *
+ * 零初角工程量帧已给出自检和偏置许可。原码启动时刻由 pwm_raw_startup 核对。
+ */
 int Test_Startup(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Inst)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -30,6 +41,7 @@ int Test_Startup(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Inst)
     return 0;
 }
 
+/** @brief 按清单选择场景并返回首个失败结果。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (!strcmp(Case_Name, "bus_protection")) return Test_Bus_Protection();

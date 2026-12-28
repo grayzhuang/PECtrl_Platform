@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file DSP28x_Project.h
+ * @brief F28335 主机测试用的外设寄存器与中断替身。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 /* 仅供 PC 驱动分支测试。字段独立存放，不模拟寄存器别名、写一清零或硬件时序。 */
 #ifndef PE_TEST_REGISTERS_H
 #define PE_TEST_REGISTERS_H
@@ -81,8 +88,18 @@ typedef struct {
 } TestCan;
 extern TestCanBoxes ECanaMboxes;
 extern TestCan ECanaRegs;
+
+/** @brief 按配置请求和失败注入条件模拟 eCAN 握手应答。 */
 void Test_CAN_CCE(void);
+
+/** @brief 在读取期间模拟新帧覆盖邮箱并推进到达时刻。 */
 void Test_CAN_Overwrite(void);
+
+/**
+ * @brief 读取模拟计时器并按轮询计划触发外设事件。
+ *
+ * @return 计时器寄存器替身地址。
+ */
 TestTimer *Test_Timer_Read(void);
 #define CpuTimer2Regs (*Test_Timer_Read())
 
@@ -102,13 +119,41 @@ extern unsigned IER, IFR, Interrupts, Watchdog, PLL, Divider;
 #define EINT IT_Interrupt_Enable()
 #define DisableDog() (Watchdog=0)
 #define InitPll(m,d) ((void)(PLL=(m)), (void)(Divider=(d)))
+/** @brief 初始化 PIE 控制寄存器替身及中断标志。 */
 void InitPieCtrl(void);
+
+/** @brief 初始化中断向量替身并按需注入时钟冲突。 */
 void InitPieVectTable(void);
+
+/** @brief 模拟开中断时的首拍、启动超时或嵌套抢占。 */
 void IT_Interrupt_Enable(void);
+
+/**
+ * @brief 在指定接收阶段模拟 PWM 中断抢占 CAN 中断。
+ *
+ * @param[in]  Stage  接收流程中设置的抢占位置
+ * @param[in]  Write  抢占点处的队列写入位置
+ */
 void IT_CAN_Preempt(unsigned Stage, unsigned Write);
+
+/** @brief 清本次事件，完成采集、整机调度、输出写入与出口跳闸复核。 */
 void ePWM_ISR(void);
+
+/** @brief 在允许 PWM 中断抢占前记录到达时刻，再读取 CAN 命令邮箱。 */
 void eCAN0_ISR(void);
+
+/** @brief 通过重命名的板端主函数启动寄存器替身测试。 */
 int IT_Board_Start(void);
+
+/**
+ * @brief 检查启动配置、首拍和后台运行结果。
+ *
+ * @param[in,out]  Target      本实例的板级采集、通信与控制上下文
+ * @param[in]      Idle        后台任务执行次数
+ * @param[in]      Background  板端后台单步回调
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, void (*Background)(void));
 #endif
 #endif

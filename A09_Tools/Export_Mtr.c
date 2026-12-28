@@ -1,9 +1,26 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Export_Mtr.c
+ * @brief 从产品参数库向标准输出导出电机 JSON 快照。
+ */
+
 #include "Product_Cfg.h"
 #include <stdio.h>
 #include <string.h>
 
-/* 固定字段按单精度往返的 9 位有效数字输出。主机进程独占标准输出。 */
+/**
+ * @brief 按电机名称构建默认参数并导出可往返的单精度快照。
+ *
+ * 固定字段按单精度往返的 9 位有效数字输出。主机进程独占标准输出。
+ *
+ * @param[in]  argc  含程序名的参数个数
+ * @param[in]  argv  程序名与待导出的电机名称
+ *
+ * @retval 0  导出成功。
+ * @retval 1  标准输出写入失败。
+ * @retval 2  参数个数错误或型号未知。
+ * @retval 3  产品参数构建失败。
+ */
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;

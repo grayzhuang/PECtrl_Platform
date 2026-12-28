@@ -1,8 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Loop_RTE.c
+ * @brief 单回路生命周期及双通道调度隔离测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Intf.h"
 #include "PC_BSP.h"
 #include "Loop_RTE.h"
 
+/** @brief 验证单回路运行、停机与故障复位。 */
 static int Test_Lifecycle(void)
 {
     Struct_Board Board = {0};
@@ -45,6 +53,7 @@ static int Test_Lifecycle(void)
     return 0;
 }
 
+/** @brief 核对两路单回路实例交错调度时的状态隔离。 */
 static int Test_Two_Ch(void)
 {
     Struct_Board Board_A = {0}, Board_B = {0};
@@ -66,6 +75,7 @@ static int Test_Two_Ch(void)
     return 0;
 }
 
+/** @brief 按用例名执行单回路生命周期及双通道调度隔离测试。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "lifecycle") == 0) return Test_Lifecycle();

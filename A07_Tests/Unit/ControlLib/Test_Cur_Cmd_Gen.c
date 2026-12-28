@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Cur_Cmd_Gen.c
+ * @brief 双三相电流给定、降额和谐波候选测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
+/** @brief 验证电流分配的配置与数值边界。 */
 static int Test_Allocation_Edges(void)
 {
     const Struct_Cur_Cmd_Cfg Valid={.Trq_Lim={-3,3},.Min_Dx=-3,.Trq_Factor_Min=0.01f};
@@ -93,6 +101,8 @@ static int Test_Allocation_Edges(void)
     CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Cur_Cmd_Cfg,Cur_Cmd_Cfg.Trq_Lim,Bridge_B,0,0,0,NULL,&Point) && Point.is_Injection_Removed);
     return 0;
 }
+
+/** @brief 检查给定降额及直轴优先限流。 */
 static int Test_Cmd_Limits(void)
 {
     Struct_Cur_Cmd_Cfg Cfg={.Trq_Lim={-3,3},.Min_Dx=-3,.Trq_Factor_Min=0.001f};
@@ -195,6 +205,7 @@ static int Test_Cmd_Limits(void)
     return 0;
 }
 
+/** @brief 核对转矩换算、直给电流和谐波分配。 */
 int Test_Allocation(void)
 {
     Struct_Mtr Mtr = Nominal_Mtr;

@@ -1,9 +1,17 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Timing.c
+ * @brief 采样与作用时刻预测、事件轨迹及调度时序测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 #if PE_INTEGRATION_TEST
 #include "Drive_Ctrl_Internal.h"
 #endif
 
+/** @brief 检查连续事件的控制调用轨迹。 */
 int Test_Trace(void)
 {
     Struct_Drive_RTE RTE;
@@ -36,7 +44,15 @@ int Test_Trace(void)
     return 0;
 }
 
-/* 独立预测入口。时刻单位为 µs，原点 50，默认错时上限 20、预测窗 250。 */
+/**
+ * @brief 核对两桥采样角与作用中心角的预测值。
+ *
+ * 独立预测入口。时刻单位为 µs，原点 50，默认错时上限 20、预测窗 250。
+ *
+ * @param[in]  Param  已构建的整机参数组
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Phs_Ang_Pred(const Struct_Drive_Param *Param)
 {
     const Struct_Motion Motion={0,0,100,true};
@@ -103,6 +119,7 @@ static int Test_Phs_Ang_Pred(const Struct_Drive_Param *Param)
     return 0;
 }
 
+/** @brief 核对采样、预测和装载的时序约束。 */
 int Test_Timing(void)
 {
     Struct_Drive_RTE RTE;

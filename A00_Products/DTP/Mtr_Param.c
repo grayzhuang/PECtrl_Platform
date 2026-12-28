@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Mtr_Param.c
+ * @brief 双三相电机参数记录、型号检索与电感基准换算。
+ */
+
 #include "Mtr_Param.h"
 #include <stddef.h>
 #include <math.h>
@@ -48,6 +53,8 @@ static const Struct_Mtr_Param Mtr_Lib[] = {
 };
 
 /* 查找与换算 -------------------------------------------------------------- */
+
+/** @brief 扫描只读记录表，第二次匹配同一型号时拒绝返回歧义记录。 */
 const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
 {
     const Struct_Mtr_Param *Found = NULL;
@@ -59,6 +66,7 @@ const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
     return Found;
 }
 
+/** @brief 按记录所选基准构造模态电感，电机参数通过检查后才覆盖目标。 */
 bool Mtr_Param_Convert(const Struct_Mtr_Param *Record, Struct_Mtr *Mtr)
 {
     if (!Record || !Mtr || !Record->Ver || !Record->Name || !Record->e_ID ||

@@ -1,8 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Param_Calib.c
+ * @brief 在线标定请求冻结、后台参数构建及发布准备。
+ */
+
 #include "Drive_RTE.h"
 #include <math.h>
 
-/* 只准备候选参数，活动版本由 Drive_RTE.c 在帧准入时采用。 */
+/** @brief 先校验实例与权限，同号同动作且基准匹配时复用回执，新请求写完载荷再发布状态。 */
 Enum_Param_Calib_Status Param_Calib_Req(Struct_Drive_RTE *RTE, Struct_Param_Calib Param_Calib)
 {
     if (!RTE || !RTE->is_Init || !Param_Calib.is_Authorized || !Param_Calib.ID || Param_Calib.Inst != RTE->Drive.Inst)
@@ -24,6 +29,7 @@ Enum_Param_Calib_Status Param_Calib_Req(Struct_Drive_RTE *RTE, Struct_Param_Cali
     return PE_QUEUED;
 }
 
+/** @brief 检查斜率请求的电阻和四轴增益字段是否均为零。 */
 static bool Spd_Rate_Only(const Struct_Param_Calib *Param_Calib)
 {
     if (Param_Calib->Rs != 0) return false;
@@ -31,7 +37,7 @@ static bool Spd_Rate_Only(const Struct_Param_Calib *Param_Calib)
     return true;
 }
 
-/* 仅后台写未占用区。QUEUED 期间 ISR 继续读旧版，不能换机或覆盖请求。 */
+/** @brief 在未占用的参数区处理请求，最后写入回执，排队期间 ISR 继续读取旧版。 */
 Enum_Param_Calib_Status Param_Calib_Idle_Step(Struct_Drive_RTE *RTE)
 {
     Struct_Param_Calib_State *Param_Calib_State = &RTE->Param_Calib;
@@ -96,6 +102,7 @@ finish:
     return e_Result;
 }
 
+/** @brief 复用请求回执，仅在返回 PE_QUEUED 时同步处理请求槽。 */
 Enum_Param_Calib_Status Param_Calib_Step(Struct_Drive_RTE *RTE, Struct_Param_Calib Param_Calib)
 {
     const Enum_Param_Calib_Status e_Result = Param_Calib_Req(RTE, Param_Calib);

@@ -1,13 +1,20 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_Replay.c
+ * @brief 双三相工程量回放的字段转换、逐拍调度与输出映射。
+ */
+
 #include "Drive_Replay.h"
 #include <math.h>
 
+/** @brief 分别检查使能的二值性、六相掩码和双桥掩码的整数范围。 */
 bool Replay_Fields_Valid(const double *Samples)
 {
     return (Samples[8] == 0 || Samples[8] == 1) && Samples[9] >= 0 && Samples[9] <= 63 && Samples[9] == floor(Samples[9]) &&
            Samples[13] >= 0 && Samples[13] <= 3 && Samples[13] == floor(Samples[13]);
 }
 
+/** @brief 在默认帧上填入各列数据，非零改阻请求分两步编辑并申请采用。 */
 bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, Struct_Drive_In *Frame)
 {
     if (!Replay_Fields_Valid(Samples)) return false;
@@ -31,12 +38,14 @@ bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, 
     return true;
 }
 
+/** @brief 前六列取逻辑占空比，其余列复用公共观测映射。 */
 void Replay_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
     for (int I = 0; I < 6; ++I) Ctrl[I] = Result->Gate_Req.Duty.X[I];
     Sim_Out_Write(RTE, Result, Ctrl);
 }
 
+/** @brief 从索引 6 开始写入调度结果，保留各输入路径独立构造的占空比。 */
 void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
     Ctrl[6] = !RTE->PWM.is_Inhibit_Cmd;
@@ -50,6 +59,7 @@ void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, 
     Ctrl[18] = RTE->Active.Mtr.Rs;
 }
 
+/** @brief 由工程量快照构造执行窗口，仅为可回放的调度状态写出结果。 */
 bool Drive_Replay_Step(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, double *Ctrl)
 {
     Struct_Drive_In In;

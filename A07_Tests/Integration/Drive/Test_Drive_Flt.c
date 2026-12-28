@@ -1,7 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Flt.c
+ * @brief 两桥母线保护、输出许可与故障撤权测试。
+ */
+
 #include "Test_Drive_Internal.h"
 
-/* 同一套阈值，两个独立采样时钟、方向、首发事件和锁存来源。 */
+/**
+ * @brief 验证两桥过欠压确认、锁存和恢复。
+ *
+ * 同一套阈值，两个独立采样时钟、方向、首发事件和锁存来源。
+ */
 int Test_Bus_Protection(void)
 {
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -108,7 +117,11 @@ int Test_Bus_Protection(void)
     return 0;
 }
 
-/* 独立量化接收外来请求。分段收尾只消费该拍 ASW 原始结果。 */
+/**
+ * @brief 检查执行窗口和故障对 PWM 许可的影响。
+ *
+ * 独立量化接收外来请求。分段收尾只消费该拍 ASW 原始结果。
+ */
 int Test_PWM_Permission(void)
 {
     Struct_Drive_RTE RTE;

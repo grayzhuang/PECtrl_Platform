@@ -12,15 +12,15 @@ C 符号迁移表按文件列出改名前后的自研函数、类型、结构体
 
 ## 符号迁移时的版本差异
 
-[符号表](Symbol_Names.csv)保留改名时的记录。Timer 2 的 `timer_us` 与中间名称 `Timer_Read` 均对应 [F28335_Timer_Read](../A01_BSW/Drivers/F28335/F28335_Drv.h#L49)，采集、邮箱和启动代码共用[同一实现](../A01_BSW/Drivers/F28335/F28335_Drv.c#L16)。
+[符号表](Symbol_Names.csv)保留改名时的记录。Timer 2 的 `timer_us` 与中间名称 `Timer_Read` 均对应 [F28335_Timer_Read](../A01_BSW/Drivers/F28335/F28335_Drv.h#L108)，采集、邮箱和启动代码共用[同一实现](../A01_BSW/Drivers/F28335/F28335_Drv.c#L22)。
 
 以下是改名后随功能调整退出的旧名称，迁移调用者时需按当前职责重新核对。
 
 | 历史名称 | 当前定位 |
 |---|---|
-| `GPIO_Isolated` | [F28335_ePWM_Is_Inhibited](../A01_BSW/Drivers/F28335/F28335_Drv.c#L215)检查 MCU 内部禁止状态。原 GPIO 复用与方向检查已经取消。 |
-| `Struct_Bootstrap` 及其成员、`Bootstrap`、`Bootstrap_Exit_Timeout`、`Total_Time` | [Bootstrap_Step](../A02_ASW/Drive_Ctrl.c#L230)按状态进入时刻和配置的充电时间推进，自举到运行的交接见[整机状态](../A02_ASW/Drive_Ctrl.h#L56)。 |
-| `Bootstrap_ID`、`Charging_Mask`、`Exited_Mask` | 现行[门控请求](../A04_Interface/Drive_IO.h)按门控状态交付，[板端自举](../A01_BSW/Drivers/F28335/F28335_Drv.c#L351)执行轮换。 |
+| `GPIO_Isolated` | [F28335_ePWM_Is_Inhibited](../A01_BSW/Drivers/F28335/F28335_Drv.c#L252)检查 MCU 内部禁止状态。原 GPIO 复用与方向检查已经取消。 |
+| `Struct_Bootstrap` 及其成员、`Bootstrap`、`Bootstrap_Exit_Timeout`、`Total_Time` | [Bootstrap_Step](../A02_ASW/Drive_Ctrl.c#L288)按状态进入时刻和配置的充电时间推进，自举到运行的交接见[整机状态](../A02_ASW/Drive_Ctrl.h#L61)。 |
+| `Bootstrap_ID`、`Charging_Mask`、`Exited_Mask` | 现行[门控请求](../A04_Interface/Drive_IO.h)按门控状态交付，[板端自举](../A01_BSW/Drivers/F28335/F28335_Drv.c#L392)执行轮换。 |
 
 ## 文件清单
 

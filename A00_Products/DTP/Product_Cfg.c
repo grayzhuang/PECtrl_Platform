@@ -1,10 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Product_Cfg.c
+ * @brief 双三相产品默认配置、参数校验与离散系数构建。
+ */
+
 #include "Product_Cfg.h"
 #include "DTP_Ctrl_Internal.h"
 #include <math.h>
 
 #define SPEED_FILTER_INV_LIMIT (1.0f / 18.0f)
 
+/** @brief 只填写原始物理参数及策略，离散系数统一由 ASW_Param_Build 计算。 */
 Struct_Drive_Cfg Product_Cfg_Default(void)
 {
     /* 合成配置，仅供软件验证。编辑下列原始值，离散系数由 ASW_Param_Build 计算。 */
@@ -98,11 +104,14 @@ Struct_Drive_Cfg Product_Cfg_Default(void)
 }
 
 /* 参数校验与派生 ---------------------------------------------------------- */
+
+/** @brief 判断输入是否为有限正数。 */
 static bool Positive_Valid(float X)
 {
     return isfinite(X) && X > 0;
 }
 
+/** @brief 先绑定电机与桥约束，在局部组内离散化并检查派生量，最后整组发布。 */
 bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Param *Out)
 {
     Struct_Drive_Param Param = {.Cfg = {.e_Mtr = MTR_NONE}};

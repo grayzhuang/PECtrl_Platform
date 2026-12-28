@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_Target.c
+ * @brief F28335 原始采集、ADC 校零和整机 PWM 调度。
+ */
+
 #include "F28335_Target.h"
 #include "Drive_RTE_Internal.h"
 #include "Drive_Ctrl_Internal.h"
@@ -12,8 +17,10 @@
 #define ZERO_STILL_CODES 2
 #define ZERO_INV_SAMPLES (1.0f / PE_ZERO_SAMPLES)
 
+/** @brief 声明冷建和停机重配共用的校零复位入口。 */
 static void ADC_Zero_Rst(Struct_F28335_Target *Target);
 
+/** @brief 在计算周期计数前检查范围，绑定 ADC 初始版并建立 PWM 计数边界。 */
 Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_Cfg *Cfg)
 {
     if (!Target) return PE_INVALID;
@@ -50,6 +57,7 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     return PE_OK;
 }
 
+/** @brief 按 ABCUVW 归并六相跳闸位，结果位 0 和位 1 分别对应 ABC 和 UVW 桥。 */
 static uint16_t Trip_Phs_To_Bridge_Mask(uint16_t Trip_Phs_Mask)
 {
     return (uint16_t)(((Trip_Phs_Mask & 7U) ? 1U : 0U) | ((Trip_Phs_Mask & 56U) ? 2U : 0U));
@@ -60,6 +68,11 @@ const Struct_ADC_Board F28335_ADC_Board = {
     {1, 0, 4, 2, 3, 5, 7, 8, 6, 9}, {0.6f, 2.8f}, {0.65f, 2.75f}
 };
 
+/**
+ * @brief 清空校零进度与候选，将八路工作零偏恢复为名义中点电压。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ */
 static void ADC_Zero_Rst(Struct_F28335_Target *Target)
 {
     static const Struct_ADC_Zero Initial = {0};
@@ -69,6 +82,7 @@ static void ADC_Zero_Rst(Struct_F28335_Target *Target)
     Target->Dc_Cur[0] = Target->Dc_Cur[1] = 0;
 }
 
+/** @brief 先在局部构建下一版，成功后切换工作组并重新建立首帧资格。 */
 Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_Cfg *Cfg, uint32_t Base,
                                  uint32_t Now, bool is_Triggers_Stopped, bool is_PWM_Inhibited)
 {
@@ -103,6 +117,12 @@ Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_
     return PE_OK;
 }
 
+/**
+ * @brief 将 ADC 原码映射为电流、母线电压及同帧质量证据。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Raw     板级原码帧及采集状态
+ */
 static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
     Struct_Drive_In *In = &Target->In;
@@ -157,12 +177,30 @@ static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_
     }
 }
 
-/* 两个 12 位机械码的最短有向差，半圈歧义由步进限值否决。 */
+/**
+ * @brief 计算从机械码 B 到 A 的最短有向步进。
+ *
+ * 半圈歧义由步进限值否决。
+ *
+ * @param[in]  A  当前机械位置码
+ * @param[in]  B  参考机械位置码
+ *
+ * @return 有符号码差，范围为 -2048 至 2047 码。
+ */
 static int16_t RDC_Code_Delta(uint16_t A, uint16_t B)
 {
     return (int16_t)((A + 6144U - B) & 4095U) - 2048;
 }
 
+/**
+ * @brief 检查旋变帧状态、故障字和位置步进并更新机械角。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Raw     板级原码帧及采集状态
+ *
+ * @retval 0            位置样本有效。
+ * @retval PE_F_MOTION  旋变通信、设备故障或位置步进异常。
+ */
 static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
     Struct_RDC_Diag *RDC_Diag = &Target->RDC;
@@ -205,6 +243,15 @@ static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *
     return 0;
 }
 
+/**
+ * @brief 在校零阶段累计八路偏差，完成后暂存候选零点。
+ *
+ * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
+ * @param[in]      Flt     本拍已有的故障位掩码
+ *
+ * @retval 0            本拍未报告校零故障，进度见校零状态。
+ * @retval PE_F_CONFIG  校零失败。
+ */
 static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
 {
     Struct_ADC_Zero *Zero = &Target->Zero;
@@ -252,6 +299,16 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
     return 0;
 }
 
+/**
+ * @brief 对齐名义时标，合并原始测量、命令及采集故障。
+ *
+ * @param[in,out]  Target      本实例的板级采集、通信与控制上下文
+ * @param[in]      Raw         板级原码帧及采集状态
+ * @param[in]      Evt         本拍控制事件号
+ * @param[in]      Simulation  主机注入命令，板级路径传 NULL
+ *
+ * @return 交给本拍调度的故障位掩码。
+ */
 static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                                    uint32_t Evt, const Struct_Drive_Cmd *Simulation)
 {
@@ -301,6 +358,23 @@ static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F2
     return Flt | Zero_Flt;
 }
 
+/**
+ * @brief 按输入来源构造本拍快照并独占目标实例。
+ *
+ * @param[in,out]  Target      本实例的板级采集、通信与控制上下文
+ * @param[in]      Now         工程量路径使用的当前时刻，μs
+ * @param[in]      Frame       外部工程量快照，NULL 表示缺帧
+ * @param[in]      Raw         板级采集帧，NULL 时改用工程量快照
+ * @param[in]      Simulation  主机注入命令，板级路径传 NULL
+ *
+ * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
+ * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
+ * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
+ * @retval PE_REJECTED   重入、首帧故障或执行窗口不合格。
+ * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
+ *
+ * @note 先分配事件号再检查重入。重入计数增加，但外层快照保持不变。
+ */
 static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now,
                                       const Struct_Drive_In *Frame, const Struct_F28335_Raw *Raw,
                                       const Struct_Drive_Cmd *Simulation)
@@ -341,17 +415,20 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
     return Target->e_Status;
 }
 
+/** @brief 将外部时标与可缺失的快照交给共享调度入口。 */
 Enum_Status F28335_Target_PWM_Step(Struct_F28335_Target *Target, uint32_t Now, const Struct_Drive_In *Frame)
 {
     return F28335_Target_Step(Target, Now, Frame, NULL, NULL);
 }
 
+/** @brief 要求本拍原码有效地址，命令选择交给本地采集路径。 */
 Enum_Status F28335_Target_IO_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
     return Raw ? F28335_Target_Step(Target, 0, NULL, Raw, NULL) : PE_INVALID;
 }
 
 #if defined(PE_VIRTUAL_IO)
+/** @brief 仅在主机路径注入命令，传感器处理仍使用板级原码。 */
 Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                                        const Struct_Drive_Cmd *Drive_Cmd)
 {
@@ -359,6 +436,7 @@ Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struc
 }
 #endif
 
+/** @brief 先累积相别并处理跳闸，再按本拍状态决定提交或作废零偏候选。 */
 void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
 {
     Target->Trip_Phs_Mask |= Trip_Phs_Mask;

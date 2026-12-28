@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file F28335_Drv.c
+ * @brief F28335 计时、ADC 与旋变采集、六相 ePWM 输出及跳闸读取。
+ */
+
 #include "DSP28x_Project.h"
 #include "F28335_Drv_Internal.h"
 #include "Drive_IO.h"
@@ -13,11 +18,13 @@ enum { ABC_VFO_OST = 1U << 8, UVW_VFO_OST = 1U << 11 };
 enum { PWM_FORCE_LOW = 5U, PWM_DB_BYPASS = 0U, PWM_DB_COMPLEMENTARY = 0x000bU };
 static uint16_t Boot_Phase;
 
+/** @brief 将 Timer 2 的递减值从 32 位满量程中扣除。 */
 uint32_t F28335_Timer_Read(void)
 {
     return UINT32_MAX - CpuTimer2Regs.TIM.all;
 }
 
+/** @brief 配置 ADC 参考源、同步通道对与 ePWM 触发序列。 */
 static void ADC_Init(void)
 {
     /* 保留出厂修调。外部 2.048 V 参考须先于带隙上电选择，见 SPRUI07 第 7 章。 */
@@ -45,6 +52,14 @@ static void ADC_Init(void)
     AdcRegs.ADCTRL2.bit.EPWM_SOCA_SEQ1 = 1;
 }
 
+/**
+ * @brief 尝试取出本轮结果，成功后复位序列并清除触发标志。
+ *
+ * @param[out]  A  按 ADCRESULT 顺序保存的 12 个右对齐采样码
+ *
+ * @retval true   已取出全部 12 个结果。
+ * @retval false  未触发或转换尚未完成，保留原结果。
+ */
 static bool ADC_Read(uint16_t A[12])
 {
     /* 只尝试取本轮结果。尚未完成时保留转换及标志。 */
@@ -66,6 +81,7 @@ static bool ADC_Read(uint16_t A[12])
     return true;
 }
 
+/** @brief 设置旋变接口的 SPI 时钟、字符长度和采样边沿。 */
 static void SPI_Init(void)
 {
     /* 同一帧发送两个 12 位字符，MSB 先行。上升沿移出、下降沿采入。 */
@@ -79,6 +95,7 @@ static void SPI_Init(void)
     SpiaRegs.SPICCR.bit.SPISWRESET = 1;
 }
 
+/** @brief 驱动 SAMPLE 引脚锁存旋变位置。 */
 static void RDC_Pos_Latch(void)
 {
     /* GPIO48/49 保持位置模式。保留 SAMPLE 到选通的完整延时。 */
@@ -86,6 +103,11 @@ static void RDC_Pos_Latch(void)
     DELAY_US(2L);
 }
 
+/**
+ * @brief 发起旋变首字传输并记录整帧等待起点。
+ *
+ * @return 本次传输开始时刻，μs。
+ */
 static uint32_t RDC_Pos_Begin(void)
 {
     const uint32_t Start = F28335_Timer_Read();
@@ -94,6 +116,16 @@ static uint32_t RDC_Pos_Begin(void)
     return Start;
 }
 
+/**
+ * @brief 在共享时限内收齐两段 SPI 数据并解码位置与故障。
+ *
+ * @param[in,out]  Raw    板级原码帧及采集状态
+ * @param[in]      Start  首字传输起点，μs
+ *
+ * @retval PE_RDC_OK       已完成接收并解码。
+ * @retval PE_RDC_OVERRUN  检测到接收溢出。
+ * @retval PE_RDC_TIMEOUT  到达时间或轮询上限。
+ */
 static Enum_RDC_Status RDC_Pos_Read(Struct_F28335_Raw *Raw, uint32_t Start)
 {
     uint16_t High = 0;
@@ -115,6 +147,7 @@ static Enum_RDC_Status RDC_Pos_Read(Struct_F28335_Raw *Raw, uint32_t Start)
     return PE_RDC_TIMEOUT;
 }
 
+/** @brief 建立 PWM 引脚低电平初态，配置跳闸输入和旋变接口。 */
 static void GPIO_Init(void)
 {
     EALLOW;
@@ -160,6 +193,7 @@ static void GPIO_Init(void)
     EDIS;
 }
 
+/** @brief 无论前一相是否跳闸，均读完六路 OST 后再返回掩码。 */
 uint16_t F28335_TZ_Read(void)
 {
     /* 各语句分别读一次实时锁存，先读到跳闸也必须采齐其余五相。 */
@@ -172,6 +206,7 @@ uint16_t F28335_TZ_Read(void)
     return Mask;
 }
 
+/** @brief 覆盖待装载解除请求，立即强制双低后旁路死区并恢复过零装载。 */
 void F28335_ePWM_Inhibit(bool is_Normal_Off)
 {
     /* 普通禁止独立于 OST，不清除已有硬件跳闸，也不制造假的硬件故障。 */
@@ -205,6 +240,7 @@ void F28335_ePWM_Inhibit(bool is_Normal_Off)
     }
 }
 
+/** @brief 将 GPIO0 至 GPIO11 的复用功能切换为六对 ePWM 输出。 */
 void ePWM_GPIO_Init(void)
 {
     EALLOW;
@@ -212,6 +248,7 @@ void ePWM_GPIO_Init(void)
     EDIS;
 }
 
+/** @brief 逐通道核对强制影子与活动值，读取活动值后恢复过零装载。 */
 bool F28335_ePWM_Is_Inhibited(void)
 {
     if (!SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC) return false;
@@ -232,6 +269,7 @@ bool F28335_ePWM_Is_Inhibited(void)
     return true;
 }
 
+/** @brief 在载波停钟期间设置引脚和外设，配置六通道同步、影子装载和跳闸。 */
 bool F28335_Drv_Init(uint16_t Top)
 {
     GPIO_Init();
@@ -284,6 +322,7 @@ bool F28335_Drv_Init(uint16_t Top)
     return AdcRegs.ADCREFSEL.bit.REF_SEL == 1;
 }
 
+/** @brief 利用首段 SPI 传输等待时间读取 ADC，未完成时在收尾处再尝试。 */
 void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
 {
     Raw->IRQ_Time = F28335_Timer_Read();
@@ -319,6 +358,7 @@ void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
     Raw->is_PWM_Inhibited = F28335_ePWM_Is_Inhibited();
 }
 
+/** @brief 逐相写入前复核跳闸，将比较值与连续强制解除安排在同一零点。 */
 void ePWM_Cmp_Write(const uint16_t Cmp[6])
 {
     if (Cmp[0] >= EPwm1Regs.TBPRD || Cmp[1] >= EPwm2Regs.TBPRD ||
@@ -348,6 +388,7 @@ void ePWM_Cmp_Write(const uint16_t Cmp[6])
     }
 }
 
+/** @brief 预置半周期比较值，每拍只开放两桥同序通道的 B 路动作。 */
 void F28335_ePWM_Boot(void)
 {
     for (int i = 0; i < 6; ++i) {

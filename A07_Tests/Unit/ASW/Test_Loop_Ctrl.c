@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Loop_Ctrl.c
+ * @brief 单回路应用的使能、故障与恢复测试。
+ */
+
 #include "Test_Intf.h"
 #include "Loop_Ctrl.h"
 #include <float.h>
 
+/** @brief 检查单回路初始化、运行和故障处理。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "adapter") != 0) return 2;

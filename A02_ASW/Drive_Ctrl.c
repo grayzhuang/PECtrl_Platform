@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Drive_Ctrl.c
+ * @brief 双三相整机反馈诊断、命令判定、运行状态转换与故障锁存。
+ */
+
 #include "Drive_Ctrl_Internal.h"
 #include "Flt_Diag_Internal.h"
 #include <math.h>
 
+/** @brief 绑定失败时为可写实例留下配置故障，成功时进入共用冷建路径。 */
 Enum_Status Drive_Ctrl_Init(Struct_Drive_State *State, uint32_t Inst, const Struct_Drive_Param *Param)
 {
     if (!State) return PE_INVALID;
@@ -15,6 +21,7 @@ Enum_Status Drive_Ctrl_Init(Struct_Drive_State *State, uint32_t Inst, const Stru
     return PE_OK;
 }
 
+/** @brief 从完整零态写入实例身份、参数许可和初始休眠模式。 */
 void Drive_State_Init(Struct_Drive_State *State, uint32_t Inst, const Struct_Drive_Param *Param)
 {
     static const Struct_Drive_State Initial = {0};
@@ -24,6 +31,7 @@ void Drive_State_Init(Struct_Drive_State *State, uint32_t Inst, const Struct_Dri
     State->e_Mode = PE_SLEEP;
 }
 
+/** @brief 将本实例保存的许可与当前电机、参数版本和派生版本逐项配对。 */
 bool Drive_Ctrl_Param_Matches(const Struct_Drive_State *State, const Struct_Drive_Param *Param)
 {
     return State && Param && State->Param.is_Valid && State->Inst && Param->Ver &&
@@ -31,6 +39,13 @@ bool Drive_Ctrl_Param_Matches(const Struct_Drive_State *State, const Struct_Driv
            State->Param.Ver == Param->Ver && Param->Derived_Ver == Param->Ver;
 }
 
+/**
+ * @brief 记录整机新模式和进入时刻，清除自举转运行的挂起标志。
+ *
+ * @param[in,out]  State   本实例的整机运行与故障状态
+ * @param[in]      e_Mode  即将进入的整机模式
+ * @param[in]      Now     当前时刻，μs
+ */
 static void Drive_Mode_Set(Struct_Drive_State *State, Enum_Drive_Mode e_Mode, uint32_t Now)
 {
     State->e_Mode = e_Mode;
@@ -38,6 +53,7 @@ static void Drive_Mode_Set(Struct_Drive_State *State, Enum_Drive_Mode e_Mode, ui
     State->is_Boot_Run_Pending = false;
 }
 
+/** @brief 只在首次进入故障态时清运行组，后续命中继续并入锁存字。 */
 void Drive_Flt_Latch(Struct_Drive_State *State, uint32_t Cause, uint32_t Evt, uint32_t Now)
 {
     if (!State->First_Cause) {
@@ -52,6 +68,7 @@ void Drive_Flt_Latch(Struct_Drive_State *State, uint32_t Cause, uint32_t Evt, ui
     }
 }
 
+/** @brief 工程量路径只核对版本约定，原码路径额外比对两桥时标和历史样本。 */
 bool Drive_Ctrl_ADC_Matches(const Struct_Drive_State *State, const Struct_Drive_In *In)
 {
     const Struct_ADC_Quality *ADC_Quality = &In->ADC;
@@ -62,13 +79,25 @@ bool Drive_Ctrl_ADC_Matches(const Struct_Drive_State *State, const Struct_Drive_
            (!State->is_ADC_Seen || ADC_Quality->Sample != State->ADC_Sample);
 }
 
-/* 只用于本地构造的证据。healthy 已蕴含 NEW、无强制动作、无间断且允许恢复。 */
+/** @brief 读取本测点已完成恢复确认的标志，不重新计时。 */
 static inline bool Flt_Recovered(const Struct_Flt_Confirm *State)
 {
     /* 确认器仅在清故障并结束恢复计时后发布此位。 */
     return State->is_Release_OK;
 }
 
+/**
+ * @brief 逐路检查反馈质量并推进运动、母线和相电流诊断。
+ *
+ * @param[in,out]  State       本实例的整机运行与故障状态
+ * @param[in]      Param       已构建的整机参数组
+ * @param[in]      In          本拍整机输入快照
+ * @param[out]     Motion      本拍电角、转速及速度就绪标志
+ * @param[in,out]  is_Healthy  各路反馈的综合恢复资格
+ * @param[in]      e_Path      本地采集、外部快照或独立单元的调用来源
+ *
+ * @return 本拍反馈诊断得到的故障位掩码。
+ */
 static uint32_t Drive_Fbk_Diag_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                                     const Struct_Drive_In *In, Struct_Motion *Motion, bool *is_Healthy,
                                     Enum_Mtr_Path e_Path)
@@ -174,6 +203,14 @@ static uint32_t Drive_Fbk_Diag_Step(Struct_Drive_State *State, const Struct_Driv
     return Flt;
 }
 
+/**
+ * @brief 按命令来源核对目标、限矩及直给授权。
+ *
+ * @param[in]  Drive_Cmd  本拍待处理的整机命令
+ * @param[in]  e_Path     本地采集、外部快照或独立单元的调用来源
+ *
+ * @return 所选路径需要的载荷均有效时为 true。
+ */
 static bool Drive_Cmd_Payload_Valid(const Struct_Drive_Cmd *Drive_Cmd, Enum_Mtr_Path e_Path)
 {
     /* 板端固定来源不传外来限矩。虚拟原码仅开放来源、目标和使能。 */
@@ -185,7 +222,20 @@ static bool Drive_Cmd_Payload_Valid(const Struct_Drive_Cmd *Drive_Cmd, Enum_Mtr_
     return (Drive_Cmd->e_Src == PE_SPEED || Drive_Cmd->e_Src == PE_TORQUE) && isfinite(Drive_Cmd->Target);
 }
 
-/* 对整机命令识别使能和复位上升沿，重复读取同一序号不得重发沿或刷新年龄。 */
+/**
+ * @brief 结合命令时效和来源更新边沿历史，区分新命令与保持帧。
+ *
+ * @param[in,out]  Edge      同一命令源的历史值和低电平记录
+ * @param[in]      In        本拍整机输入快照
+ * @param[in]      is_Fresh  本拍命令是否仍在有效期内
+ * @param[in]      is_Board  是否按本地原码路径处理
+ * @param[out]     is_Start  使能上升沿
+ * @param[out]     is_Rst    复位上升沿
+ *
+ * @return 命令可供本拍消费或保持时为 true。
+ *
+ * @pre 两个边沿输出均以 false 初始化，重复保持命令不写入新边沿。
+ */
 static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_In *In, bool is_Fresh, bool is_Board,
                                 bool *is_Start, bool *is_Rst)
 {
@@ -227,6 +277,14 @@ static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_
     return true;
 }
 
+/**
+ * @brief 按停机请求和充电计时推进自举状态。
+ *
+ * @param[in,out]  State    本实例的整机运行与故障状态
+ * @param[in]      Cfg      产品原始配置
+ * @param[in]      Now      当前时刻，μs
+ * @param[in]      is_Stop  是否请求退出自举并返回待机
+ */
 static void Bootstrap_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
                            uint32_t Now, bool is_Stop)
 {
@@ -237,6 +295,16 @@ static void Bootstrap_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cf
 #if PE_UNIT_TEST
 Struct_UT_Cmd_Edge UT_Cmd_Edge;
 #endif
+/**
+ * @brief 根据反馈资格、命令边沿和故障决定整机模式及执行请求。
+ *
+ * @param[in,out]  State       本实例的整机运行与故障状态
+ * @param[in]      Cfg         产品原始配置
+ * @param[in]      In          本拍整机输入快照
+ * @param[in]      is_Healthy  各路反馈的综合恢复资格
+ * @param[in,out]  Out         本拍模式、控制结果、执行请求与故障记录
+ * @param[in]      e_Path      本地采集、外部快照或独立单元的调用来源
+ */
 static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
                              const Struct_Drive_In *In, bool is_Healthy, Struct_Drive_Out *Out,
                              Enum_Mtr_Path e_Path)
@@ -319,6 +387,7 @@ static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *
     }
 }
 
+/** @brief 先保存拍初转速，再推进反馈和状态机，待电机计算结束后统一收尾。 */
 Enum_Status Drive_Ctrl_Active_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                                    const Struct_Drive_In *In, bool is_Spd_Due, Struct_Drive_Out *Out,
                                    Enum_Mtr_Path e_Path)
@@ -338,6 +407,7 @@ Enum_Status Drive_Ctrl_Active_Step(Struct_Drive_State *State, const Struct_Drive
     return PE_OK;
 }
 
+/** @brief 先建立空输出，将可诊断的绑定失配并入本拍故障，再进入共用控制路径。 */
 Enum_Status Drive_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, bool is_Spd_Due, Struct_Drive_Out *Out)
 {
@@ -353,6 +423,7 @@ Enum_Status Drive_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param 
 }
 
 #if PE_UNIT_TEST
+/** @brief 直接转交正式反馈诊断结果，不执行状态机和电机调节。 */
 bool UT_Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, Struct_Drive_Out *Out)
 {
@@ -362,6 +433,7 @@ bool UT_Drive_Ctrl_Fbk_Step(Struct_Drive_State *State, const Struct_Drive_Param 
 }
 #endif
 
+/** @brief 由分桥确认器补记首次过欠压事件，再汇总锁存并同步输出模式。 */
 void Drive_Flt_Finish(Struct_Drive_State *State, const Struct_Drive_In *In, Struct_Drive_Out *Out)
 {
     if (!Out->Flt) {

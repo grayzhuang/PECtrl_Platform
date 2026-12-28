@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_PWM_Mod.c
+ * @brief 双桥 PWM 调制、数值边界及占空比测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
+/** @brief 核对两桥占空比、跨度限制和调制状态。 */
 int Test_Mod(void)
 {
     Struct_Bridge Bridge_B[2] = {Standard,Standard};
@@ -150,7 +158,11 @@ int Test_Mod(void)
     return 0;
 }
 
-/* 比例按物理量核对。C 相末位和修正标志使用独立的 PC 单精度参考。 */
+/**
+ * @brief 检查调制中的除法和浮点数值边界。
+ *
+ * 比例按物理量核对。C 相末位和修正标志使用独立的 PC 单精度参考。
+ */
 int Test_Mod_Div(void)
 {
     const struct {

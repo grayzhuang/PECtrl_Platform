@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Admission.c
+ * @brief 整机帧准入、反馈边界与调节器复位测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 #include "StateZero.h"
 
+/** @brief 检查事件准入和时标边界条件。 */
 static int Test_Admission_Edges(void)
 {
     const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -74,6 +82,7 @@ static int Test_Admission_Edges(void)
     return 0;
 }
 
+/** @brief 检查反馈有效性和帧身份边界。 */
 static int Test_Fbk_Edges(void)
 {
     Struct_Drive_RTE RTE;
@@ -128,6 +137,8 @@ static int Test_Fbk_Edges(void)
     }
     return 0;
 }
+
+/** @brief 核对新帧、重复帧和异常帧的准入结果。 */
 int Test_Admission(void)
 {
     Struct_Drive_RTE RTE;
@@ -177,7 +188,11 @@ int Test_Admission(void)
     return 0;
 }
 
-/* 从速度到期拍的真实提交值分叉，分别验证准入、调节后故障和出口跳闸。 */
+/**
+ * @brief 验证运行退出时调节状态清零与重启行为。
+ *
+ * 从速度到期拍的真实提交值分叉，分别验证准入、调节后故障和出口跳闸。
+ */
 int Test_Reg_Rst(void)
 {
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();

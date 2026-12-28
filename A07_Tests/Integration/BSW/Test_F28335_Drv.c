@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_F28335_Drv.c
+ * @brief F28335 寄存器替身、采集与启动中断集成测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_F28335_Drv_Internal.h"
 #include "Test_Intf.h"
 #include "F28335_ADC_Vectors.h"
@@ -17,6 +24,8 @@ TestCanBoxes ECanaMboxes;
 TestCan ECanaRegs;
 static TestTimer Timer;
 static unsigned CCE_Fail, CAN_Overwrite;
+
+/** @brief 按配置请求和失败注入条件模拟 eCAN 握手应答。 */
 void Test_CAN_CCE(void)
 {
     if (ECanaRegs.CANMC.all & 0x1000U) {
@@ -24,6 +33,7 @@ void Test_CAN_CCE(void)
     } else if (CCE_Fail != 2) ECanaRegs.CANES.all &= ~16UL;
 }
 
+/** @brief 在读取期间模拟新帧覆盖邮箱并推进到达时刻。 */
 void Test_CAN_Overwrite(void)
 {
     if (CAN_Overwrite) {
@@ -36,6 +46,7 @@ void Test_CAN_Overwrite(void)
 static bool is_Freeze;
 static uint16_t Rx[2], Replies, Transfers;
 
+/** @brief 模拟过零时六路连续强制影子值装载到活动寄存器。 */
 void Test_PWM_Zero_Load(void)
 {
     for (int i = 0; i < 6; ++i) Phs[i]->AQ_Active = (uint16_t)Phs[i]->AQCSFRC.all;
@@ -47,6 +58,7 @@ static struct {
     bool is_Early, is_Cleared;
 } Schedule;
 
+/** @brief 读取模拟计时器并按轮询计划触发外设事件。 */
 TestTimer *Test_Timer_Read(void)
 {
     if (!is_Freeze) --Timer.TIM.all;
@@ -81,6 +93,11 @@ TestTimer *Test_Timer_Read(void)
     return &Timer;
 }
 
+/**
+ * @brief 将独立的模拟采样码装入 ADC 寄存器替身。
+ *
+ * @param[in]  Codes  按 ADCRESULT 顺序排列的 12 个采样码
+ */
 static void Test_ADC_Sample(const uint16_t *Codes)
 {
     /* 真实驱动读取左对齐寄存器。测试原码与工程量判据分别维护。 */
@@ -105,11 +122,13 @@ static void Test_ADC_Sample(const uint16_t *Codes)
     Replies = 2;
 }
 
+/** @brief 准备板级采集所需的 ADC 和 SPI 寄存器替身。 */
 static void Test_Setup_Sample(void)
 {
     Test_ADC_Sample(ADC_Vectors[ADC_PHASE_ORDER]);
 }
 
+/** @brief 构造板级采集测试使用的原始帧。 */
 Struct_F28335_Raw Test_Sample(void)
 {
     /* 直接采集用例从已运行时基的零点取样，启动时序由真实 main 的用例覆盖。 */
@@ -121,6 +140,7 @@ Struct_F28335_Raw Test_Sample(void)
     return Raw;
 }
 
+/** @brief 验证 SPI 传输与 ADC 读取交叠时的完成顺序。 */
 static int Test_Overlap(void)
 {
     CHECK(F28335_Drv_Init(7500));
@@ -220,6 +240,7 @@ static int Test_Overlap(void)
     return 0;
 }
 
+/** @brief 检查原码采集、就绪标志和异常路径。 */
 static int Test_Acquisition(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -281,6 +302,7 @@ static int Test_Acquisition(void)
     return 0;
 }
 
+/** @brief 验证旋变位置帧拼接与读数状态。 */
 static int Test_Resolver(void)
 {
     Struct_F28335_Target Target;
@@ -323,6 +345,7 @@ static int Test_Resolver(void)
     return 0;
 }
 
+/** @brief 检查旋变故障字和异常位置的诊断证据。 */
 static int Test_RDC_Flt(void)
 {
     Struct_F28335_Target Target;
@@ -368,6 +391,7 @@ static int Test_RDC_Flt(void)
     return 0;
 }
 
+/** @brief 检查 eCAN 邮箱配置、接收覆盖和发送条件。 */
 static int Test_CAN(void)
 {
     Struct_CAN_FIFO RxQ={0};
@@ -439,12 +463,14 @@ static bool is_Clk_Conflict;
 static bool is_Startup_Timeout, is_Initial_IRQ;
 static unsigned Nested, Break_At, Seen_Write;
 
+/** @brief 初始化 PIE 控制寄存器替身及中断标志。 */
 void InitPieCtrl(void)
 {
     PieCtrlRegs=(TestPie){0};
     IER=IFR=0xffffU;
 }
 
+/** @brief 初始化中断向量替身并按需注入时钟冲突。 */
 void InitPieVectTable(void)
 {
     PieVectTable=(TestVector){0};
@@ -452,6 +478,7 @@ void InitPieVectTable(void)
     if (is_Clk_Conflict) SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC=1;
 }
 
+/** @brief 在指定接收阶段模拟 PWM 中断抢占 CAN 中断。 */
 void IT_CAN_Preempt(unsigned Stage, unsigned Write)
 {
     if (Nested!=1 || Stage!=Break_At || !Interrupts || IER!=M_INT3 || !PieCtrlRegs.PIEIER3.bit.INTx1) return;
@@ -463,6 +490,7 @@ void IT_CAN_Preempt(unsigned Stage, unsigned Write)
     Interrupts=1;
 }
 
+/** @brief 模拟开中断时的首拍、启动超时或嵌套抢占。 */
 void IT_Interrupt_Enable(void)
 {
     Interrupts=1;
@@ -478,6 +506,7 @@ void IT_Interrupt_Enable(void)
     PieVectTable.EPWM1_INT();
 }
 
+/** @brief 检查启动配置、首拍和后台运行结果。 */
 int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, void (*Background)(void))
 {
     CHECK(!Watchdog && PLL==10 && Divider==2 && !IFR && *Idle==0);
@@ -671,6 +700,7 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
 }
 #endif
 
+/** @brief 按用例名执行F28335 寄存器替身、采集与启动中断集成测试。 */
 int Test_Case_Step(const char *Case_Name)
 {
 #if PE_INTEGRATION_TEST

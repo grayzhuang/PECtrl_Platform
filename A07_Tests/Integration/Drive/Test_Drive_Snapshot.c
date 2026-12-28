@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Snapshot.c
+ * @brief 整机快照、反馈资格及多实例隔离测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 #include <float.h>
 
@@ -9,6 +16,13 @@ static const Struct_Drive_Out Stale = {
     .Flt=PE_F_BUS, .is_Ctrl_Limited=true, .PWM_Mod.Span_Lim_Mask=3
 };
 
+/**
+ * @brief 判断输出中待检查的字段是否已清空。
+ *
+ * @param[in]  Out  本拍模式、控制结果、执行请求与故障记录
+ *
+ * @return 所检查字段均已复位时为 true。
+ */
 static bool Test_Cleared(const Struct_Drive_Out *Out)
 {
     for (int i=0; i<6; ++i) if (Out->Gate_Req.Duty.X[i]!=0) return false;
@@ -17,6 +31,7 @@ static bool Test_Cleared(const Struct_Drive_Out *Out)
            !Out->is_Ctrl_Limited && !Out->PWM_Mod.Span_Lim_Mask;
 }
 
+/** @brief 检查输入快照、控制结果和状态的交接。 */
 int Test_Snapshot(void)
 {
     Struct_Drive_RTE RTE;
@@ -100,7 +115,11 @@ int Test_Snapshot(void)
     return 0;
 }
 
-/* A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。 */
+/**
+ * @brief 验证两个驱动实例交错执行时的状态隔离。
+ *
+ * A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。
+ */
 int Test_Isolation(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -137,7 +156,11 @@ int Test_Isolation(void)
     return 0;
 }
 
-/* 每次从同一有效组出发，失败时保留原先发布的派生组。 */
+/**
+ * @brief 检查产品配置边界和无效组合。
+ *
+ * 每次从同一有效组出发，失败时保留原先发布的派生组。
+ */
 static int Test_Cfg_Edge(void)
 {
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
@@ -218,6 +241,8 @@ static int Test_Cfg_Edge(void)
     CHECK(ASW_Param_Build(&Cfg,9,&Active) && Active.Sample_Time_Offs==0 && Active.Base.Cur_Peak_Max==2);
     return 0;
 }
+
+/** @brief 核对首个有效反馈与后续电流调节资格。 */
 int Test_Qualification(void)
 {
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();

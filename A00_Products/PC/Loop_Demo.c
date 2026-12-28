@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Loop_Demo.c
+ * @brief PC 绕组电流环和 Buck 电压环的闭环演示与自检。
+ */
+
 #include "PC_BSP.h"
 #include "Loop_RTE.h"
 #include "Loop_Plant.h"
@@ -6,7 +11,17 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 两个例子只在 PC 上运行，使用公开演示参数。输出采样发生在对象更新前。 */
+/**
+ * @brief 推进单回路闭环并检查末段跟踪误差。
+ *
+ * 两个例子只在 PC 上运行，使用公开演示参数。输出采样发生在对象更新前。
+ *
+ * @param[in]  is_Buck   为 true 时选择 Buck，否则选择静止绕组
+ * @param[in]  is_Trace  是否逐拍写出波形
+ *
+ * @retval 0  闭环检查通过。
+ * @retval 1  调度或跟踪检查失败。
+ */
 static int Loop_Demo_Step(bool is_Buck, bool is_Trace)
 {
     const float Period = is_Buck ? 20.0e-6f : 100.0e-6f;
@@ -64,6 +79,16 @@ static int Loop_Demo_Step(bool is_Buck, bool is_Trace)
             Tail_Err > 0.01f * Target || Peak > 1.2f * Target) ? 1 : 0;
 }
 
+/**
+ * @brief 选择绕组或 Buck 波形输出，也可连续自检两个对象。
+ *
+ * @param[in]  argc  含程序名的参数个数
+ * @param[in]  argv  程序名与可选的 winding 或 buck 模式
+ *
+ * @retval 0  执行成功。
+ * @retval 1  自检失败。
+ * @retval 2  用法错误。
+ */
 int main(int argc, char **argv)
 {
     if (argc == 1) {

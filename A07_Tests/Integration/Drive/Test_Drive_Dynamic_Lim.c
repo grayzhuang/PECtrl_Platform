@@ -1,6 +1,21 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_Drive_Dynamic_Lim.c
+ * @brief 速度和转矩模式下的动态限矩集成测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 #include "Test_Drive_Internal.h"
 
+/**
+ * @brief 核对外部限矩与产品限矩交集对给定的约束。
+ *
+ * @param[in]  RTE     当前实例的调度、参数与控制状态
+ * @param[in]  Motion  本拍电角、转速及速度就绪标志
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Drive_Cmd_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
 {
     const Struct_Range Unit={-1,1}, Bad={1,2};
@@ -45,6 +60,14 @@ static int Test_Drive_Cmd_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
     return 0;
 }
 
+/**
+ * @brief 检查电机控制入口对转矩范围的处理。
+ *
+ * @param[in]  RTE     当前实例的调度、参数与控制状态
+ * @param[in]  Motion  本拍电角、转速及速度就绪标志
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Test_Mtr_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
 {
     Struct_Drive_Out Out;
@@ -94,6 +117,7 @@ static int Test_Mtr_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
     return 0;
 }
 
+/** @brief 检查实时限矩变化对整机给定的影响。 */
 int Test_Dynamic_Lim(void)
 {
     Struct_Drive_RTE RTE;

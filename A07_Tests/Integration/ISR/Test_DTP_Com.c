@@ -1,4 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_DTP_Com.c
+ * @brief 板端 CAN 命令、心跳、本地接管与反馈编码测试。
+ *
+ * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ */
+
 /* B 由本地独立字段或 CAN 候选驱动，A 用固定总线字独立验证解包与心跳。 */
 #include "F28335_Target.h"
 #include "F28335_ADC_Vectors.h"
@@ -12,6 +19,14 @@ typedef struct {
     Struct_F28335_Raw Raw;
 } Fixture;
 
+/**
+ * @brief 构建通信测试实例并检查本地覆盖与 CAN 初态。
+ *
+ * @param[out]  F    目标实例及其模拟采集帧
+ * @param[in]   Cfg  产品原始配置
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Init(Fixture *F, Struct_Drive_Cfg Cfg)
 {
     memset(&F->T, 0xa5, sizeof F->T);
@@ -25,6 +40,13 @@ static int Init(Fixture *F, Struct_Drive_Cfg Cfg)
     return 0;
 }
 
+/**
+ * @brief 推进 100 μs 并完成一次原码调度与出口复核。
+ *
+ * @param[in,out]  F  目标实例及其模拟采集帧
+ *
+ * @return 该拍原码入口的调度状态。
+ */
 static Enum_Status Tick(Fixture *F)
 {
     F->Raw.IRQ_Time+=100U;
@@ -33,6 +55,14 @@ static Enum_Status Tick(Fixture *F)
     return Status;
 }
 
+/**
+ * @brief 使用零电流原码完成校零并验证待机条件。
+ *
+ * @param[out]  F    目标实例及其模拟采集帧
+ * @param[in]   Cfg  产品原始配置
+ *
+ * @return 检查通过返回 0，断言失败返回非零值。
+ */
 static int Standby(Fixture *F, Struct_Drive_Cfg Cfg)
 {
     CHECK(!Init(F,Cfg));
@@ -42,6 +72,16 @@ static int Standby(Fixture *F, Struct_Drive_Cfg Cfg)
     return 0;
 }
 
+/**
+ * @brief 按来源写入本地覆盖字段或构造下一拍 CAN 命令候选。
+ *
+ * @param[in,out]  F       目标实例及其模拟采集帧
+ * @param[in]      Local   为 true 时选择本地覆盖，否则使用 CAN
+ * @param[in]      Enable  使能请求
+ * @param[in]      Reset   复位请求
+ * @param[in]      Src     转矩或速度命令模式
+ * @param[in]      Target  目标转矩或速度，N·m 或 r/min
+ */
 static void Candidate(Fixture *F, bool Local, bool Enable, bool Reset, Enum_Drive_Cmd_Src Src, float Target)
 {
     volatile Struct_Drive_Cmd_Ovrd *Ovrd=&F->T.Drive_Cmd_Ovrd;
@@ -58,6 +98,13 @@ static void Candidate(Fixture *F, bool Local, bool Enable, bool Reset, Enum_Driv
     }
 }
 
+/**
+ * @brief 将固定 CAN 数据字和接收时刻加入模拟队列。
+ *
+ * @param[in,out]  F     目标实例及其模拟采集帧
+ * @param[in]      Word  模拟命令帧的低 32 位数据字
+ * @param[in]      Time  模拟帧到达时刻，μs
+ */
 static void Queue(Fixture *F, uint32_t Word, uint32_t Time)
 {
     volatile Struct_CAN_FIFO *Rx=&F->T.Com.Rx;
@@ -65,12 +112,20 @@ static void Queue(Fixture *F, uint32_t Word, uint32_t Time)
     ++Rx->Write;
 }
 
+/**
+ * @brief 入队一帧命令并调用一次后台解码。
+ *
+ * @param[in,out]  F     目标实例及其模拟采集帧
+ * @param[in]      Word  模拟命令帧的低 32 位数据字
+ * @param[in]      Time  模拟帧到达时刻，μs
+ */
 static void Receive(Fixture *F, uint32_t Word, uint32_t Time)
 {
     Queue(F,Word,Time);
     DTP_Com_Rx_Step(&F->T.Com);
 }
 
+/** @brief 核对本地与 CAN 两种来源的速度和转矩命令序列。 */
 static int Commands(void)
 {
     Fixture F;
@@ -136,7 +191,11 @@ static int Commands(void)
     return 0;
 }
 
-/* B07。各次编辑之间真正执行一拍，独立观察命令、控制结果和两桥许可。 */
+/**
+ * @brief 核对本地覆盖字段在不同模式下的采样行为。
+ *
+ * B07。各次编辑之间真正执行一拍，独立观察命令、控制结果和两桥许可。
+ */
 static int Ovrd_Sample(void)
 {
     Fixture F;
@@ -247,6 +306,7 @@ static int Ovrd_Sample(void)
     return 0;
 }
 
+/** @brief 验证命令源切换时旧请求的失效与新命令接收。 */
 static int Handoff(void)
 {
     Fixture A,B;
@@ -311,6 +371,7 @@ static int Handoff(void)
     return 0;
 }
 
+/** @brief 检查复位请求的来源权限与边沿。 */
 static int Reset(void)
 {
     Fixture F;
@@ -394,6 +455,7 @@ static int Reset(void)
     return 0;
 }
 
+/** @brief 检查心跳重复、到期、断联和恢复时刻。 */
 static int Heartbeat(void)
 {
     Fixture F;
@@ -475,6 +537,7 @@ static int Heartbeat(void)
     return 0;
 }
 
+/** @brief 用固定总线数据验证命令解码与异常帧处理。 */
 static int Codec(void)
 {
     Fixture F;
@@ -529,6 +592,7 @@ static int Codec(void)
     return 0;
 }
 
+/** @brief 核对反馈报文的量化、故障位和通道顺序。 */
 static int Feedback(void)
 {
     Struct_DTP_Com C={0};
@@ -585,6 +649,7 @@ static int Feedback(void)
     return 0;
 }
 
+/** @brief 按用例名执行板端 CAN 命令、心跳、本地接管与反馈编码测试。 */
 int Test_Case_Step(const char *Name)
 {
     if(!strcmp(Name,"commands")) return Commands();

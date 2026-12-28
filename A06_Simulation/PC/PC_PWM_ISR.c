@@ -1,9 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file PC_PWM_ISR.c
+ * @brief PC 虚拟外设的采样编码、板级 ISR 调度及观测导出。
+ */
+
 #include "PC_PWM_ISR.h"
 #include <math.h>
 #include <string.h>
 #include <float.h>
 
+/** @brief 先校验启动选项，默认设置直接复用，手动设置走停机重配入口。 */
 bool PC_ADC_Init(Struct_F28335_Target *Target, const double Opt[4])
 {
     if (!Target || !Target->RTE.is_Init || Target->Entries || !Opt ||
@@ -16,8 +22,16 @@ bool PC_ADC_Init(Struct_F28335_Target *Target, const double Opt[4])
     return F28335_ADC_Cfg_Apply(Target, &Cfg, Target->ADC.Active.Ver, 0, true, true) == PE_OK;
 }
 
-/* 模拟前端以 0..3 V 对应 12 位 ADC。五个码的公共地偏移与通道零点均为合成值。
- * 这里只做传感器正向映射，地/参考校正及零偏扣除由固件执行。 */
+/**
+ * @brief 将模拟引脚电压量化为 12 位 ADC 码。
+ *
+ * 模拟前端以 0..3 V 对应 12 位 ADC。五个码的公共地偏移与通道零点均为合成值。
+ * 这里只做传感器正向映射，地/参考校正及零偏扣除由固件执行。
+ *
+ * @param[in]  Volt  模拟前端的引脚电压，V
+ *
+ * @return 饱和到 0 至 4095 的原码，非有限输入取 4095。
+ */
 static uint16_t ADC_Code(double Volt)
 {
     if (!isfinite(Volt)) return 4095;
@@ -25,6 +39,15 @@ static uint16_t ADC_Code(double Volt)
     return Code <= 0 ? 0 : Code >= 4095 ? 4095 : (uint16_t)Code;
 }
 
+/**
+ * @brief 按板级通道顺序合成 ADC 和旋变原码，并按事件号注入指定异常。
+ *
+ * @param[in]   Target   本实例的板级采集、通信与控制上下文
+ * @param[in]   Opt      主机时序、命令模式与故障注入选项
+ * @param[in]   Samples  按回放端口顺序排列的 14 列输入
+ * @param[in]   Evt      本拍控制事件号
+ * @param[out]  Raw      板级原码帧及采集状态
+ */
 static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
                             const double *Samples, uint32_t Evt, Struct_F28335_Raw *Raw)
 {
@@ -64,12 +87,29 @@ static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR
     Raw->ADC[11] = ADC_Code(2.048);
 }
 
+/**
+ * @brief 将共差模四轴量按轴序复制到连续观测列。
+ *
+ * @param[out]  Dst   可容纳四个浮点分量的起始地址
+ * @param[in]   Axes  共模 d、q 与差模 d、q 分量，与对应相分量同单位
+ */
 static void Axes_Write(float *Dst, Struct_Axes Axes)
 {
     memcpy(Dst, Axes.X, sizeof Axes.X);
 }
 
-/* 从控制器留存的读点、候选和正式状态取数，不调用算法。掩码与序号保持整数。 */
+/**
+ * @brief 从控制器留存数据提取浮点观测量、原码和整数事件。
+ *
+ * 从控制器留存的读点、候选和正式状态取数，不调用算法。掩码与序号保持整数。
+ *
+ * @param[in]   Target         本实例的板级采集、通信与控制上下文
+ * @param[in]   Raw            原码采集帧，工程量模式传 NULL
+ * @param[in]   is_Had_Offs    本拍入口时零偏是否已经生效
+ * @param[in]   Trip_Phs_Mask  按 ABCUVW 排列的六相跳闸位
+ * @param[out]  Diag           按诊断端口目录排列的浮点观测量
+ * @param[out]  Evt            按事件端口目录排列的整数记录
+ */
 static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                          bool is_Had_Offs, uint16_t Trip_Phs_Mask, float *Diag, uint32_t *Evt)
 {
@@ -180,6 +220,7 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     Evt[PE_EVT_ADC_FIRST_REASON] = Target->ADC.First.Reason;
 }
 
+/** @brief 合并两种输入路径的出口复核，仅在诊断与事件缓冲区齐备时采集观测。 */
 bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
                 const double Samples[PE_REPLAY_INPUTS], double Ctrl[PE_REPLAY_OUTPUTS],
                 float Diag[PE_DIAG_COUNT], uint32_t Evt[PE_EVT_COUNT])

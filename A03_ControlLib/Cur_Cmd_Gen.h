@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Cur_Cmd_Gen.h
+ * @brief 双三相电机的转矩换算、四轴电流限幅与谐波注入接口。
+ */
+
 #ifndef CUR_CMD_GEN_H
 #define CUR_CMD_GEN_H
 
@@ -26,13 +31,49 @@ typedef struct {
     bool is_Derated, is_Injection_Removed;
 } Struct_Cur_Point;
 
+/**
+ * @brief 核对限矩、直轴下限、最小转矩系数和启用的谐波项。
+ *
+ * @param[in]  Cur_Cmd_Cfg  转矩范围、直轴约束与谐波配置
+ *
+ * @return 静态给定配置有效时为 true。
+ */
 bool Cur_Cmd_Cfg_Valid(const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg);
+
+/**
+ * @brief 根据四轴电流及电机参数估算总转矩。
+ *
+ * @param[in]  Mtr  共差模基准下的电机参数
+ * @param[in]  Cur  共差模四轴电流，A
+ *
+ * @return 转矩估计值，N·m，电机参数无效时为 NaN。
+ */
 float Trq_Est_Step(const Struct_Mtr *Mtr, Struct_Axes Cur);
-/* Direct 非空时调用方已授权共模 d、q (A)，先限直轴，再按剩余峰值和限矩限交轴。
- * 否则先限总转矩（N·m），再换算并限流。有限请求越界时返回有效给定并置 is_Derated。
- * 各组输入和输出不重叠。电角速度 rad/s，电角 rad。失败时不得使用旧结果。
- * 本拍转矩交集 Trq_Lim（N·m）须含零且不超出 Cur_Cmd_Cfg->Trq_Lim。
- * 给定配置在调用期间只读，不保存引用。取完整范围时传入 Cur_Cmd_Cfg->Trq_Lim。 */
+
+/**
+ * @brief 在双桥电流和整机转矩约束下生成共差模四轴给定。
+ *
+ * 转矩模式以零直轴电流换算交轴电流，谐波候选越界时保留基波。
+ * 直给模式先限直轴，再按剩余电流裕量和转矩范围限制交轴。
+ *
+ * @param[in]   Mtr          共差模基准下的电机参数
+ * @param[in]   Cur_Cmd_Cfg  转矩范围、直轴约束与谐波配置
+ * @param[in]   Trq_Lim      本拍含零的有效转矩区间，N·m
+ * @param[in]   Bridge       两桥电流峰值约束，A，顺序为 ABC、UVW
+ * @param[in]   Omega_Elec   电角速度，rad/s
+ * @param[in]   Theta_Elec   电角，rad
+ * @param[in]   Trq          整机转矩请求，N·m，直给时忽略
+ * @param[in]   Direct       共模 dq 电流给定，A，NULL 表示转矩模式
+ * @param[out]  Out          四轴电流、估计转矩与降额标志
+ *
+ * @retval true   已生成给定，包括正常限幅和撤销谐波注入。
+ * @retval false  输入、配置或转矩系数不满足求解条件。
+ *
+ * @pre 输入与输出分离。Direct 非空时，调用方已完成直给授权。
+ * @pre Trq_Lim 须含零且位于配置范围内，使用完整范围时传入 Cur_Cmd_Cfg->Trq_Lim。
+ * @post 失败时不写 Out。成功时检查 is_Derated 和 is_Injection_Removed 区分降额与撤销注入。
+ * @note 不保存输入引用。电压限制由后续调节和分桥调制处理。
+ */
 bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg, Struct_Range Trq_Lim,
                             const Struct_Bridge Bridge[2], float Omega_Elec, float Theta_Elec, float Trq,
                             const Struct_Dq *Direct, Struct_Cur_Point *Out);

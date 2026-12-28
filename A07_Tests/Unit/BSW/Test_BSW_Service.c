@@ -1,9 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file Test_BSW_Service.c
+ * @brief ADC 服务与 PWM 计数量化的边界测试。
+ */
+
 #include "Test_Intf.h"
 #include "BSW_Service_Internal.h"
 #include <float.h>
 
-/* 对照零点和两端码值。拒绝时保留调用方原值。 */
+/**
+ * @brief 检查 ADC 换算、标定与非法码值处理。
+ *
+ * 对照零点和两端码值。拒绝时保留调用方原值。
+ */
 static int Test_ADC(void)
 {
     const Struct_ADC ADC_Calib = {4095, 2048, 0.125f};
@@ -20,7 +29,11 @@ static int Test_ADC(void)
     return 0;
 }
 
-/* 两桥区间不同。有限越界只限本相，许可撤销时六路都不能写。 */
+/**
+ * @brief 检查独立量化入口的许可、边界与整组写出。
+ *
+ * 两桥区间不同。有限越界只限本相，许可撤销时六路都不能写。
+ */
 static int Test_PWM(void)
 {
     const Struct_Bridge Bridges[2] = {
@@ -52,7 +65,11 @@ static int Test_PWM(void)
     return 0;
 }
 
-/* 直接枚举单精度商，避免原值检查掩盖整数边界错误。 */
+/**
+ * @brief 验证占空比边界对应的可用比较计数。
+ *
+ * 直接枚举单精度商，避免原值检查掩盖整数边界错误。
+ */
 static int Test_PWM_Lim(void)
 {
     static const struct {
@@ -98,7 +115,11 @@ static int Test_PWM_Lim(void)
     return 0;
 }
 
-/* 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。 */
+/**
+ * @brief 检查 PWM 舍入、裁剪和整数端点。
+ *
+ * 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。
+ */
 static int Test_PWM_Quantization(void)
 {
     Struct_Bridge Bridge_B[2]={{3,{0.1f,0.9f}}, {3,{0.2f,0.8f}}};
@@ -189,6 +210,7 @@ static int Test_PWM_Quantization(void)
     return 0;
 }
 
+/** @brief 按用例名执行ADC 服务与 PWM 计数量化的边界测试。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (!strcmp(Case_Name, "adc")) return Test_ADC();
