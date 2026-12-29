@@ -198,6 +198,7 @@ legend('给定','反馈')
 - 双桥调制 [`PWM_Mod_Step`](A03_ControlLib/DTP/DTP_PWM_Mod.h) 使用 `DTP/DTP_PWM_Mod.h`。手工维护源清单时，同时保留 [双三相控制](A03_ControlLib/DTP_PMSM/DTP_PMSM_Ctrl.c)和[双桥调制](A03_ControlLib/DTP/DTP_PWM_Mod.c)两个编译单元。完整清单见 [pe_control](CMakeLists.txt#L15)。
 - 运动反馈入口 [`Motion_Fbk_Step`](A02_ASW/Motion_Fbk.h) 由 [Motion_Fbk.c](A02_ASW/Motion_Fbk.c) 实现。原有调用者可继续包含 [Drive_Ctrl.h](A02_ASW/Drive_Ctrl.h)。手工维护源清单的工程需在 `Mtr_Ctrl.c` 之外编入 `Motion_Fbk.c`。
 - 双三相控制单元链接 `pe_drive`，带同步虚拟交接的整机入口链接 `pe_drive_rte`。手工维护源文件清单时，整机需同时编入 [Drive_RTE.c](A05_RTE/Drive_RTE.c) 和 [Param_Calib.c](A05_RTE/Param_Calib.c)。配置、端口、仿真参数和验证范围见[双三相示例](A08_Doc/DualThreePhase.md)。本例只使用合成参数。
+- 停机重选接口 `Mtr_Select`（旧名 `pe_motor_select`）已移除。旧调用方应在[初始化](A05_RTE/Drive_RTE.h)前设置 `Cfg.e_Mtr` 并重新编译。每个实例只绑定一个型号，使用另一型号须完整初始化新实例。符号迁移表保留历史改名记录。
 - [参数更新](A08_Doc/DualThreePhase.md#选参与标定)支持后台准备和按事件整组生效。停机可改电阻与四轴比例增益，速度运行中仅能收紧给定斜率。`Struct_Drive_Param` 新增[快环派生量](A08_Doc/DualThreePhase.md#入口和所有权)，升级时重新编译全部调用方并初始化整机状态，旧版二进制状态不能复用。
 - [PWM 计数范围](A08_Doc/DualThreePhase.md#pwm-counts)按本实例实际周期初始化。有限占空比和舍入后的计数分别按桥限幅，六路整组交付。任一桥没有可用整数比较值时，初始化返回 `PE_INVALID` 并保持禁止。含 `Struct_PWM` 的旧状态不能跨版本复用。
 - [ADC 校正与故障观测](A08_Doc/DualThreePhase.md#adc-calibration)支持零码和倍率分别选择手动或自动。默认全自动，切换后重做八路校零。PC 原始帧、单个 C Caller 与 F28335 共用换算和故障证据。

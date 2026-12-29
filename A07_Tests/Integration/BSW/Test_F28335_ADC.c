@@ -307,6 +307,9 @@ int Test_ADC_Switch(void)
     Target.ADC.First_Data.Raw[3]=4095;
     Target.RDC.Failed=2;
     const uint32_t Entries=Target.Entries, Samples=Target.Samples;
+    const uint32_t Control_Calls=Target.RTE.Calls;
+    const Struct_Drive_Param Before=Target.RTE.Active;
+    CHECK(Control_Calls && Target.RTE.Drive.Motion.is_Pos_Seen);
     CHECK(F28335_ADC_Cfg_Apply(&Target,&Req,1,Now,true,true)==PE_OK);
     CHECK(!Target.RTE.Cnt && !Target.RTE.is_Spd_Due && Target.RTE.Start_Time==Now && Target.RTE.Drive.ADC_Ver==2);
     CHECK(Target.RTE.Drive.First_Cause==PE_F_TRIP &&
@@ -316,6 +319,13 @@ int Test_ADC_Switch(void)
     CHECK(!Target.Zero.is_Ready && !Target.Zero.Cnt && !Target.RTE.is_Acquired && !Target.In.is_Present);
     CHECK(Target.RTE.Drive.e_Mode==PE_SLEEP && Target.RTE.PWM.is_Inhibit_Cmd && Target.ADC.Active.Ver==2);
     CHECK(Target.RTE.Active.Ver==Ctrl_Ver && Target.RTE.Drive.Param.Ver==Ctrl_Ver);
+    CHECK(Target.RTE.Calls==Control_Calls && !Target.RTE.Drive.Motion.is_Pos_Seen);
+    CHECK(Drive_Ctrl_Param_Matches(&Target.RTE.Drive,&Target.RTE.Active));
+    CHECK(Target.RTE.Active.Cfg.e_Mtr==Before.Cfg.e_Mtr && Target.RTE.Active.Mtr.Np==Before.Mtr.Np);
+    CHECK(Target.RTE.Active.Omega_Elec_Scale==Before.Omega_Elec_Scale &&
+          Target.RTE.Active.Mtr.Rs==Before.Mtr.Rs && Target.RTE.Active.Mtr.Psif==Before.Mtr.Psif);
+    for (int i=0;i<PE_AXES;++i)
+        CHECK(Target.RTE.Active.Mtr.Inductance.X[i]==Before.Mtr.Inductance.X[i]);
     CHECK(!Target.Out.Gate_Req.is_Valid && Target.RTE.PWM.is_Inhibit_Cmd);
     for (int j=0;j<8;++j) CHECK(Target.Zero.Offs[j]==1.65f);
     const uint32_t Calls=Target.RTE.Calls;
@@ -334,7 +344,7 @@ int Test_ADC_Switch(void)
     CHECK(Target.Out.e_Mode==PE_STANDBY && Target.Zero.Cnt==1000);
 
     /* 两种入口共用 RTE 时，未经过板级分派也可能已经离开 SLEEP。 */
-    const Struct_Drive_Cfg Cfg=Product_Cfg_Default();
+    Struct_Drive_Cfg Cfg=Product_Cfg_Default();
     Struct_F28335_Target Shared;
     CHECK(F28335_Target_Init(&Shared,&Cfg)==PE_OK);
     Struct_Drive_In Ext=PC_Frame_Build(&Shared.RTE,0,0,Test_Bus,3);
@@ -344,11 +354,14 @@ int Test_ADC_Switch(void)
     CHECK(F28335_ADC_Cfg_Apply(&Shared,&Req,1,0,true,true)==PE_REJECTED);
     CHECK(Shared.ADC.Active.Ver==1 && Shared.RTE.Drive.e_Mode==PE_INIT);
 
-    /* 冷启动时按版本构建整组系数，实际切换到末版，再申请一次。 */
+    /* 02 号机冷启动后将 ADC 切至末版，重绑不能回到默认的 01 号机。 */
+    Cfg.e_Mtr=MTR_DTPPMSM_02;
     CHECK(F28335_Target_Init(&Shared,&Cfg)==PE_OK);
     CHECK(ADC_Prepare(&Req,UINT32_MAX-1U,&Shared.ADC.Active));
     Shared.RTE.Drive.ADC_Ver=Shared.ADC.Active.Ver;
     CHECK(F28335_ADC_Cfg_Apply(&Shared,&Req,UINT32_MAX-1U,0,true,true)==PE_OK);
+    CHECK(Shared.RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_02 && Shared.RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02);
+    CHECK(Shared.RTE.Active.Mtr.Np==5 && fabs(Shared.RTE.Active.Omega_Elec_Scale-0.52359877560)<1e-7);
     CHECK(F28335_ADC_Cfg_Apply(&Shared,&Req,UINT32_MAX,0,true,true)==PE_REJECTED);
     CHECK(Shared.RTE.Drive.ADC_Ver==UINT32_MAX && Shared.ADC.Active.Ver==UINT32_MAX);
     return 0;

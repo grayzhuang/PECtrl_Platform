@@ -116,20 +116,34 @@ int Test_Snapshot(void)
 }
 
 /**
- * @brief 将交错运行与单独运行逐拍比较，核实一个实例故障复位不会改变另一实例的分频和积分。
+ * @brief 对照独立运行结果，验证另一实例故障复位及按不同机型冷启动时的隔离。
  *
- * A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。
+ * A 先经历故障复位，再分别以 02、01 冷启动。B 的分频、四轴提交和 PWM 不受影响。
  */
 int Test_Isolation(void)
 {
-    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
     Struct_Drive_RTE RTE_A, RTE_B, Solo;
     Struct_Drive_Out Out_X, Out_Y, Expected;
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
     CHECK(Drive_RTE_Init(&RTE_A,&Cfg,11,0,1)==PE_OK);
     CHECK(Drive_RTE_Init(&RTE_B,&Cfg,22,0,1)==PE_OK);
     Solo = RTE_B;
-    for (uint32_t k=0; k<=20; ++k) {
+    const uint32_t Start_02=12, Restart_01=18;
+    for (uint32_t k=0; k<=Restart_01+4; ++k) {
+        /* 前一拍已停止 A。复用其存储区，B 的调度和实参保持连续。 */
+        if (k==Start_02 || k==Restart_01) {
+            CHECK(RTE_A.PWM.is_Inhibit_Cmd && !RTE_A.Drive.Flt_Latched);
+            Cfg.e_Mtr=k==Start_02 ? MTR_DTPPMSM_02 : MTR_DTPPMSM_01;
+            CHECK(Drive_RTE_Init(&RTE_A,&Cfg,11,k*100U,1)==PE_OK);
+            CHECK(!RTE_A.is_Acquired && !RTE_A.Calls && !RTE_A.Cnt && RTE_A.Active.Ver==1);
+            CHECK(!RTE_A.Drive.First_Cause && !RTE_A.Drive.Motion.is_Pos_Seen && !RTE_A.Param_Calib.ID);
+            for (int i=0;i<PE_AXES;++i) CHECK(RTE_A.Drive.Ctrl.Cur.Integral.X[i]==0);
+        }
         Struct_Drive_In Cur_A = Test_Frame(&RTE_A,k), Cur_B = Test_Frame(&RTE_B,k);
+        const uint32_t Local=k-(k>=Restart_01 ? Restart_01 : k>=Start_02 ? Start_02 : 0U);
+        if (k==Start_02-1 || k==Restart_01-1) Cur_A.Drive_Cmd.is_Enb=false;
+        else if (k>=Start_02) Cur_A.Drive_Cmd.is_Enb=Local>=3;
         Cur_B.Drive_Cmd.e_Src = PE_SPEED;
         Cur_B.Drive_Cmd.Target = 10;
         if (k==4) Cur_A.Trip_Bridge_Mask = 1;
@@ -143,6 +157,15 @@ int Test_Isolation(void)
         CHECK(Test_Step(&RTE_A,Cur_A,&Out_X)==PE_OK && Test_Step(&RTE_B,Cur_B,&Out_Y)==PE_OK);
         if (k==4) CHECK(Out_X.Flt==PE_F_TRIP && !Out_X.Gate_Req.is_Valid);
         if (k==7) CHECK(Out_X.e_Mode==PE_INIT && !RTE_A.Drive.Flt_Latched && RTE_A.Drive.First_Cause==PE_F_TRIP);
+        CHECK(RTE_A.Active.Cfg.e_Mtr==Cfg.e_Mtr && RTE_A.Drive.Param.e_Mtr==Cfg.e_Mtr);
+        CHECK(RTE_A.Active.Mtr.Np==(k>=Start_02 && k<Restart_01 ? 5 : 4));
+        if (k>=Start_02) {
+            /* 第 3 拍使能只建立反馈资格，第 4 拍首次调节并发出请求。 */
+            CHECK(!Out_X.Flt && Out_X.Gate_Req.is_Valid==(Local==4));
+            CHECK(Out_X.is_Cur_Ctrl_Called==(Local==4));
+            if (Local==3) CHECK(Out_X.e_Mode==PE_RUN && RTE_A.Drive.Ctrl.Cur.is_Fbk_Pre_Valid);
+        }
+        CHECK(RTE_B.Active.Cfg.e_Mtr==MTR_DTPPMSM_01 && RTE_B.Active.Mtr.Np==4);
         CHECK(!Out_Y.Flt && !RTE_B.Drive.First_Cause && Out_Y.Gate_Req.Inst==22 && Out_X.Gate_Req.Inst==11);
         CHECK(Out_Y.is_Spd_Ctrl_Called==(k==9 || k==19) && Out_Y.Gate_Req.is_Valid==(k>=9));
         if (Out_Y.is_Spd_Ctrl_Called) CHECK(Out_Y.Cur_Cmd.Origin==k &&
@@ -166,7 +189,54 @@ static int Test_Cfg_Edge(void)
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
     Struct_Drive_Param Active;
     Struct_Drive_RTE RTE;
+    const Enum_Mtr_ID IDs[]={MTR_DTPPMSM_01,MTR_DTPPMSM_02,MTR_DTPPMSM_01};
+    const double L[2][4]={{0.002,0.002,0.001,0.001},{0.0025,0.004,0.0015,0.002}};
+    for (int i=0;i<3;++i) {
+        const int j=i%2;
+        Cfg.e_Mtr=IDs[i];
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
+        const Struct_Drive_Param *Groups[]={&RTE.Active,&RTE.Param_Calib.Pending};
+        for (int g=0;g<2;++g) {
+            const Struct_Drive_Param *P=Groups[g];
+            CHECK(P->Cfg.e_Mtr==IDs[i] && P->Mtr.Np==4U+(unsigned)j && P->Mtr.Rs==(j ? 0.2f : 0.1f));
+            CHECK(P->Ver==1 && P->Derived_Ver==1 && NEAR(P->Base.Trq_Factor_Zero_Dx,0.6));
+            CHECK(fabs(P->Omega_Elec_Scale-(4+j)*6.283185307179586/60)<1e-7);
+            for (int a=0;a<PE_AXES;++a) CHECK(NEAR(P->Mtr.Inductance.X[a],L[j][a]));
+        }
+        CHECK(RTE.Drive.Param.e_Mtr==IDs[i] && Drive_Ctrl_Param_Matches(&RTE.Drive,&RTE.Active));
+        CHECK(RTE.PWM.is_Inhibit_Cmd && !RTE.is_Acquired && RTE.Drive.e_Mode==PE_SLEEP);
+    }
+    for (int i=0;i<2;++i) {
+        Cfg.e_Mtr=i ? (Enum_Mtr_ID)99 : MTR_NONE;
+        CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID);
+        CHECK(!RTE.is_Init && RTE.PWM.is_Inhibit_Cmd && RTE.Drive.Flt_Latched==PE_F_CONFIG);
+        CHECK(!RTE.Drive.Param.is_Valid);
+    }
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
     CHECK(ASW_Param_Build(&Cfg,7,&Active));
+    /* 同一 3 A 边界下，02 的零点合格，+3 A 端点仅 0.5325 N·m/A。 */
+    Struct_Drive_Cfg Limit=Cfg;
+    Limit.Cur_Cmd_Cfg.Trq_Factor_Min=0.55f;
+    CHECK(Drive_RTE_Init(&RTE,&Limit,1,0,1)==PE_OK);
+    Limit.e_Mtr=MTR_DTPPMSM_02;
+    CHECK(!ASW_Param_Build(&Limit,8,&Active) && Active.Ver==7 && Active.Cfg.e_Mtr==MTR_DTPPMSM_01);
+    CHECK(Active.Mtr.Np==4 && Active.Derived_Ver==7 && fabs(Active.Omega_Elec_Scale-0.41887902048)<1e-7);
+    CHECK(Drive_RTE_Init(&RTE,&Limit,1,0,1)==PE_INVALID && RTE.PWM.is_Inhibit_Cmd);
+    CHECK(!RTE.is_Init && !RTE.Drive.Param.is_Valid && RTE.Drive.Flt_Latched==PE_F_CONFIG);
+    /* 独立转矩入口只核零点，排除直给端点影响。02 恰等于下限，01 高一个单精度间隔。 */
+    const float Lower=0.5999999642372131f;
+    for (int i=0;i<2;++i) {
+        Struct_Mtr Mtr;
+        Struct_Cur_Point Point;
+        CHECK(Mtr_Param_Convert(Mtr_Param_Find(IDs[i]),&Mtr));
+        Limit.Cur_Cmd_Cfg.Trq_Factor_Min=nextafterf(Lower,0);
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Limit.Cur_Cmd_Cfg,Limit.Cur_Cmd_Cfg.Trq_Lim,
+                                     Limit.Bridge,0,0,1,NULL,&Point));
+        CHECK(Point.Trq_Factor==(i ? Lower : nextafterf(Lower,1)));
+        Limit.Cur_Cmd_Cfg.Trq_Factor_Min=Lower;
+        CHECK(Cur_Cmd_Gen_Range_Step(&Mtr,&Limit.Cur_Cmd_Cfg,Limit.Cur_Cmd_Cfg.Trq_Lim,
+                                     Limit.Bridge,0,0,1,NULL,&Point)==(i==0));
+    }
     CHECK(!ASW_Param_Build(NULL,8,&Active) && !ASW_Param_Build(&Cfg,8,NULL));
     CHECK(!ASW_Param_Build(&Cfg,0,&Active) && Active.Ver==7);
     CHECK(Drive_RTE_Init(NULL,&Cfg,1,0,1)==PE_INVALID);
@@ -249,6 +319,7 @@ int Test_Qualification(void)
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     Struct_Drive_Param Param;
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
     CHECK(ASW_Param_Build(&Cfg,7,&Param) && Param.Derived_Ver==7);
     /* 两种参数基准的映射及拒绝混填。 */
     CHECK(!Mtr_Param_Find(MTR_NONE));

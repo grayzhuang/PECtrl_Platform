@@ -7,9 +7,7 @@
 #include "Drive_RTE_Internal.h"
 #include "Drive_Ctrl_Internal.h"
 #include "BSW_Service_Internal.h"
-#include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
 #include <math.h>
-#include <stddef.h>
 
 /** @brief 将通用计数上限及端点策略传入目标共用的初始化入口。 */
 Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
@@ -60,34 +58,6 @@ void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now)
     RTE->is_Acquired = RTE->is_Spd_Due = false;
     RTE->Cnt = 0;
     RTE->Start_Time = Now;
-}
-
-/** @brief 在局部对象中验证新机和转矩系数，通过后递增版本并重建控制状态。 */
-Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, bool is_Disabled,
-                       bool is_PWM_Inhibited)
-{
-    if (!RTE || !RTE->is_Init || !is_Disabled || !is_PWM_Inhibited || RTE->Drive.Flt_Latched ||
-        RTE->Param_Calib.e_Status == PE_READY || RTE->Param_Calib.e_Status == PE_QUEUED ||
-        RTE->Drive.e_Mode != PE_STANDBY || !RTE->PWM.is_Inhibit_Cmd ||
-        RTE->Active.Ver == UINT32_MAX) return PE_REJECTED;
-    const Struct_Mtr_Param *Record = Mtr_Param_Find(e_Mtr);
-    Struct_Mtr Mtr;
-    if (!Mtr_Param_Convert(Record, &Mtr)) return PE_INVALID;
-    /* 按原桥峰值和退磁界核对新机系数。失败前不改活动组。 */
-    float Trq_Factor_Zero_Dx;
-    if (!Trq_Factor_Zero_Dx_Bind(&Mtr, &RTE->Active.Cfg.Cur_Cmd_Cfg, RTE->Active.Base.Cur_Peak_Max,
-                                 &Trq_Factor_Zero_Dx)) return PE_INVALID;
-    RTE->Active.Mtr = Mtr;
-    RTE->Active.Base.Trq_Factor_Zero_Dx = Trq_Factor_Zero_Dx;
-    RTE->Active.Cfg.e_Mtr = e_Mtr;
-    RTE->Active.Wdg_Shift = Record->Wdg_Shift;
-    ++RTE->Active.Ver;
-    RTE->Active.Derived_Ver = RTE->Active.Ver;
-    static const Struct_Param_Calib_State Empty = {0};
-    RTE->Param_Calib = Empty;
-    RTE->Param_Calib.Pending = RTE->Active;
-    Drive_RTE_Rebind(RTE, Now);
-    return PE_OK;
 }
 
 /**

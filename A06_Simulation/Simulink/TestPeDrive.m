@@ -97,7 +97,7 @@ function in = driveCase(name,p,id)
 end
 
 function runCases(name,bin,folder)
-    % 换机 A→B→A，改变对象电阻，W 相采样失效，分开或同时改阻值，半拍延迟。
+    % 按 A、B、A 分别冷启动，改变对象电阻，W 相采样失效，分开或同时改阻值，半拍延迟。
     ids = [1 2 1 1 1 1 1 1 1];
     for n = 1:numel(ids)
         p = InitPeDrive(ids(n),'Ideal');

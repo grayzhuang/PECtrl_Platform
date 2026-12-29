@@ -23,7 +23,7 @@
  * - 8～11（9～12）为手动零码开关、手动倍率开关、公共零码和无量纲倍率，仅在原码初始化时读取。
  *
  * @param[in]   Samples  按回放端口顺序排列的 14 列输入
- * @param[in]   Mtr_ID   电机型号编号，主机支持 1 和 2
+ * @param[in]   Mtr_ID   冷启动选择电机 1 或 2，续拍须与实例绑定的型号一致
  * @param[in]   Opt      8 项 ISR 选项及 4 项 ADC 启动参数
  * @param[in]   Pre      拍初实例字节快照，冷启动时全零
  * @param[out]  Ctrl     按回放端口顺序排列的 19 列控制结果
@@ -35,6 +35,7 @@
  * @pre Pre 与 Next 使用独立缓冲区，快照只在相同构建的主机实例内传递。
  * @post 失败时清零 Ctrl、Diag 和 Evt，仍写出 Next。该快照可能包含已推进的状态，须检查 is_OK。
  * @note 每次从 Pre 恢复实例，重复求值不推进拍初状态，每个离散事件只反馈一次 Next。
+ * @note 续拍型号不匹配时返回失败，不推进实例，沿用原型号和状态。
  */
 void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],
                  const uint8_t Pre[PE_ISR_STATE], double Ctrl[19], float Diag[PE_ISR_DIAG],

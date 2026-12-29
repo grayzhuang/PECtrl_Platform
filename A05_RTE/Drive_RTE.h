@@ -34,7 +34,7 @@ typedef struct {
     uint32_t Flt;          /* 入口已有的板级或采集错误 */
 } Struct_Window_State;
 typedef struct {
-    Struct_Drive_Param Active; /* 由初始化、独占换机或拍首采用整组发布，其余路径只读 */
+    Struct_Drive_Param Active; /* 初始化选定机型，后续由帧准入整组采用已核准的标定参数。 */
     Struct_Param_Calib_State Param_Calib;
     Struct_Drive_State Drive;
     Struct_PWM PWM;
@@ -58,6 +58,8 @@ typedef struct {
  *
  * @pre 冷建或完整重建期间独占实例。Now 与后续控制事件使用同一微秒时基。
  * @post 成功时活动参数从第 1 版开始，PWM 保持软件禁止，等待首帧。
+ * @note 初始化时按 Cfg->e_Mtr 选定电机，停机、复位、标定及 ADC 重配均保持该型号。
+ *       选用其他型号须结束原实例的使用，并按新配置完整初始化。
  */
 Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
                            uint32_t Now, uint32_t Clk);
@@ -194,22 +196,4 @@ Enum_Param_Calib_Status Param_Calib_Idle_Step(Struct_Drive_RTE *RTE);
  */
 Enum_Param_Calib_Status Param_Calib_Step(Struct_Drive_RTE *RTE, Struct_Param_Calib Param_Calib);
 
-/**
- * @brief 停机时切换电机参数并重新绑定控制实例。
- *
- * @param[in,out]  RTE               当前实例的调度、参数与控制状态
- * @param[in]      e_Mtr             新电机型号
- * @param[in]      Now               当前时刻，μs
- * @param[in]      is_Disabled       已确认整机禁用
- * @param[in]      is_PWM_Inhibited  已确认 PWM 处于禁止状态
- *
- * @retval PE_OK        换机完成。
- * @retval PE_REJECTED  实例、停机条件、标定状态或版本余量不符合要求。
- * @retval PE_INVALID   电机参数或转矩系数无效。
- *
- * @pre 独占实例，确认停机与 PWM 禁止，标定请求不得处于排队或待采用状态。
- * @post 成功时递增活动版、重建标定草稿并等待新首帧。失败时保持原活动组。
- */
-Enum_Status Mtr_Select(Struct_Drive_RTE *RTE, Enum_Mtr_ID e_Mtr, uint32_t Now, bool is_Disabled,
-                       bool is_PWM_Inhibited);
 #endif

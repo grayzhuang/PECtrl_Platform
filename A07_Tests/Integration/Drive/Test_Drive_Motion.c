@@ -16,6 +16,7 @@ static int Test_Motion_Window(void)
     const double Tau=6.283185307179586;
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
     Struct_Drive_Param Param[2];
+    Cfg.e_Mtr=MTR_DTPPMSM_01;
     CHECK(ASW_Param_Build(&Cfg,1,&Param[0]));
     Cfg.e_Mtr=MTR_DTPPMSM_02;
     CHECK(ASW_Param_Build(&Cfg,2,&Param[1]));

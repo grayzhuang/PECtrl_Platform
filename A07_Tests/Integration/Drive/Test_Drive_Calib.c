@@ -14,16 +14,10 @@ static int Test_Param_Calib_Edges(void)
     Struct_Drive_RTE RTE={0};
     Struct_Drive_Out Out;
     Struct_Drive_Cfg Cfg=Product_Cfg_Default();
-    const Enum_Mtr_ID e_Mtr_ID=MTR_DTPPMSM_02;
     Struct_Param_Calib Edit={1,2,1,true,PE_EDIT,0.25f,{{1,1,2,2}},0};
     CHECK(Param_Calib_Req(NULL,Edit)==PE_DENIED && Param_Calib_Req(&RTE,Edit)==PE_DENIED);
-    CHECK(Mtr_Select(NULL,e_Mtr_ID,0,true,true)==PE_REJECTED);
-    CHECK(Mtr_Select(&RTE,e_Mtr_ID,0,true,true)==PE_REJECTED);
     CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-    CHECK(Mtr_Select(&RTE,e_Mtr_ID,0,true,true)==PE_REJECTED);
     for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
-    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,false)==PE_REJECTED);
-    CHECK(Mtr_Select(&RTE,MTR_NONE,300,true,true)==PE_INVALID);
     for (int i=0;i<PE_AXES;++i) {
         Struct_Drive_RTE RTE_X=RTE;
         Struct_Param_Calib Bad=Edit;
@@ -39,7 +33,6 @@ static int Test_Param_Calib_Edges(void)
             CHECK(Test_Step(&RTE_X,In,&Out)==PE_OK && Out.e_Mode==(i==1?PE_RUN:PE_FAILURE));
         }
         CHECK(Param_Calib_Step(&RTE_X,Rate)==PE_DENIED);
-        if (i==2) CHECK(Mtr_Select(&RTE_X,e_Mtr_ID,400,true,true)==PE_REJECTED);
     }
     Struct_Param_Calib Other=Edit;
     Other.e_Action=(Enum_Param_Calib_Action)99;
@@ -79,24 +72,6 @@ static int Test_Param_Calib_Edges(void)
             CHECK(Param_Calib_Step(&RTE_X,Retry)==PE_DENIED && RTE_X.Param_Calib.ID==Retry.ID);
         }
     }
-    /* 02 号机零点系数合格，+3 A 时仅 0.5325 N·m/A。失败不能改动原活动组和控制状态。 */
-    Cfg=Product_Cfg_Default();
-    Cfg.Cur_Cmd_Cfg.Trq_Factor_Min=0.55f;
-    Cfg.e_Mtr=e_Mtr_ID;
-    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID);
-    Cfg.e_Mtr=MTR_DTPPMSM_01;
-    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
-    Struct_Drive_RTE Old;
-    memcpy(&Old,&RTE,sizeof Old);
-    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,true)==PE_INVALID && !memcmp(&RTE,&Old,sizeof Old));
-    /* 两种机器的首点因子相差一个单精度间隔。 */
-    Cfg.e_Mtr=MTR_DTPPMSM_01;
-    Cfg.Cur_Cmd_Cfg.Trq_Factor_Min=0.5999999642372131f;
-    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
-    for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
-    CHECK(Mtr_Select(&RTE,e_Mtr_ID,300,true,true)==PE_INVALID && RTE.Active.Ver==1);
-    CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_01);
     return 0;
 }
 
@@ -106,9 +81,7 @@ int Test_Param_Calib(void)
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
-    Cfg.e_Mtr = (Enum_Mtr_ID)99;
-    CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_INVALID && RTE.PWM.is_Inhibit_Cmd);
-    Cfg = Product_Cfg_Default();
+    Cfg.e_Mtr = MTR_DTPPMSM_01;
     CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
     for (uint32_t k=0;k<3;++k) CHECK(Test_Step(&RTE,Test_Frame(&RTE,k),&Out)==PE_OK);
     Struct_Param_Calib Param_Calib = {1,1,1,true,PE_EDIT,0.3f,{{2,2,2,2}},0};
@@ -156,34 +129,21 @@ int Test_Param_Calib(void)
     CHECK(Param_Calib_Step(&Last,Edit)==PE_DENIED && Last.Active.Ver==UINT32_MAX);
     Edit.ID++; Edit.e_Action=PE_SPEED_RATE; Edit.Spd_Rate=5000;
     CHECK(Param_Calib_Step(&Last,Edit)==PE_DENIED && Last.Active.Ver==UINT32_MAX);
-    CHECK(Mtr_Select(&Last,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
     In.Trip_Bridge_Mask = 1;
     CHECK(Test_Step(&Interrupted,In,&Out)==PE_OK && Interrupted.Param_Calib.e_Status==PE_DENIED);
     CHECK(Interrupted.Active.Ver==1 && Interrupted.Active.Mtr.Rs==0.1f);
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,400,false,true)==PE_REJECTED);
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,400,true,true)==PE_OK && !RTE.is_Acquired);
-    CHECK(NEAR(RTE.Active.Mtr.Inductance.X[0],0.0025) && NEAR(RTE.Active.Mtr.Inductance.X[3],0.002));
-    for (uint32_t k=4;k<7;++k) {
-        In=Test_Frame(&RTE,k); In.Drive_Cmd.is_Enb=false;
-        CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Gate_Req.is_Valid);
-    }
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_01,700,true,true)==PE_OK);
-    CHECK(RTE.Active.Mtr.Rs==0.1f && RTE.Active.Ver==4);
-    /* 已清锁后换机，保留首因对，清本轮桥别和接管历史。 */
-    for (uint32_t k=7;k<=14;++k) {
+    /* 同一机型标定后再经历跳闸和授权复位，保留首因及已经采用的版本。 */
+    for (uint32_t k=4;k<=11;++k) {
         In=Test_Frame(&RTE,k);
-        In.Drive_Cmd.is_Enb=k==10;
-        In.Trip_Bridge_Mask=k==10 ? 2 : 0;
-        In.Drive_Cmd.is_Rst=In.is_Rst_Authorized=k==12;
+        In.Drive_Cmd.is_Enb=k==7;
+        In.Trip_Bridge_Mask=k==7 ? 2 : 0;
+        In.Drive_Cmd.is_Rst=In.is_Rst_Authorized=k==9;
         CHECK(Test_Step(&RTE,In,&Out)==PE_OK);
+        CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_01 && RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_01);
     }
-    CHECK(RTE.Drive.e_Mode==PE_STANDBY && RTE.Drive.Trip_Bridge_Mask==2 && RTE.Cnt && RTE.is_Acquired);
-    const uint32_t Calls=RTE.Calls;
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,1500,true,true)==PE_OK);
-    CHECK(!RTE.Cnt && !RTE.is_Acquired && !RTE.is_Spd_Due && RTE.Start_Time==1500 && RTE.Calls==Calls);
-    CHECK(RTE.Drive.First_Evt==10 && RTE.Drive.First_Cause==PE_F_TRIP && !RTE.Drive.Trip_Bridge_Mask);
-    CHECK(!RTE.Drive.Motion.is_Pos_Seen && Drive_Ctrl_Param_Matches(&RTE.Drive,&RTE.Active));
-    CHECK(RTE.Param_Calib.Pending.Ver==RTE.Active.Ver && RTE.Active.Ver==5);
+    CHECK(RTE.Drive.e_Mode==PE_STANDBY && RTE.Drive.Trip_Bridge_Mask==2 && RTE.is_Acquired);
+    CHECK(RTE.Drive.First_Evt==7 && RTE.Drive.First_Cause==PE_F_TRIP);
+    CHECK(RTE.Active.Ver==2 && RTE.Active.Mtr.Rs==0.3f && Drive_Ctrl_Param_Matches(&RTE.Drive,&RTE.Active));
     CHECK(!Test_Param_Calib_Edges());
     return 0;
 }
@@ -191,7 +151,8 @@ int Test_Param_Calib(void)
 /** @brief 跨拍保持排队请求，在采用事件同时核对活动版、派生版、参数许可和回执时标。 */
 int Test_Publication(void)
 {
-    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Cfg.e_Mtr = MTR_DTPPMSM_02;
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
@@ -213,7 +174,6 @@ int Test_Publication(void)
     Param_Calib.Kp.X[3]=9;
     Param_Calib.ID++;
     CHECK(Param_Calib_Req(&RTE,Param_Calib)==PE_DENIED);
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,300,true,true)==PE_REJECTED);
     for (uint32_t k=3; k<6; ++k) {
         CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,k,k*100,Test_Bus,3),&Out)==PE_OK && Out.e_Mode==PE_STANDBY);
         CHECK(RTE.Active.Ver==1 && RTE.Calls==k+1 && RTE.Param_Calib.e_Status==PE_QUEUED);
@@ -228,7 +188,6 @@ int Test_Publication(void)
     CHECK(Param_Calib_Req(&RTE,Conflict)==PE_DENIED);
     --Conflict.ID;
     CHECK(Param_Calib_Req(&RTE,Conflict)==PE_DENIED);
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,600,true,true)==PE_REJECTED);
     CHECK(RTE.Param_Calib.Pending.Cfg.e_Mtr==Cfg.e_Mtr && RTE.Param_Calib.Pending.Cfg.Kp.X[3]==2);
     for (int i=0;i<11;++i) {
         Struct_Drive_RTE RTE_B=RTE;
@@ -259,15 +218,22 @@ int Test_Publication(void)
     CHECK(Test_Step(&RTE,PC_Frame_Build(&RTE,6,600,Test_Bus,3),&Out)==PE_OK && RTE.Param_Calib.e_Status==PE_APPLIED);
     CHECK(RTE.Active.Mtr.Rs==0.3f && RTE.Active.Gain.Kp.X[3]==2 && Out.Gate_Req.Ver==2);
     CHECK(RTE.Param_Calib.Applied_Evt==6 && RTE.Drive.Param.Ver==2 && RTE.Active.Derived_Ver==2);
-    CHECK(Mtr_Select(&RTE,MTR_DTPPMSM_02,700,true,true)==PE_OK);
-    CHECK(RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02 && RTE.Drive.Param.Ver==3 && !RTE.is_Acquired);
+    CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_02 && RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02);
+    CHECK(RTE.Active.Mtr.Np==5 && fabs(RTE.Active.Omega_Elec_Scale-0.52359877560)<1e-7);
+    /* 恢复默认时按已绑定的 02 号记录取电阻，草稿不能提前改变活动组。 */
+    ++Param_Calib.ID;
+    Param_Calib.Base=2;
+    Param_Calib.e_Action=PE_DEFAULTS;
+    CHECK(Param_Calib_Step(&RTE,Param_Calib)==PE_IDLE && RTE.Active.Mtr.Rs==0.3f);
+    CHECK(RTE.Param_Calib.Pending.Mtr.Rs==0.2f && RTE.Param_Calib.Pending.Cfg.e_Mtr==MTR_DTPPMSM_02);
     return 0;
 }
 
 /** @brief 在速度任务之间申请收紧斜率，区分准入前故障拒绝与采用后撤权保留新版。 */
 int Test_Rate_Update(void)
 {
-    const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Struct_Drive_Cfg Cfg = Product_Cfg_Default();
+    Cfg.e_Mtr = MTR_DTPPMSM_01;
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     CHECK(Drive_RTE_Init(&RTE,&Cfg,1,0,1)==PE_OK);
@@ -327,6 +293,8 @@ int Test_Rate_Update(void)
     CHECK(NEAR(RTE.Drive.Ctrl.Spd.Spd_Ramp,5) && RTE.Calls==10 && RTE.Active.Gain.Kp.X[0]==1);
     CHECK(RTE.Active.Mtr.Rs==0.1f && RTE.Active.Cfg.Spd_Rate==5000);
     CHECK(RTE.Active.Spd_Inc==5000*RTE.Active.Spd_Ts);
+    CHECK(RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_01 && RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_01);
+    CHECK(RTE.Active.Mtr.Np==4 && fabs(RTE.Active.Omega_Elec_Scale-0.41887902048)<1e-7);
     CHECK(Test_Step(&Late,In,&Out)==PE_OK && Out.is_Spd_Ctrl_Called && NEAR(Late.Drive.Ctrl.Spd.Spd_Ramp,10));
     CHECK(Param_Calib_Idle_Step(&Late)==PE_READY);
     for (int i=0;i<11;++i) {

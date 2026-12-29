@@ -6,7 +6,7 @@
 
 | 要改什么 | 编辑位置 | 编辑时核对 |
 |---|---|---|
-| 默认电机 | [Product_Cfg.h · CFG_MOTOR](Product_Cfg.h#L13) | 编译选项可预定义型号。[PC 回放](../PC/Replay_Main.c#L36)和 [Simulink](../../A06_Simulation/Simulink/Sim_PWM_ISR.c#L23) 按工况另选 ID |
+| 默认电机 | [Product_Cfg.h · CFG_MOTOR](Product_Cfg.h#L13) | 板端初始化使用默认型号，修改编译默认值或库记录须重新构建。[PC 回放](../PC/Replay_Main.c#L36)和 [Simulink](../../A06_Simulation/Simulink/Sim_PWM_ISR.c#L23) 可在初始化前指定已编入的 ID，无需为每个工况重编。停机或复位保持原型号 |
 | 电机本体 | [01 共差模电感](Mtr_Param.c#L14) · [02 自感与互感](Mtr_Param.c#L35) | 电阻按每相，磁链按每组。每台只填一种电感，另一种留零 |
 | 周期、分频、相位 | [C01 控制时序](Product_Cfg.c#L19) | 相位从 0 计数。改周期时联查板端计数、模型步长及保护时限 |
 | 旋变装配零偏 | [C02 位置反馈](Product_Cfg.c#L24) | 单位为电角 rad。绕组间的空间相移在电机库 |

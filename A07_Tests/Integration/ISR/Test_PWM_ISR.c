@@ -383,6 +383,24 @@ static int Test_Host_In(void)
         memcpy(&Target,Frame.State,sizeof Target);
         CHECK(Target.Entries==1 && !PC_ADC_Init(&Target,Opt+8));
     }
+    /* 用有效工程量帧单独改变续拍型号，拒绝时不能吞掉原机型的下一事件。 */
+    const double Opt_ID[12]={0,0,-1};
+    Struct_Test_Frame Prior;
+    Sim_PWM_ISR(U,1,Opt_ID,Initial,Prior.Out,Prior.Diag,Prior.Evt,Prior.State,&Prior.is_OK);
+    CHECK(Prior.is_OK && Prior.Evt[PE_EVT_EVENT]==0);
+    Sim_PWM_ISR(U,1,Opt_ID,Prior.State,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
+    CHECK(Frame.is_OK && Frame.Evt[PE_EVT_EVENT]==1);
+    memcpy(Prior.State,Frame.State,sizeof Prior.State);
+    Sim_PWM_ISR(U,2,Opt_ID,Prior.State,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
+    CHECK(!Frame.is_OK && !memcmp(Prior.State,Frame.State,sizeof Prior.State));
+    for (int i=0;i<19;++i) CHECK(Frame.Out[i]==0);
+    for (int i=0;i<PE_ISR_DIAG;++i) CHECK(Frame.Diag[i]==0);
+    for (int i=0;i<PE_ISR_EVENT;++i) CHECK(!Frame.Evt[i]);
+    Sim_PWM_ISR(U,1,Opt_ID,Frame.State,Prior.Out,Prior.Diag,Prior.Evt,Prior.State,&Prior.is_OK);
+    CHECK(Prior.is_OK && Prior.Evt[PE_EVT_EVENT]==2 && Prior.Evt[PE_EVT_ASW_CALLS]==3);
+    Sim_PWM_ISR(U,2,Opt_ID,Initial,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
+    memcpy(&Target,Frame.State,sizeof Target);
+    CHECK(Frame.is_OK && Frame.Evt[PE_EVT_EVENT]==0 && Target.RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_02);
     const double Bad[12]={0,1,-1,1,-1,-1,-1,-1,1,1,4,0};
     Sim_PWM_ISR(U,1,Bad,Initial,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
     CHECK(!Frame.is_OK);

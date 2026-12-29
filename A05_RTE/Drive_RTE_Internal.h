@@ -53,12 +53,12 @@ Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cf
                                uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior);
 
 /**
- * @brief 在换机或 ADC 重配后重建首帧资格和分频状态。
+ * @brief ADC 重配后重建驱动状态，重新等待首帧并复位分频。
  *
  * @param[in,out]  RTE  当前实例的调度、参数与控制状态
  * @param[in]      Now  当前时刻，μs
  *
- * @pre 调用方已在停机时完成独占检查并选定活动参数。
+ * @pre 调用方已完成独占条件检查和 ADC 配置校验，沿用原机型及活动控制参数。
  * @post 重新开始首帧计时，保留首次故障原因及事件号。
  */
 void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now);

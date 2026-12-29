@@ -10,7 +10,7 @@
 #include "Mtr_Param.h"
 #include "DTP_PMSM/DTP_PMSM_Cur_Cmd_Gen.h"
 
-/* 默认选机 | 型号见 Mtr_Param.c。构建可预定义 CFG_MOTOR，仿真工况可另选 ID。 */
+/* 型号表见 Mtr_Param.c。可预定义 CFG_MOTOR，主机工况可在初始化前另选 ID。 */
 #ifndef CFG_MOTOR
 #define CFG_MOTOR MTR_DTPPMSM_01
 #endif
@@ -30,7 +30,7 @@ typedef struct {
 } Struct_Mod_Cfg;
 
 typedef struct {
-    Enum_Mtr_ID e_Mtr;
+    Enum_Mtr_ID e_Mtr; /* 初始化选择的电机型号，实例使用期间固定。 */
     uint32_t PWM_Period, Timeout, Pred_Time, Skew_Time, Cmd_Time; /* μs，Cmd_Time 也限定速度环输出的保持时间 */
     uint16_t Spd_Div, Spd_Phase; /* 速度环分频拍数与触发相位，相位从 0 起且小于分频拍数。 */
     float Theta_Elec_Offs, Theta_Mech_Step_Max, Spd_Prot_Fil_Tau; /* 电角零偏 rad、机械步进上限 rad、超速检测滤波 s */
