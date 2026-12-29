@@ -85,10 +85,21 @@ def load_sdk():
 class ZlgCanSource:
     opened = False
 
-    def open(self, channel, mode, index, bitrate=1000000):
+    def open(self, channel, mode, index, bitrate=1000000, *, action=None):
         timing = BIT_TIMING[bitrate]
         self.close_error = None
         self.sdk = load_sdk()
+        self.action = action
+        if action is not None:
+            if mode != "normal" or (action.channel, action.index, action.bitrate) != (
+                channel,
+                index,
+                bitrate,
+            ):
+                raise OSError("发送动作与通道不符")
+            # V3.10 §2.6.13。普通会话不解析发送符号。
+            self.sdk.VCI_Transmit.argtypes = [U, U, U, c.POINTER(Packet), U]
+            self.sdk.VCI_Transmit.restype = U
         self.dev = (4, index)
         self.ch = (*self.dev, channel)
         self.buffer = (Packet * 512)()
@@ -119,6 +130,20 @@ class ZlgCanSource:
         except Exception:
             self.close()
             raise
+
+    def transmit_one(self, task):
+        """仅由持有设备的接收线程在一次性提交点后调用。"""
+        if (
+            not self.opened
+            or self.action is None
+            or self.action is not task.action
+            or task.stage != "IN_FLIGHT"
+        ):
+            raise OSError("当前设备未获得单帧提交资格")
+        p = Packet()
+        p.id, p.kind, p.length = self.action.tx_id, 1, len(task.data)
+        p.data[: p.length] = task.data
+        return self.sdk.VCI_Transmit(*self.ch, c.byref(p), 1)
 
     def receive(self, first):
         n = self.sdk.VCI_Receive(*self.ch, self.buffer, 512, 10)

@@ -190,11 +190,17 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 **当前 RAM 代码的接入范围**　[GPIO 初始化](../A01_BSW/Drivers/F28335/F28335_Drv.c)先将 GPIO0～11 以普通输出拉低，[主函数](../A01_BSW/Drivers/F28335/F28335_Main.c)确认禁止后才一次性切换为 ePWM。板端的整机命令现可从待机启动，经自举进入运行。PC 虚拟命令、外部回放与实际板端输入分别验证。
 
-### PC 端只读采集
+<a id="pc-端只读采集"></a>
+
+### PC 端采集与单帧实验
 
 [PECtrl Monitor](../A09_Tools/PeMonitor/README.md) 是独立的 Windows 上位机，不加入控制器构建。一个[采集会话](../A09_Tools/PeMonitor/src/pe_monitor/core/session.py)拥有一个物理通道。接收线程按批复制驱动缓冲区并分配顺序号，处理线程发布信号与统计，记录线程独立将原始帧写入 SQLite。监控数值的过期只影响 PC 显示。记录按接收批次划定边界，不能把 PC 收到报文的时刻当作 DSP 采样拍。
 
-CLI、[Python 只读接口](../A09_Tools/PeMonitor/src/pe_monitor/api.py)和可选 GUI 通过[本机服务](../A09_Tools/PeMonitor/src/pe_monitor/service/server.py)分别查询同一会话，按各自的游标取历史。关闭客户端保留采集和记录，显式断开才会释放通道。上位机不发送应用帧。CAN 控制器在正常模式仍参与总线应答。离线回放只读文件，不连接设备。
+CLI、[Python 只读接口](../A09_Tools/PeMonitor/src/pe_monitor/api.py)和可选 GUI 通过[本机服务](../A09_Tools/PeMonitor/src/pe_monitor/service/server.py)分别查询同一会话，按各自的游标取历史。关闭客户端保留采集和记录，显式断开才会释放通道。普通会话不发送应用帧。CAN 控制器在正常模式仍参与总线应答。离线回放只读文件，不连接设备。
+
+[单帧实验](../A09_Tools/PeMonitor/README.md#单帧实验)由 CLI 发起。服务显式启动时固定一项动作，首次匹配的实验连接取得有限次数与时长。已有会话不能追加授权。服务串行分配[实验轮次与任务](../A09_Tools/PeMonitor/src/pe_monitor/core/tx.py)，保留原记录独占规则。前台取得一次性票据，等记录线程建库、刷新意图和接收线程积累基线后提交。票据不写盘或进入查询缓存。普通停录和断开不能截断该轮。
+
+设备线程在接收批次间持短锁核对期限、记录健康与撤销，进入 `IN_FLIGHT` 时冻结接收序号，随后在锁外调用一次驱动。此后撤销无法阻止在途调用。设备调用不重试，界面无发送入口。原写线程独立封存 RX 库和 `tx.jsonl`，发送尝试不占 RX 序号。[应答判据](../A09_Tools/PeMonitor/src/pe_monitor/tx.py)由前台和离线复算共用。固定帧只报告驱动是否接受。回显须关联唯一标识、正确状态和有效窗口。单次主机提交无法证明物理总线帧数。
 
 实验判据只在客户端执行。`wait` 和在线 `check` 从接收侧已编号边界开始，按处理进度消费后续帧。等待超时不证明设备故障。[`capture`](../A09_Tools/PeMonitor/src/pe_monitor/capture.py) 使用现有录制任务，按记录号核对封存文件和实际时长。[逐帧检查](../A09_Tools/PeMonitor/src/pe_monitor/checks.py) 将主机接收静默与设备时标周期分开。脚本对同一份封存文件给出结果，未覆盖的区间和不可比较的样本不得当作合格。
 

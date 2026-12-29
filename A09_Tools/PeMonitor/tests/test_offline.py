@@ -32,12 +32,30 @@ def test_doctor_rejects_x86_before_loading(monkeypatch, tmp_path):
 def test_whitelist():
     root = Path(zlg_vci.__file__).parents[1]
     names = set()
+    transmit_calls = []
     for source in root.rglob("*.py"):
-        nodes = ast.walk(ast.parse(source.read_text(encoding="utf-8")))
-        for node in nodes:
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        parents = {
+            child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)
+        }
+        for node in ast.walk(tree):
             word = node.attr if isinstance(node, ast.Attribute) else getattr(node, "value", None)
+            if word == "VCI_Transmit":
+                # 保留普通路径的七个符号。实验路径仅在设备适配器内绑定和调用。
+                assert source == Path(zlg_vci.__file__) and isinstance(node, ast.Attribute)
+                parent = parents[node]
+                owner = parent
+                while not isinstance(owner, ast.FunctionDef):
+                    owner = parents[owner]
+                if isinstance(parent, ast.Call):
+                    transmit_calls.append(owner.name)
+                else:
+                    assert owner.name == "open" and isinstance(parent, ast.Attribute)
+                    assert parent.attr in {"argtypes", "restype"}
+                continue
             if isinstance(word, str) and word.startswith("VCI_") and word.isidentifier():
                 names.add(word)
+    assert transmit_calls == ["transmit_one"]
     assert names == {
         "VCI_OpenDevice",
         "VCI_CloseDevice",

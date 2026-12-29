@@ -11,7 +11,8 @@ from .monitor import Monitor
 
 
 class Session:
-    def __init__(self, profile, source, options):
+    def __init__(self, profile, source, options, grant=None):
+        self.grant = grant
         self.id = uuid.uuid4().hex
         self.profile, self.source, self.options = profile, source, options
         self.monitor = Monitor(profile)
@@ -53,14 +54,20 @@ class Session:
             raise MonitorError(self.close_error, 3)
 
     def record_active(self):
-        return self.rec is not None and self.rec.thread.is_alive()
+        # 即使写线程异常退出，也不能在设备线程提交或收尾期间替换当前任务。
+        r = self.rec
+        return r is not None and (
+            r.thread.is_alive() or (r.tx is not None and r.tx.stage != "FINALIZING")
+        )
 
-    def start_record(self, output, duration=None, origin="CLI", notes=""):
+    def start_record(self, output, duration=None, origin="CLI", notes="", *, tx=None):
         if self.state != "Monitoring" or self.record_active():
             raise MonitorError("当前不可开始新记录", 8)
         if duration is not None and not 0 < duration < 1e8:
             raise MonitorError("记录时长无效")
-        rec = Recorder(output, self.profile, dict(self.info, origin=origin, notes=notes), duration)
+        rec = Recorder(
+            output, self.profile, dict(self.info, origin=origin, notes=notes), duration, tx=tx
+        )
         rec.thread.start()
         if not rec.ready.wait(5):
             rec.finish(self.received, "建库超时")
@@ -78,6 +85,8 @@ class Session:
         with self.boundary:
             if not self.rec or self.rec.id != record_id:
                 raise MonitorError("记录编号已失效", 8)
+            if self.rec.tx and self.record_active():
+                raise MonitorError("实验记录由发送任务管理", 8)
             if self.rec.state in ("Recording", "Starting"):
                 self.stopping = True
         return self.rec.status()
@@ -90,13 +99,17 @@ class Session:
                         k: self.options[k]
                         for k in ("channel", "mode", "index", "bitrate")
                         if k in self.options
-                    }
+                    },
+                    **({"action": self.grant.action} if self.grant else {}),
                 )
             )
             self.monitor.tick_ns = self.info.get("tick_ns")
             self.state = "Monitoring"
+            if self.grant:
+                self.grant.open()
             self.ready.set()
             while not self.stop.is_set():
+                attempt = None
                 with self.boundary:
                     r = self.rec
                     now = time.monotonic_ns()
@@ -104,13 +117,21 @@ class Session:
                         self.stopping = False
                     if r and r.state == "Starting":
                         r.begin(self.received + 1, now)
+                    if r and r.tx and r.tx.stage != "FINALIZING":
+                        attempt = r.tx.step(self, now)
                     if r and (self.stopping or (r.deadline and now >= r.deadline)):
                         r.finish(self.received)
                         self.stopping = False
+                if attempt:
+                    r.tx.invoke(self, *attempt)
+                    continue
                 batch = self.source.receive(self.received + 1)
                 if batch:
                     self.received += len(batch)
                     if r and r.state == "Recording" and not r.queue.put(batch):
+                        if r.tx:
+                            with self.boundary:
+                                r.tx.abort("RECORD_ERROR", 5)
                         r.finish(self.received, "记录队列溢出")
                     if not self.queue.put(batch) and r and r.state == "Recording":
                         if r.diagnostics and r.diagnostics[-1][0] + 1 == batch[0].seq:
@@ -134,6 +155,10 @@ class Session:
             self.state = "Closing"
             with self.boundary:
                 self.done.set()
+                if self.grant:
+                    self.grant.closed = True
+                if self.rec and self.rec.tx:
+                    self.rec.tx.abort("DEVICE_ERROR", 3)
                 if self.rec and self.rec.state in ("Starting", "Recording"):
                     self.rec.finish(self.received, self.error or "采集中断")
             try:
@@ -162,5 +187,6 @@ class Session:
             received=self.received,
             process_queue=self.queue.status(),
             record=self.rec.status() if self.rec else None,
+            tx=self.grant.summary() if self.grant else None,
             **self.monitor.snapshot(disconnected=self.state != "Monitoring"),
         )

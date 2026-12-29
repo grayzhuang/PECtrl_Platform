@@ -1,8 +1,8 @@
-# PECtrl Monitor V0.3
+# PECtrl Monitor V0.4
 
-Windows x64 本机只读 CAN 实验 CLI。新连接默认显示原始报文（RAW），采集、回放和分析均可独立于 DBC 使用。[Agent 快速使用](Agent.md)给出可复现的查询和 Python 示例。
+Windows x64 本机 CAN 实验 CLI，供 AI、工位脚本和人工调试共用。默认只读，直接记录原始报文（RAW）。采集、回放和分析均可独立于 DBC 使用。[Agent 快速使用](Agent.md)给出查询和自动判定方法。[单帧实验](#单帧实验)提供完全隔离的模拟入口。
 
-服务进程独占一台适配器的一个通道，GUI 与 CLI 共享会话号、顺序号和记录任务。工具没有应用层发送接口。**正常模式会参与 CAN 应答，关闭窗口后服务仍会继续接收。** 适配器实收、板内固件身份和时间精度须在现场单独验证。
+服务进程独占一台适配器的一个通道，GUI 与 CLI 共享会话号、顺序号和记录任务。**正常模式会参与 CAN 应答，关闭窗口后服务仍会继续接收。** 只有显式开通的新实验会话接受单帧提交。普通会话无法在线升级，GUI 没有发送入口。
 
 ## 环境与离线使用
 
@@ -96,6 +96,51 @@ pe-monitor check counter --file $file --id 0x140 --frame std-data --byte 0 --ste
 
 新增命令加 `--json` 时向标准输出返回一个终态对象。成功等待是 `MATCHED`，完整录制是 `CAPTURED`，只有规则判定或整场实验能给 `PASS`。等待本身无匹配返回 4，脚本对“限时必须出现”这一要求返回 9。规则违反为 `FAIL`，记录不完整或样本不足为 `INCONCLUSIVE`，执行错误为 `ERROR`。早停可能文件完整但时长不足。仅依据未覆盖窗口不能判定故障。
 
+## 单帧实验
+
+### 先用合成节点验证脚本
+
+基础安装可以在普通 Windows 登录会话中执行下列演练。选择一个尚未使用的输出目录。示例只启动带随机后缀的独立模拟管道，使用虚构的应答节点和同一解释器下的 CLI 子进程。隔离失败即退出。无需 SDK、GUI、DBC 或真实适配器。
+
+```powershell
+pe-monitor tx preview --spec A09_Tools/PeMonitor/examples/bench_echo.json --json
+python A09_Tools/PeMonitor/examples/tx_smoke.py --simulate --scenario ok --output Build/Monitor/echo01 --json
+pe-monitor tx verify --dir Build/Monitor/echo01/round1 --json
+```
+
+[模拟脚本](examples/tx_smoke.py) 的 `ok` 场景按顺序运行三轮。每轮只在前一轮通过后开始，生成独立的 `round1`、`round2`、`round3`。报告的 `source=synthetic` 只说明软件闭环。`--load` 可选 `idle`、`rated`、`burst`、`slow`，分别用于空闲、5,300 帧/s、每 50 ms 集中交付 265 帧及记录线程写回执前额外等待 150 ms。背景帧以各自实际记录区间的源序号和字节核对。
+
+| `--scenario` | 预期结果 | 脚本行为 |
+|---|---|---|
+| `ok` | `PASS`，0 | 三个不同标识，每轮一条匹配响应 |
+| `fixed` | `SUBMITTED`，0 | 驱动接受固定字节，只做一轮 |
+| `status` / `silent` | `FAIL`，9 | 分别保留错误状态、完整观察窗内无应答的证据 |
+| `missing` | `INCONCLUSIVE`，6 | 缺少封存事件。保留已经写出的结果，不能宣称通过 |
+| `lost` | `ERROR`，7 | 丢失提交回执后只查原任务并离线复核。`verified` 可为 `PASS`，原请求仍按未确认退出 |
+
+### 审核一项动作
+
+[回显示例](examples/bench_echo.json) 规定标准数据帧 `0x5A0`，载荷 `A5 01 TT TT TT TT`。四个 `TT` 由服务生成，同一开通期内不重复。对端按原字节顺序返回 `0x5A1`、`5A 81 TT TT TT TT 00`。示例状态码为 0，窗口为 100 ms。[固定示例](examples/bench_mark.json) 只提交 `0x5A2`、`AA 55`。两个示例中的 ID、500 kbit/s 及字节都仅供替身演示。
+
+动作是最多 4 KiB 的 UTF-8 JSON。`schema=1`，`device` 固定索引、通道和整数 bit/s。仅支持经典 CAN 标准数据帧，ID 用十进制整数 0～2047，字节用单空格分隔的两位十六进制。`fixed` 使用 1～8 字节 `request.data`。`echo` 使用 1～4 字节请求前缀，响应须为不同 ID、1～3 字节前缀、原四字节标识及一个状态字节。`timeout_ms` 为 20～500。运行命令不能临时改写 ID、字节和判断规则。没有周期发送、自动重试或回灌。
+
+### 已授权的隔离实验
+
+需要已审核的动作原件与独立留存的 SHA-256、核实过的适配器和隔离测试节点。主机实发、适配器行为和总线帧数须用独立分析仪验证。以下接口中的变量由操作者传入。预览摘要用于比对内容，不授予操作许可。不得把合成示例直接用于现场总线。
+
+| 阶段 | 接口和约束 |
+|---|---|
+| 启动 | `pe-monitor service run --tx-spec $spec --tx-sha256 $digest` 在新进程前台固定一项动作，需与已有服务互斥。普通 `service start` 不加载动作 |
+| 开通 | 在另一终端执行 `pe-monitor connect --index $index --channel $channel --mode normal --bitrate $rate --tx-digest $digest --tx-limit $limit --json`。新会话配置须完整、明确、与动作匹配。省略 `--tx-limit` 为 1 次，上限 16 次。省略两项发送参数则只读 |
+| 执行 | `pe-monitor tx run --session $sid --digest $digest --slot $slot --output $out --json`。目录须全新且位于本机。序次从 1 开始，成功占用后不退回。一次开通从进入监控起有效 60 s，不自动延长。断开后不能复用 |
+| 追查 | `pe-monitor tx status --session $sid --slot $slot --json`。检查任务号、阶段、调用事实、记录和旁证。可用 `result` 查原服务中尚未淘汰的管理请求。查询拿不到提交票据 |
+| 撤销 | `pe-monitor tx cancel --session $sid --slot $slot --task $task --json`。只有 `CANCELLED_BEFORE_CALL` 确认该次调用已阻止。`ALREADY_COMMITTED` 表示已进入驱动，继续查原任务。撤销不产生另一个总线动作 |
+| 复核 | `pe-monitor tx verify --dir $out --json`。指向单轮目录，读取 `record/capture.sqlite` 与 `record/tx.jsonl`。不依赖 `result.json`、当前配置或在线服务 |
+
+每轮先录制、刷新发送意图，累计至少 100 ms 主机前窗。记录开始满 1,000 ms 或开通期已满时禁止新提交。服务在接收批次间争取一次单帧调用，指定 `SendType=1`，只接受返回数 1。[SDK 的帧结构](https://zlg.cn/data/upload/software/Can/CAN_cs_V3.10.pdf#page=16)和[发送接口](https://zlg.cn/data/upload/software/Can/CAN_cs_V3.10.pdf#page=44)用于核对参数。主机调用次数只约束本进程。接收按 2 s 定时封存，检查应答窗结束后至少 50 ms 的覆盖。前台等待预算为 15 s，超时不代表驱动已停止。
+
+应答从调用前的主机时刻起算，包含截止时刻，序号须大于提交边界。扫描整库后，唯一合格的同标识响应才可通过。迟到、长度或状态错误返回 9。重复、前窗已有同标识、无法读取标识或时基不足返回 10。旁证缺失、缺行、摘要不符返回 6。只见 `intent` 时调用状态未知。`queue_ns`、`driver_ns`、`rx.observed_delay_ns` 来自主机单调时钟，值为零可表示同一时钟刻度，不能当作芯片响应时间。
+
 ## 两端协作
 
 1. 在现场确认设备身份、总线速率、接线、应答条件及授权。设备未打开前，`pe-monitor devices --json` 只查 Windows 即插即用信息。让一个进程持有适配器。遇到第三方占用时不会强制关闭对方。
@@ -151,4 +196,4 @@ $env:PE_TEST_PIPE = "1"
 python -m pytest -q A09_Tools/PeMonitor/tests
 ```
 
-只有正常 Windows 登录会话设置 `PE_TEST_PIPE=1` 才执行本机管道测试。其他测试包括离线 GUI、驱动替身、并发请求、记录异常、回放和只读边界。专用 `tests/load_capture.py` 默认 5,300 帧/s，持续 1,800 s，创建新目录并校验序号与载荷。用 `--rate 10600 --seconds 60` 检查超载。加 `--raw` 运行原始组。两组均只使用合成数据，测试报告保存在输出目录的 `result.json`，记录受损时仍然返回失败。
+只有正常 Windows 登录会话设置 `PE_TEST_PIPE=1` 才执行本机管道测试。若已有 V0.3 安装副本，可把 `PE_TEST_V03_SRC` 设为包含旧 `pe_monitor` 包的目录，验证旧 CLI 与 GUI 附加新只读服务。其他测试包括离线 GUI、驱动替身、并发请求、记录异常、回放和只读边界。专用 `tests/load_capture.py` 默认 5,300 帧/s，持续 1,800 s，创建新目录并校验序号与载荷。用 `--rate 10600 --seconds 60` 检查超载。加 `--raw` 运行原始组。两组均只使用合成数据，测试报告保存在输出目录的 `result.json`，记录受损时仍然返回失败。

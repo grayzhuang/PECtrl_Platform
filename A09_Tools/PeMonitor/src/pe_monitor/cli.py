@@ -25,7 +25,7 @@ def bitrate(value, available):
     raise MonitorError(f"波特率无效，可选 bit/s {available}")
 
 
-AUTOMATION = ("capture", "check", "wait")
+AUTOMATION = ("capture", "check", "wait", "tx")
 
 
 class Parser(argparse.ArgumentParser):
@@ -36,7 +36,7 @@ class Parser(argparse.ArgumentParser):
 def parser(automation=False):
     # 未知选项由顶层解析器报告。自动化命令的两层解析错误均交给 main 输出 JSON。
     parser_type = Parser if automation else argparse.ArgumentParser
-    p = parser_type(prog="pe-monitor", description="只读 CAN 监控与记录")
+    p = parser_type(prog="pe-monitor", description="CAN 实验、监控与记录（默认只读）")
     subs = p.add_subparsers(dest="action", required=True)
 
     def command(name, session=False):
@@ -49,8 +49,31 @@ def parser(automation=False):
     for name in ("doctor", "devices", "gui", "status"):
         command(name)
     command("result").add_argument("id")
-    command("service").add_argument("op", choices=["start", "stop", "status", "run"])
+    service = command("service")
+    service.allow_abbrev = False
+    service.add_argument("op", choices=["start", "stop", "status", "run"])
+    service.add_argument("--tx-spec", type=Path)
+    service.add_argument("--tx-sha256")
+    tx = command("tx").add_subparsers(dest="op", required=True)
+    for name in ("preview", "verify", "run", "status", "cancel"):
+        q = tx.add_parser(name, allow_abbrev=False)
+        q.add_argument("--json", action="store_true")
+        if name == "preview":
+            q.add_argument("--spec", type=Path, required=True)
+        elif name == "verify":
+            q.add_argument("--dir", type=Path, required=True)
+        else:
+            q.add_argument("--session", required=True)
+            q.add_argument("--slot", required=True, type=int, choices=range(1, 17))
+            if name == "run":
+                q.add_argument("--digest", required=True)
+                q.add_argument("--output", required=True, type=Path)
+            if name == "cancel":
+                q.add_argument("--task", required=True)
     c = command("connect")
+    c.allow_abbrev = False
+    c.add_argument("--tx-digest")
+    c.add_argument("--tx-limit", type=int, choices=range(1, 17))
 
     def view(q):
         opt = q.add_mutually_exclusive_group()
@@ -65,7 +88,7 @@ def parser(automation=False):
     c.add_argument("--bitrate", help="如 500k、500000 或 1M")
     c.add_argument("--channel", required=True, type=int, choices=[0, 1])
     c.add_argument("--mode", required=True, choices=["listen", "normal"])
-    c.add_argument("--index", type=int, default=0)
+    c.add_argument("--index", type=int)
     selector(command("stats", True))
     for name in ("disconnect", "faults", "events"):
         command(name, True)
@@ -216,8 +239,168 @@ def observe(a, c):
     return result
 
 
+def run_tx(a):
+    """一次命令的申请、提交、等待和复算。设备调用始终在服务内。"""
+    from .tx import load_action, verify_tx
+
+    base = dict(operation="tx." + a.op, result_version=2, tx_schema=1)
+    if a.op == "preview":
+        return dict(
+            base, **load_action(a.spec).preview(), result="PREVIEWED", reason="OFFLINE", exit_code=0
+        )
+    if a.op == "verify":
+        return verify_tx(a.dir)
+    if not a.session:
+        raise MonitorError("缺少实验会话")
+    c = Client()
+    hello = c.query("hello")
+    if not hello.get("capabilities", {}).get("tx_v1"):
+        raise MonitorError("服务未提供发送能力", 8, reason="TX_UNAVAILABLE")
+    if hello["session"] != a.session:
+        raise MonitorError("会话不匹配", 8)
+    args = dict(session=a.session, slot=a.slot)
+    sid = c.service_id
+    base.update(session_id=a.session, service_id=sid, slot=a.slot)
+    if a.op in ("status", "cancel"):
+        params = {"task": a.task} if a.op == "cancel" else {}
+        task = c.query("tx." + a.op, **args, **params)
+        if c.service_id != sid:
+            raise MonitorError("服务实例已更换", 8)
+        return dict(
+            base,
+            task=task,
+            result="OBSERVED" if a.op == "status" else "CANCEL_ACK",
+            reason=task.get("cancel_result", "TASK_STATUS"),
+            exit_code=0,
+        )
+    state = c.query("status", session=a.session)
+    tx = state.get("tx") or {}
+    if (
+        sid != c.service_id
+        or not tx.get("enabled")
+        or tx["digest"] != a.digest
+        or tx["next_slot"] != a.slot
+    ):
+        raise MonitorError("未开通该实验或序次不符", 8, reason="TX_UNAVAILABLE")
+    root = a.output.resolve()
+    if root.drive.startswith("\\\\"):
+        raise MonitorError("仅支持本地目录")
+    root.mkdir(parents=True, exist_ok=False)
+    context = dict(
+        base,
+        output=str(root),
+        digest=a.digest,
+        verify_args=["tx", "verify", "--dir", str(root), "--json"],
+    )
+    deadline = time.monotonic() + 15
+    issued = False
+    rejected = None
+    task_id = None
+    try:
+        try:
+            prep = c.query("tx.prepare", **args, digest=a.digest, output=str(root))
+        finally:
+            context["prepare_request_id"] = getattr(c, "last_request_id", None)
+        task_id = prep["task_id"]
+        context.update(task_id=task_id, record_id=prep["record_id"])
+        ticket = prep.pop("ticket", None)
+        while True:
+            if time.monotonic() >= deadline:
+                raise MonitorError("等待任务超时，请查原任务", 7, unconfirmed=True)
+            task = c.query("tx.status", **args)
+            if (
+                sid != c.service_id
+                or task["task_id"] != task_id
+                or task["digest"] != a.digest
+                or task["record_id"] != prep["record_id"]
+                or Path(task["output"]) != root / "record"
+            ):
+                raise MonitorError("任务身份或目录改变", 8)
+            context["task"] = task
+            if rejected is not None and task["reason"] != "CANCELLED_BEFORE_CALL":
+                raise rejected
+            if task["stage"] == "DONE":
+                break
+            if task["stage"] == "READY" and not issued:
+                if not ticket or time.monotonic() >= deadline:
+                    raise MonitorError("无可用的当次提交票据", 7, unconfirmed=True)
+                issued = True
+                # 写出后如若回执丢失，提交前的 READY 快照不能证明未调用。
+                context.pop("task")
+                try:
+                    c.query("tx.commit", **args, task=task_id, ticket=ticket)
+                except MonitorError as exc:
+                    if exc.code != 8:
+                        raise
+                    # 另一客户端可能在 READY 与 commit 之间已撤销。只追查原任务。
+                    rejected = exc
+                finally:
+                    context["commit_request_id"] = getattr(c, "last_request_id", None)
+            time.sleep(0.02 if not issued else 0.05)
+        if task["reason"] in ("DRIVER_ERROR", "DEVICE_ERROR"):
+            context["driver_error"] = task["reason"]
+        if task["journal_error"]:
+            raise MonitorError(task["journal_error"], 5)
+        if task["record_error"] and not task["journal_complete"]:
+            raise MonitorError(task["record_error"], 5)
+        checked = verify_tx(root)
+        for key in ("task_id", "record_id", "service_id", "session_id", "slot", "digest"):
+            if key in checked and checked[key] != context[key]:
+                raise MonitorError("封存证据与原任务不符", 8)
+        reply = {**checked, **context}
+        final = c.query("status", session=a.session)
+        if c.service_id != sid:
+            raise MonitorError("服务实例已更换", 8)
+        if final["state"] != "Monitoring" or final.get("error"):
+            reply.update(
+                result="ERROR", reason="DEVICE_ERROR", exit_code=3, error=final.get("error")
+            )
+    except (KeyboardInterrupt, MonitorError, OSError, sqlite3.Error, KeyError, ValueError) as exc:
+        interrupted = isinstance(exc, KeyboardInterrupt) or getattr(exc, "code", None) == 130
+        if interrupted and task_id and c.service_id == sid:
+            try:
+                cancelled = c.query("tx.cancel", **args, task=task_id)
+                context["cancel"] = cancelled["cancel_result"]
+                context["task"] = cancelled
+            except (KeyboardInterrupt, MonitorError):
+                context["cancel"] = "UNKNOWN"
+        code = (
+            130
+            if interrupted
+            else getattr(exc, "code", 5 if isinstance(exc, (OSError, sqlite3.Error)) else 1)
+        )
+        reason = (
+            "INTERRUPTED"
+            if interrupted
+            else getattr(exc, "reason", "FILE_ERROR" if code == 5 else "ERROR")
+        )
+        if not interrupted and code not in (7, 8) and "driver_error" in context:
+            reason, code = context["driver_error"], 3
+        reply = {
+            **getattr(exc, "details", {}),
+            **context,
+            "result": "ERROR",
+            "reason": reason,
+            "exit_code": code,
+            "error": str(exc),
+        }
+    try:
+        temp = root / "result.json.tmp"
+        with temp.open("x", encoding="utf-8") as stream:
+            json.dump(reply, stream, allow_nan=False, indent=2)
+            stream.write("\n")
+        temp.replace(root / "result.json")
+    except OSError as exc:
+        reply["result_file_error"] = str(exc)
+        if reply["exit_code"] not in (130, 3, 7):
+            reply.update(result="ERROR", reason="FILE_ERROR", error=str(exc), exit_code=5)
+    return reply
+
+
 def run(a):
     cmd = a.action
+    if cmd == "tx":
+        return run_tx(a)
     if cmd == "check":
         if a.session is not None and a.duration is None:
             raise MonitorError("在线检查须指定 --duration")
@@ -278,11 +461,18 @@ def run(a):
             return cap.analyze() if cmd == "analyze" else cap.export_csv(a.output, a.start, a.end)
     c = Client()
     if cmd == "service":
+        action = None
+        if a.tx_spec is not None or a.tx_sha256 is not None:
+            from .tx import load_action
+
+            if a.op != "run" or not a.tx_spec or not a.tx_sha256:
+                raise MonitorError("仅 service run 支持同时指定动作文件与审核摘要")
+            action = load_action(a.tx_spec, a.tx_sha256)
         if a.op == "run":
             from .service.ipc import listen
             from .service.server import Server
 
-            return listen(Server())
+            return listen(Server(action=action))
         if a.op == "start":
             return c.start()
         c.query("hello")
@@ -292,15 +482,22 @@ def run(a):
     if cmd == "result":
         return c.query("request.status", id=a.id)
     if cmd == "connect":
+        tx = a.tx_digest is not None or a.tx_limit is not None
+        if tx and (not a.tx_digest or a.index is None or a.bitrate is None or a.mode != "normal"):
+            raise MonitorError("实验连接须显式指定摘要、索引、速率和 normal 模式")
         caps = require_raw(c)
         extra = {}
+        if tx:
+            if not caps.get("tx_v1"):
+                raise MonitorError("服务未提供发送能力", 8, reason="TX_UNAVAILABLE")
+            extra.update(tx_digest=a.tx_digest, tx_limit=a.tx_limit or 1)
         if a.bitrate is not None:
             extra["bitrate"] = bitrate(a.bitrate, caps["bitrates"])
         return c.query(
             "connect",
             channel=a.channel,
             mode=a.mode,
-            index=a.index,
+            index=a.index if a.index is not None else 0,
             profile=a.profile,
             **extra,
         )
@@ -347,8 +544,13 @@ def emit(value, compact):
 
 def main():
     auto = len(sys.argv) > 1 and sys.argv[1] in AUTOMATION
+    managed = (
+        len(sys.argv) > 1
+        and sys.argv[1] in ("service", "connect")
+        and any(x.startswith("--tx-") for x in sys.argv[2:])
+    )
     try:
-        a = parser(automation=auto).parse_args()
+        a = parser(automation=auto or managed).parse_args()
         value = run(a)
         if value is not None:
             if a.action in ("frames", "inspect", "discover"):
@@ -379,7 +581,7 @@ def main():
                 return 6
         return 0
     except KeyboardInterrupt:
-        if auto:
+        if auto or managed:
             emit(
                 dict(
                     operation=sys.argv[1],
@@ -408,7 +610,7 @@ def main():
             if isinstance(exc, (ValueError, KeyError))
             else 1,
         )
-        if auto:
+        if auto or managed:
             emit(
                 dict(
                     getattr(exc, "details", {}),

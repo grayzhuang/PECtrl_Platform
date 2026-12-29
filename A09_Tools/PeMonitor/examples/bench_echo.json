@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "action": "bench.echo",
+  "kind": "echo",
+  "device": {"index": 0, "channel": 0, "bitrate": 500000},
+  "request": {"id": 1440, "prefix": "A5 01"},
+  "response": {"id": 1441, "prefix": "5A 81", "ok": 0, "timeout_ms": 100}
+}

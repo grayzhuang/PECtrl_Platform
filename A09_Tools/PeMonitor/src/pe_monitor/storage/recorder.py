@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -48,7 +49,8 @@ class BatchQueue:
 
 
 class Recorder:
-    def __init__(self, output, profile, info, duration=None):
+    def __init__(self, output, profile, info, duration=None, *, tx=None):
+        self.tx = tx
         self.path = Path(output).resolve()
         self.info = dict(
             info,
@@ -79,6 +81,12 @@ class Recorder:
         self.export_error = None
         self.diagnostics = []
         self.error = None
+        if tx:
+            self.intent_ready = False
+            self.tx_hash = hashlib.sha256()
+            self.outcome_written = False
+            # 申请期间观察端已能按序次查询，构造完整后才能发布记录引用。
+            tx.rec = self
 
     def status(self):
         return {
@@ -116,6 +124,26 @@ class Recorder:
             self.state = "Finalizing"
         self.stop.set()
 
+    def write_tx_event(self, event):
+        """只在记录线程追加发送证据，写入错误不能伪造已完成的发送记录。"""
+        from ..tx import event_bytes
+
+        raw = event_bytes(event)
+        with (self.path / "tx.jsonl").open("xb" if event["event"] == "intent" else "ab") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        self.tx_hash.update(raw)
+
+    def _publish_outcome(self):
+        if self.tx.outcome and not self.outcome_written and not self.tx.journal_error:
+            try:
+                self.write_tx_event(self.tx.outcome)
+                self.outcome_written = True
+            except OSError as exc:
+                self.tx.journal_error = str(exc)
+                self.tx.grant.closed = True
+
     def _write(self):
         db = None
         try:
@@ -133,11 +161,16 @@ class Recorder:
                 (json.dumps({**self.info, **self.status()}),),
             )
             db.commit()
+            if self.tx:
+                self.write_tx_event(self.tx.intent())
+                self.intent_ready = True
             self.ready.set()
             next_commit = time.monotonic() + 0.2
             pending = 0
             while not self.stop.is_set() or self.queue.size:
                 batch = self.queue.get()
+                if self.tx:
+                    self._publish_outcome()
                 if batch:
                     if batch[0].seq != self.start_seq + self.committed + pending:
                         raise ValueError("记录序号不连续")
@@ -164,6 +197,10 @@ class Recorder:
             ):
                 self.error = self.error or "记录范围不完整"
             final = "Incomplete" if self.error else "Complete"
+            if self.tx:
+                self._publish_outcome()
+                if self.outcome_written:
+                    self.info["tx_digest"] = self.tx_hash.hexdigest()
             result = {
                 **self.info,
                 **self.status(),
@@ -186,6 +223,28 @@ class Recorder:
             db.execute("UPDATE session SET metadata=?", (json.dumps(result),))
             db.commit()
             self.state = final
+            if self.tx:
+                db.close()
+                db = None
+                if self.error or not self.outcome_written:
+                    self.tx.grant.closed = True
+                if self.outcome_written:
+                    try:
+                        with (self.path / "capture.sqlite").open("rb") as stream:
+                            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                        self.write_tx_event(
+                            self.tx.event(
+                                "seal",
+                                state=final,
+                                source_sha256=digest,
+                                start_seq=self.start_seq,
+                                end_seq=self.end_seq,
+                            )
+                        )
+                        self.tx.journal_complete = True
+                    except OSError as exc:
+                        self.tx.journal_error = str(exc)
+                        self.tx.grant.closed = True
             try:
                 (self.path / "metadata.json").write_text(
                     json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -196,6 +255,8 @@ class Recorder:
         except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError) as exc:
             self.error = str(exc)
             self.state = "Incomplete"
+            if self.tx:
+                self.tx.grant.closed = True
         finally:
             if db is not None:
                 db.close()

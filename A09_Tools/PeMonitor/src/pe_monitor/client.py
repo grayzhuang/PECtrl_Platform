@@ -34,6 +34,8 @@ class Client:
                 service_id=self.service_id,
                 session_id=params.get("session"),
             )
+            if method.startswith("tx."):
+                context.update(slot=params.get("slot"), task_id=params.get("task"))
         try:
             reply = request(req, self.name)
         except (MonitorError, KeyboardInterrupt) as exc:
@@ -46,6 +48,8 @@ class Client:
             exc.details.update(context, unconfirmed=True)
             exc.reason = "REQUEST_UNCONFIRMED"
             raise
+        if management and reply["service_id"] != req["service_id"]:
+            raise MonitorError("服务实例已更换", 8, **context)
         if not reply["ok"]:
             raise MonitorError(reply["error"], reply["code"], **context)
         self.service_id = reply["service_id"]

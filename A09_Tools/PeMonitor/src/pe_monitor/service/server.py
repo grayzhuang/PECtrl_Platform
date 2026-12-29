@@ -11,7 +11,16 @@ from ..core.session import Session
 from ..hardware.zlg_vci import BIT_TIMING, ZlgCanSource
 from ..protocol import describe, load_profile
 
-MANAGE = {"connect", "disconnect", "record.start", "record.stop", "shutdown"}
+MANAGE = {
+    "connect",
+    "disconnect",
+    "record.start",
+    "record.stop",
+    "shutdown",
+    "tx.prepare",
+    "tx.commit",
+    "tx.cancel",
+}
 READ = {
     "hello",
     "status",
@@ -24,11 +33,13 @@ READ = {
     "record.status",
     "profile",
     "request.status",
+    "tx.status",
 }
 
 
 class Server:
-    def __init__(self, source=ZlgCanSource, profiles=profile_path):
+    def __init__(self, source=ZlgCanSource, profiles=profile_path, *, action=None):
+        self.action = action
         self.id = uuid.uuid4().hex
         self.source, self.profiles = source, profiles
         self.session = None
@@ -66,7 +77,13 @@ class Server:
                     "profile",
                     "bitrate",
                     "expected_default",
+                    "tx_digest",
+                    "tx_limit",
                 },
+                "tx.prepare": {"slot", "digest", "output"},
+                "tx.commit": {"slot", "task", "ticket"},
+                "tx.cancel": {"slot", "task"},
+                "tx.status": {"slot"},
                 "request.status": {"id"},
                 "record.start": {"output", "duration", "origin", "notes"},
                 "record.stop": {"record_id"},
@@ -97,9 +114,15 @@ class Server:
                 if msg.get("service_id") != self.id:
                     raise MonitorError("服务实例已更换", 8)
                 with self.lock:
+                    # 重查管理结果只允许恢复状态，不能补领票据或读取原始凭据。
+                    safe = (
+                        msg
+                        if method != "tx.commit"
+                        else {**msg, "params": {k: v for k, v in p.items() if k != "ticket"}}
+                    )
                     if rid in self.cache:
                         original, reply = self.cache[rid]
-                        if original != msg:
+                        if original != safe:
                             raise MonitorError("请求号已使用", 8)
                         return reply
                     try:
@@ -118,7 +141,13 @@ class Server:
                             result=value,
                             session_id=self.session.id if self.session else None,
                         )
-                    self.cache[rid] = msg, result
+                    cached = result
+                    if method == "tx.prepare" and result["ok"]:
+                        cached = {
+                            **result,
+                            "result": {k: v for k, v in value.items() if k != "ticket"},
+                        }
+                    self.cache[rid] = safe, cached
                     if len(self.cache) > 128:
                         self.cache.popitem(last=False)
             else:
@@ -154,9 +183,9 @@ class Server:
             )
             if (
                 mode not in ("listen", "normal")
-                or type(channel) != int
+                or type(channel) is not int
                 or channel not in (0, 1)
-                or type(index) != int
+                or type(index) is not int
                 or not 0 <= index <= 255
             ):
                 raise MonitorError("设备配置无效")
@@ -167,6 +196,21 @@ class Server:
                 raise MonitorError(f"波特率无效，可选 bit/s {list(BIT_TIMING)}")
             if "expected_default" in p and p["expected_default"] != bitrate:
                 raise MonitorError("本机默认速率已变化，请刷新后选择", 8)
+            grant = None
+            if "tx_digest" in p or "tx_limit" in p:
+                from ..core.tx import Grant
+
+                action = self.action
+                if (
+                    not action
+                    or mode != "normal"
+                    or "index" not in p
+                    or "bitrate" not in p
+                    or p.get("tx_digest") != action.digest
+                    or (index, channel, bitrate) != (action.index, action.channel, action.bitrate)
+                ):
+                    raise MonitorError("未开通该发送动作或配置不匹配", 8)
+                grant = Grant(action, p.get("tx_limit", 1), self.id)
             if alias is not None and (not isinstance(alias, str) or not alias):
                 raise MonitorError("协议别名无效")
             try:
@@ -183,6 +227,7 @@ class Server:
                     "mode": mode,
                     "index": index,
                 },
+                grant,
             )
             try:
                 s.connect()
@@ -190,9 +235,23 @@ class Server:
                 if s.done.is_set() and not s.rx.is_alive() and not s.close_error:
                     self.session = None
                 raise
+            if grant:
+                self.action = None
             return s.status()
         if not s or not session:
             raise MonitorError("请指定在线会话", 8)
+        if method.startswith("tx."):
+            if not s.grant:
+                raise MonitorError("只读会话", 8, reason="TX_UNAVAILABLE")
+            if method == "tx.prepare":
+                return s.grant.prepare(s, **p)
+            with s.boundary:
+                if not p.get("task"):
+                    raise MonitorError("缺少任务号")
+                job = s.grant.find(p["slot"], p["task"])
+                if method == "tx.cancel":
+                    return job.cancel()
+                return job.commit(p["ticket"])
         if method == "disconnect":
             s.disconnect()
             self.session = None
@@ -219,6 +278,7 @@ class Server:
                 "instance": self.id,
                 "session": s.id if s else None,
                 "capabilities": {
+                    "tx_v1": True,
                     "raw": True,
                     "bitrates": list(BIT_TIMING),
                     "default_bitrate": rate if type(rate) is int and rate in BIT_TIMING else None,
@@ -231,6 +291,11 @@ class Server:
             return cached[1]
         if method == "status":
             return s.status() if s else {"state": "Idle", "session_id": None}
+        if method == "tx.status":
+            if not session or not s or not s.grant:
+                raise MonitorError("无对应实验会话", 8)
+            with s.boundary:
+                return s.grant.find(p["slot"]).status()
         if not s:
             raise MonitorError("无活动设备", 4)
         if method == "profile":

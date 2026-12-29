@@ -1,3 +1,3 @@
-"""PECtrl Monitor 只读采集工具。"""
+"""PECtrl Monitor 实验工具，默认只读。"""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

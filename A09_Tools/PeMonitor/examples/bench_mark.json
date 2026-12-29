@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "action": "bench.mark",
+  "kind": "fixed",
+  "device": {"index": 0, "channel": 0, "bitrate": 500000},
+  "request": {"id": 1442, "data": "AA 55"}
+}
