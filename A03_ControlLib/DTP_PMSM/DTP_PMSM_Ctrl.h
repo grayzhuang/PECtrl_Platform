@@ -20,17 +20,17 @@ typedef struct { float Dx, Qx; } Struct_Dq;
 typedef struct {
     float Rs, Psif; /* 每相 Ω，每组 Wb */
     Struct_Axes Inductance;      /* 模态 H */
-    uint16_t Np;
+    uint16_t Np; /* 极对数。 */
 } Struct_Mtr;
 typedef struct {
-    Struct_Axes Kp, Ki_Ts;
-    Struct_Range Volt[PE_AXES];
-    bool is_Decouple;
+    Struct_Axes Kp, Ki_Ts; /* 比例增益和已乘电流环周期的积分增益，均为 V/A。 */
+    Struct_Range Volt[PE_AXES]; /* 按四轴顺序给出 PI 电压闭区间，V，约束叠加前馈之前的输出。 */
+    bool is_Decouple; /* 关闭时四轴前馈电压全为零。 */
 } Struct_Cur_Gain;
 typedef struct {
     /* PI 限幅前电压、限幅后叠加前馈得到的指令和积分候选均以 V 计。 */
     Struct_Axes Volt_Cmd, Integral_Cand, Volt_PI_Pre_Sat, Volt_Ff;
-    uint16_t PI_Lim_Mask;
+    uint16_t PI_Lim_Mask; /* 位 0～3 依次表示共模 d、q 和差模 d、q 的 PI 输出发生裁剪。 */
 } Struct_Cur_Reg;
 
 /**
@@ -57,7 +57,9 @@ bool Bridge_Valid(const Struct_Bridge *Bridge);
  * @param[in]   Pair  按 ABC、UVW 排列的两组 dq 分量
  * @param[out]  Axes  共模 d、q 与差模 d、q 分量，与对应相分量同单位
  *
- * @return 输入输出地址有效且转换成功时为 true。
+ * @return 两组半和与半差均有限时写出并返回 true。地址无效或计算失败时保留原输出。
+ *
+ * @note 差模固定取 UVW 减 ABC 后除以二，两组 dq 量须先对齐各自的绕组相轴。
  */
 bool TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes);
 
@@ -67,7 +69,7 @@ bool TransCmdm(const Struct_Dq Pair[2], Struct_Axes *Axes);
  * @param[in]   Axes  共模 d、q 与差模 d、q 分量，与对应相分量同单位
  * @param[out]  Pair  按 ABC、UVW 排列的两组 dq 分量
  *
- * @return 输入输出地址有效且转换成功时为 true。
+ * @return 共模减差模得到 ABC，共模加差模得到 UVW。两组均有限时写出并返回 true，失败保留原输出。
  */
 bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2]);
 
@@ -78,7 +80,9 @@ bool iTransCmdm(const Struct_Axes *Axes, Struct_Dq Pair[2]);
  * @param[in]   Theta_Elec  扣除对应绕组相移后的两组电角，rad
  * @param[out]  Axes        共模 d、q 与差模 d、q 分量，与对应相分量同单位
  *
- * @return 角度可回绕且四轴结果有效时为 true。
+ * @return 两角可回绕且四轴结果有限时写出并返回 true，失败保留原输出。
+ *
+ * @note 采用等幅变换，正电角沿相轴正向旋转，q 轴投影取负正弦。每组三相的零序分量不保留。
  */
 bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *Axes);
 
@@ -89,7 +93,9 @@ bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *
  * @param[in]   Theta_Elec  扣除对应绕组相移后的两组电角，rad
  * @param[out]  Phs         按 ABCUVW 排列的六相分量
  *
- * @return 两组角度与六相结果全部有效时为 true。
+ * @return 两组角度与六相结果均有效时写出并返回 true，失败保留原输出。
+ *
+ * @note 每组按零序为零重建，输入含零序的三相量经正逆变换后只能恢复其非零序部分。
  */
 bool Axes_To_Phs(const Struct_Axes *Axes, const float Theta_Elec[2], Struct_Phs *Phs);
 

@@ -62,6 +62,9 @@ bool PWM_Mod_Staged_Step(const Struct_Phs *Volt, const Struct_Bridge Bridge[2],
  *
  * @retval true   单桥调制成功，正常限幅由标志位报告。
  * @retval false  数值无效，调用方须丢弃本次候选。
+ *
+ * @pre 上游已绑定窗口和正的母线换算下限。相电压绝对值不得超过 FLT_MAX 的一半。
+ * @note 仅当电压跨度严格超过可用宽度时改用跨度作除数，恰好等于上限仍按母线电压换算。
  */
 static bool PWM_3Phs_Step(const float Phs_Value[3], float Vdc, float Vdc_Mod_Min, Struct_Range Duty_Range,
                           const Struct_Duty_Window *Window, float Duty[3], float *Span, float *Scale,

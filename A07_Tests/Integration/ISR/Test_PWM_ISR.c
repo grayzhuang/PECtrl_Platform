@@ -25,7 +25,7 @@ static const Struct_ISR_Opt Raw_Opt={.is_Board_Timing=true,.is_Raw_IO=true,.Exit
     .ADC_Miss_At=-1,.RDC_Timeout_At=-1,.RDC_Flt_At=-1,.Bad_Zero_At=-1};
 
 /**
- * @brief 检查虚拟原码启动、校零及首个输出事件。
+ * @brief 从原码逐拍检查稳定等待、事件 2200 的零点提交、下一拍首次使用以及门极放行时刻。
  *
  * 参考向量由引脚电压独立量化。相电流为零，八路传感器具有不同的偏置。
  */

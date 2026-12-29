@@ -66,7 +66,7 @@ const Struct_Mtr_Param *Mtr_Param_Find(Enum_Mtr_ID e_Mtr_ID)
     return Found;
 }
 
-/** @brief 按记录所选基准构造模态电感，电机参数通过检查后才覆盖目标。 */
+/** @brief 自感加互感得到共模电感，自感减互感得到差模电感。直接给模态量时拒绝混填另一组。 */
 bool Mtr_Param_Convert(const Struct_Mtr_Param *Record, Struct_Mtr *Mtr)
 {
     if (!Record || !Mtr || !Record->Ver || !Record->Name || !Record->e_ID ||

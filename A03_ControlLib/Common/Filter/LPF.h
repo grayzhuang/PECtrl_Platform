@@ -16,10 +16,10 @@
  * @param[in]      Fil_Coff  新样本权重，大于 0 且不超过 1
  * @param[in,out]  State     滤波历史值及其有效性
  *
- * @return 滤波值及有效标志。
+ * @return 与 Sample 同单位的滤波结果。输入或权重无效、状态为空或计算溢出时 is_Valid 为 false。
  *
  * @pre 只在收到新样本时调用。
- * @post 历史无效时首点直通，计算失败保留历史。
+ * @post 历史无效或权重为 1 时直接写入样本，失败保留原历史。
  */
 Struct_Scalar LPF_Step(float Sample, float Fil_Coff, Struct_Fil *State);
 

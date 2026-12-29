@@ -2,6 +2,8 @@
 /**
  * @file Test_BSW_Service.c
  * @brief ADC 服务与 PWM 计数量化的边界测试。
+ *
+ * @note 各无参检查返回 0 表示通过，首次断言失败返回 1。用例名由分派入口单独检查。
  */
 
 #include "Test_Intf.h"
@@ -116,7 +118,7 @@ static int Test_PWM_Lim(void)
 }
 
 /**
- * @brief 检查 PWM 舍入、裁剪和整数端点。
+ * @brief 在半计数及相邻浮点值两侧核对舍入方向，另用单个可用计数检查最终裁剪。
  *
  * 两入口对同一请求独立判定。末相失败时，六个旧比较值都要保留。
  */
@@ -210,7 +212,7 @@ static int Test_PWM_Quantization(void)
     return 0;
 }
 
-/** @brief 按用例名执行ADC 服务与 PWM 计数量化的边界测试。 */
+/** @brief 分派 ADC 换算、PWM 请求、计数边界和量化场景，未知名称返回 2。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (!strcmp(Case_Name, "adc")) return Test_ADC();

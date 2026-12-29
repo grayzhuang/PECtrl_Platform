@@ -18,9 +18,9 @@ C 符号迁移表按文件列出改名前后的自研函数、类型、结构体
 
 | 历史名称 | 当前定位 |
 |---|---|
-| `GPIO_Isolated` | [F28335_ePWM_Is_Inhibited](../A01_BSW/Drivers/F28335/F28335_Drv.c#L252)检查 MCU 内部禁止状态。原 GPIO 复用与方向检查已经取消。 |
-| `Struct_Bootstrap` 及其成员、`Bootstrap`、`Bootstrap_Exit_Timeout`、`Total_Time` | [Bootstrap_Step](../A02_ASW/Drive_Ctrl.c#L288)按状态进入时刻和配置的充电时间推进，自举到运行的交接见[整机状态](../A02_ASW/Drive_Ctrl.h#L61)。 |
-| `Bootstrap_ID`、`Charging_Mask`、`Exited_Mask` | 现行[门控请求](../A04_Interface/Drive_IO.h)按门控状态交付，[板端自举](../A01_BSW/Drivers/F28335/F28335_Drv.c#L392)执行轮换。 |
+| `GPIO_Isolated` | [F28335_ePWM_Is_Inhibited](../A01_BSW/Drivers/F28335/F28335_Drv.c#L253)检查 MCU 内部禁止状态。原 GPIO 复用与方向检查已经取消。 |
+| `Struct_Bootstrap` 及其成员、`Bootstrap`、`Bootstrap_Exit_Timeout`、`Total_Time` | [Bootstrap_Step](../A02_ASW/Drive_Ctrl.c#L292)按状态进入时刻和配置的充电时间推进，自举到运行的交接见[整机状态](../A02_ASW/Drive_Ctrl.h#L63)。 |
+| `Bootstrap_ID`、`Charging_Mask`、`Exited_Mask` | 现行[门控请求](../A04_Interface/Drive_IO.h)按门控状态交付，[板端自举](../A01_BSW/Drivers/F28335/F28335_Drv.c#L398)执行轮换。 |
 
 ## 文件清单
 

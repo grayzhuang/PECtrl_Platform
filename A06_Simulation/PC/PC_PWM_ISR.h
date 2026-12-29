@@ -176,11 +176,12 @@ typedef enum {
     PE_EVT_COUNT
 } Enum_Evt_Index;
 
-/* 主机事件输入。跳闸注入作用于控制后的退出复核，-1 表示不注入。 */
+/* 注入事件与调用前的 Entries 比较，从 0 开始，-1 禁用。出口跳闸适用于两种路径。 */
 typedef struct {
-    bool is_Spd_Mode, is_Board_Timing;
-    double Exit_Trip_At;
-    bool is_Raw_IO;
+    bool is_Spd_Mode, is_Board_Timing; /* 选择速度给定（否则为转矩）及板端采样与装载时序。 */
+    double Exit_Trip_At; /* 在控制交接后的出口复核注入 A 相跳闸。 */
+    bool is_Raw_IO; /* 合成板级原码，要求板端时序且无停机改阻请求。 */
+    /* 仅原码路径使用，依次为缺失 ADC、旋变超时、旋变故障和校零异常的事件号。 */
     double ADC_Miss_At, RDC_Timeout_At, RDC_Flt_At, Bad_Zero_At;
 } Struct_ISR_Opt;
 

@@ -11,8 +11,8 @@
 #include <stdint.h>
 
 typedef struct {
-    Struct_Phs Duty;
-    float Span[2], Scale[2]; /* 分桥跨度 V、无量纲电压比例 */
+    Struct_Phs Duty; /* 居中并修正后的 ABCUVW 逻辑占空比，尚未量化。 */
+    float Span[2], Scale[2]; /* ABC、UVW 缩放前的相间最大电压差（V）和缩放系数，未缩放为 1。 */
     uint16_t Span_Lim_Mask; /* 位 0、1 对应 ABC、UVW */
     bool is_Duty_Corrected; /* 至少一相占空比触及区间外并被限幅 */
 } Struct_Mod;
@@ -20,7 +20,8 @@ typedef struct {
 /**
  * @brief 分别调制 ABC 和 UVW 两桥的三相电压。
  *
- * 每桥独立居中，跨度超出可用电压时等比例缩放。调制下限仅用于母线换算。
+ * 每桥独立居中，跨度超出可用电压时等比例缩放。换算取实测值与正下限的较大者，
+ * 不改变实测电压及其保护判据。单相占空比修正与整桥跨度受限分别报告。
  *
  * @param[in]   Volt              按 ABCUVW 排列的六相电压指令，V
  * @param[in]   Bridge            按 ABC、UVW 排列的两桥约束

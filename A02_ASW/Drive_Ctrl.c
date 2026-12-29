@@ -97,6 +97,8 @@ static inline bool Flt_Recovered(const Struct_Flt_Confirm *State)
  * @param[in]      e_Path      本地采集、外部快照或独立单元的调用来源
  *
  * @return 本拍反馈诊断得到的故障位掩码。
+ *
+ * @note 保护恢复资格逐路求交。位置失效时由此处丢弃测速历史，下一有效位置重新建立首样。
  */
 static uint32_t Drive_Fbk_Diag_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                                     const Struct_Drive_In *In, Struct_Motion *Motion, bool *is_Healthy,
@@ -284,6 +286,8 @@ static bool Drive_Cmd_Edge_Step(Struct_Drive_Cmd_Edge *Edge, const Struct_Drive_
  * @param[in]      Cfg      产品原始配置
  * @param[in]      Now      当前时刻，μs
  * @param[in]      is_Stop  是否请求退出自举并返回待机
+ *
+ * @post 停机优先返回待机。否则充电计时到期后进入运行，交接拍的占空比由电机控制路径决定。
  */
 static void Bootstrap_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
                            uint32_t Now, bool is_Stop)
@@ -296,14 +300,22 @@ static void Bootstrap_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cf
 Struct_UT_Cmd_Edge UT_Cmd_Edge;
 #endif
 /**
- * @brief 根据反馈资格、命令边沿和故障决定整机模式及执行请求。
+ * @brief 结合反馈恢复资格和命令边沿推进整机模式，记录本拍新增故障。
+ *
+ * 板端沿用采集端给出的命令有效性，外部帧还检查所有者和命令时限。
+ * 待机启动要求新使能沿、非零目标、速度就绪和 PWM 已禁止。受控路径另查参数许可。
+ * 进入自举或直接运行由产品配置决定。自举和运行期间换源、撤使能或复位均请求退出。
  *
  * @param[in,out]  State       本实例的整机运行与故障状态
  * @param[in]      Cfg         产品原始配置
  * @param[in]      In          本拍整机输入快照
  * @param[in]      is_Healthy  各路反馈的综合恢复资格
- * @param[in,out]  Out         本拍模式、控制结果、执行请求与故障记录
+ * @param[in,out]  Out         读取本拍速度资格和已有故障，追加超时、链路或配置故障
  * @param[in]      e_Path      本地采集、外部快照或独立单元的调用来源
+ *
+ * @post 故障态仅在本拍无故障、恢复合格、已禁用、PWM 已禁止且有授权复位沿时才可回到初始化。
+ *       板端锁存链路故障后须先恢复心跳。配置与服务故障不能经普通复位清除，首因独立保留。
+ * @note 此处不生成门极请求。电机控制随后处理请求，故障收尾再确定对外模式与锁存记录。
  */
 static void Drive_State_Step(Struct_Drive_State *State, const Struct_Drive_Cfg *Cfg,
                              const Struct_Drive_In *In, bool is_Healthy, Struct_Drive_Out *Out,

@@ -23,6 +23,7 @@
  * @return 四轴结果有限时为 true。
  *
  * @pre 两组同刻且绑定 30° 相移时可共用基准角，此时仅读 Theta_Sample[0]。否则两角均须有效。
+ * @post 先在局部计算两组 dq 分量，四轴合成失败时不改写 Axes。
  */
 bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bool is_Shared, Struct_Axes *Axes);
 
@@ -36,7 +37,8 @@ bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bo
  *
  * @return 两组 dq 分量可恢复时为 true，后级调制还需检查相电压。
  *
- * @pre 两组同刻且绑定 30° 相移时可共用 Theta_Center[0]，否则两角均须有效。
+ * @pre 共用基准时只读 Theta_Center[0]，UVW 的作用中心角由 ABC 角减去 30° 得到。否则两角均须有效。
+ * @post 任一组 dq 分量不可恢复时不写 Phs。成功仅表示已生成候选。
  * @note 相电压的数值范围由后续调制检查。
  */
 bool Axes_To_Phs_Prepared(const Struct_Axes *Axes, const float Theta_Center[2], bool is_Shared, Struct_Phs *Phs);

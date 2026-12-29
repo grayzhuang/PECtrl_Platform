@@ -25,7 +25,7 @@ TestCan ECanaRegs;
 static TestTimer Timer;
 static unsigned CCE_Fail, CAN_Overwrite;
 
-/** @brief 按配置请求和失败注入条件模拟 eCAN 握手应答。 */
+/** @brief 分别阻止 CCE 置位或清零，让初始化在进入或退出配置模式时超时。 */
 void Test_CAN_CCE(void)
 {
     if (ECanaRegs.CANMC.all & 0x1000U) {
@@ -33,7 +33,7 @@ void Test_CAN_CCE(void)
     } else if (CCE_Fail != 2) ECanaRegs.CANES.all &= ~16UL;
 }
 
-/** @brief 在读取期间模拟新帧覆盖邮箱并推进到达时刻。 */
+/** @brief 将模拟时钟推进 90 μs 后改写邮箱并重置待收位，用于识别新数据沿用旧时标。 */
 void Test_CAN_Overwrite(void)
 {
     if (CAN_Overwrite) {
@@ -46,7 +46,7 @@ void Test_CAN_Overwrite(void)
 static bool is_Freeze;
 static uint16_t Rx[2], Replies, Transfers;
 
-/** @brief 模拟过零时六路连续强制影子值装载到活动寄存器。 */
+/** @brief 仅在测试触发过零时复制六路强制影子值，以区分待装载命令和当前生效值。 */
 void Test_PWM_Zero_Load(void)
 {
     for (int i = 0; i < 6; ++i) Phs[i]->AQ_Active = (uint16_t)Phs[i]->AQCSFRC.all;
@@ -58,7 +58,7 @@ static struct {
     bool is_Early, is_Cleared;
 } Schedule;
 
-/** @brief 读取模拟计时器并按轮询计划触发外设事件。 */
+/** @brief 按轮询次数驱动 ADC 就绪与 SPI 应答或溢出，停表时仍推进轮次以检验次数上限。 */
 TestTimer *Test_Timer_Read(void)
 {
     if (!is_Freeze) --Timer.TIM.all;
@@ -128,7 +128,7 @@ static void Test_Setup_Sample(void)
     Test_ADC_Sample(ADC_Vectors[ADC_PHASE_ORDER]);
 }
 
-/** @brief 构造板级采集测试使用的原始帧。 */
+/** @brief 先模拟过零装载并准备采样寄存器，再由正式采集入口填充原码帧。 */
 Struct_F28335_Raw Test_Sample(void)
 {
     /* 直接采集用例从已运行时基的零点取样，启动时序由真实 main 的用例覆盖。 */
@@ -140,7 +140,7 @@ Struct_F28335_Raw Test_Sample(void)
     return Raw;
 }
 
-/** @brief 验证 SPI 传输与 ADC 读取交叠时的完成顺序。 */
+/** @brief 早取后改写 ADC 替身结果，配合延迟就绪与缺帧场景检查出口是否漏读或重复读取。 */
 static int Test_Overlap(void)
 {
     CHECK(F28335_Drv_Init(7500));
@@ -463,14 +463,14 @@ static bool is_Clk_Conflict;
 static bool is_Startup_Timeout, is_Initial_IRQ;
 static unsigned Nested, Break_At, Seen_Write;
 
-/** @brief 初始化 PIE 控制寄存器替身及中断标志。 */
+/** @brief 清空 PIE 替身并预置非零 IER、IFR，使启动代码遗漏清理时可被检测。 */
 void InitPieCtrl(void)
 {
     PieCtrlRegs=(TestPie){0};
     IER=IFR=0xffffU;
 }
 
-/** @brief 初始化中断向量替身并按需注入时钟冲突。 */
+/** @brief 清空向量表，可提前开启 TBCLKSYNC 触发驱动启动冲突。 */
 void InitPieVectTable(void)
 {
     PieVectTable=(TestVector){0};
@@ -478,7 +478,7 @@ void InitPieVectTable(void)
     if (is_Clk_Conflict) SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC=1;
 }
 
-/** @brief 在指定接收阶段模拟 PWM 中断抢占 CAN 中断。 */
+/** @brief 在邮箱复制、队列写入或索引发布处插入 PWM 中断，记录抢占时可见的写序号。 */
 void IT_CAN_Preempt(unsigned Stage, unsigned Write)
 {
     if (Nested!=1 || Stage!=Break_At || !Interrupts || IER!=M_INT3 || !PieCtrlRegs.PIEIER3.bit.INTx1) return;
@@ -490,7 +490,7 @@ void IT_CAN_Preempt(unsigned Stage, unsigned Write)
     Interrupts=1;
 }
 
-/** @brief 模拟开中断时的首拍、启动超时或嵌套抢占。 */
+/** @brief 在开中断钩子内触发嵌套抢占，或按启动条件注入 ADC 尚未就绪的首拍。 */
 void IT_Interrupt_Enable(void)
 {
     Interrupts=1;
@@ -506,7 +506,7 @@ void IT_Interrupt_Enable(void)
     PieVectTable.EPWM1_INT();
 }
 
-/** @brief 检查启动配置、首拍和后台运行结果。 */
+/** @brief 从已安装向量驱动中断和后台，核对启动放行、抢占顺序、自举交接与跳闸撤权。 */
 int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, void (*Background)(void))
 {
     CHECK(!Watchdog && PLL==10 && Divider==2 && !IFR && *Idle==0);
@@ -700,7 +700,7 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
 }
 #endif
 
-/** @brief 按用例名执行F28335 寄存器替身、采集与启动中断集成测试。 */
+/** @brief 按场景名选择采集、旋变、CAN 或启动中断测试，未知名称返回 2。 */
 int Test_Case_Step(const char *Case_Name)
 {
 #if PE_INTEGRATION_TEST

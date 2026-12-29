@@ -23,7 +23,7 @@ Struct_Scalar Lim(float X, Struct_Range Range)
     return (Struct_Scalar){X, true, false};
 }
 
-/** @brief 先限目标，再按周期限制增量，最终值有效才写回历史。 */
+/** @brief 先限目标，再按双向速率限制单拍增量，区间收紧时将更新值拉回新边界。 */
 Struct_Scalar Ramp_Step(float Target, Struct_Range Range, float Rise, float Fall, float Period,
                         float *State)
 {

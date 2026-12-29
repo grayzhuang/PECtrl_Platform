@@ -8,9 +8,11 @@
 #define DRIVE_REPLAY_H
 #include "Drive_PC.h"
 
-/* 输入为六相 A、机械角 rad、总转矩 N·m（ISR 速度模式为 r/min）、使能、有效掩码、
- * 停机改阻值 Ω（零为无请求）、ABC 和 UVW 母线实测 V、母线有效掩码（0～3）。
- * 输出为六路逻辑占空比、普通 PWM 许可、四轴反馈 A、四轴积分 V、故障、版本、模式、活动电阻 Ω。 */
+/* 回放列采用 C 的零基下标。输入 0～5 为 ABCUVW 电流（A），6 为机械角（rad），
+ * 7 为整机转矩（N·m，ISR 速度模式为 r/min），8 为使能，9 为六相有效掩码，
+ * 10 为停机改阻值（Ω，零表示无请求），11、12 为 ABC、UVW 母线电压（V），13 为母线有效掩码。
+ * 输出 0～5 为六相占空比（工程量用逻辑请求，原码用比较值除以周期计数），6 为普通 PWM 软件许可，
+ * 7～10 为四轴反馈（A），11～14 为已提交积分（V），15～18 为故障、活动版本、模式和活动电阻（Ω）。 */
 enum { PE_REPLAY_INPUTS = 14, PE_REPLAY_OUTPUTS = 19 };
 
 /**
@@ -45,7 +47,8 @@ static inline bool Replay_Status_Valid(Enum_Status e_Status)
  * @retval true   已生成工程量帧。
  * @retval false  离散字段不合法或改阻请求未完成准备。
  *
- * @note 非零改阻请求仅在禁用时处理。准备失败可能已修改标定草稿，不得直接复用旧帧。
+ * @post 仅成功时写出 Frame。非零改阻请求要求禁用，准备失败可能已修改标定草稿。
+ * @note 申请成功仅表示候选就绪，实际采用与否由后续帧准入决定。
  */
 bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, Struct_Drive_In *Frame);
 

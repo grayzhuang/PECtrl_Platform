@@ -7,7 +7,7 @@
 #include "Motion_Fbk.h"
 #include <math.h>
 
-/** @brief 用相邻真实样本更新保护转速，用滑动窗口和两级滤波生成控制反馈。 */
+/** @brief 用相邻实测位置更新保护转速，同时以十拍角差驱动从零起步的两级控制滤波。 */
 bool Motion_Fbk_Step(Struct_Motion_State *State, const Struct_Drive_Param *Param, float Theta_Mech,
                      uint32_t Time, Struct_Motion *Out)
 {

@@ -9,7 +9,7 @@
 
 const float Test_Bus[2] = {48,48};
 
-/** @brief 按 100 μs 周期构造两桥 48 V 的测试帧。 */
+/** @brief 用事件号同时生成时标与命令序号，前 3 拍禁用，从事件 3 起保持使能。 */
 Struct_Drive_In Test_Frame(const Struct_Drive_RTE *RTE, uint32_t k)
 {
     Struct_Drive_In In = PC_Frame_Build(RTE,k,k*100U,Test_Bus,3);
@@ -17,7 +17,7 @@ Struct_Drive_In Test_Frame(const Struct_Drive_RTE *RTE, uint32_t k)
     return In;
 }
 
-/** @brief 根据测试帧构造执行窗口并调用一次正式调度。 */
+/** @brief 用入参副本配对装载号和时钟域，以六个可用通道执行整拍调度并透传返回值。 */
 Enum_Status Test_Step(Struct_Drive_RTE *RTE, Struct_Drive_In In, Struct_Drive_Out *Out)
 {
     const Struct_Window_State Window = PC_Window_Build(&In);
@@ -25,7 +25,7 @@ Enum_Status Test_Step(Struct_Drive_RTE *RTE, Struct_Drive_In In, Struct_Drive_Ou
 }
 
 /**
- * @brief 检查工程量入口启动至运行首拍的反馈资格与输出。
+ * @brief 逐拍确认事件 0～3 无调节、无有效请求，事件 3 进入运行并建立前拍反馈资格。
  *
  * 零初角工程量帧已给出自检和偏置许可。原码启动时刻由 pwm_raw_startup 核对。
  */

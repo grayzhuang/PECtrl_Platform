@@ -220,7 +220,12 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     Evt[PE_EVT_ADC_FIRST_REASON] = Target->ADC.First.Reason;
 }
 
-/** @brief 合并两种输入路径的出口复核，仅在诊断与事件缓冲区齐备时采集观测。 */
+/**
+ * @brief 用拍初入口计数匹配注入事件，完成出口跳闸复核后才导出控制结果和成对观测。
+ *
+ * 原码路径首拍预置半周期比较值。后续禁止输出时也可能留有比较值，
+ * 因此导出占空比和本拍普通 PWM 许可须分别读取。
+ */
 bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
                 const double Samples[PE_REPLAY_INPUTS], double Ctrl[PE_REPLAY_OUTPUTS],
                 float Diag[PE_DIAG_COUNT], uint32_t Evt[PE_EVT_COUNT])

@@ -27,15 +27,20 @@ static inline float Theta_Elec_At(float Time_Offs, Struct_Motion Motion)
 }
 
 /**
- * @brief 按本地或外部时序预测两桥采样与电压作用中心的电角。
+ * @brief 按本地共用时序或外部两组时标，预测采样与电压作用中心的电角。
  *
  * @param[in]   Param     已构建的整机参数组
  * @param[in]   Timing    位置、采样、装载与作用中心时标，μs
  * @param[in]   Motion    本拍电角、转速及速度就绪标志
  * @param[in]   is_Local  是否使用采集端构造的本地时序
- * @param[out]  Out       两桥采样角与作用中心角，rad
+ * @param[out]  Out       采样角和作用中心角，rad。本地仅写下标 0，外部分别写 ABC、UVW
  *
- * @return 时序和角度满足对应路径的预测约束时为 true。
+ * @retval true   所选路径的预测结果可用。
+ * @retval false  超出时窗或角度范围，禁止使用本次结果。
+ *
+ * @post 本地失败可能已写入下标 0。外部仅在两组均成功后整体写回。
+ * @note 本地两组共用 ABC 基准角，下游旋转时再减去 30° 得到 UVW 角。
+ *       外部路径已扣除绕组偏移，不能再次移相。
  */
 static bool Phs_Ang_Pred_Step(const Struct_Drive_Param *Param, const Struct_Timing *Timing,
                               Struct_Motion Motion, bool is_Local, Struct_Phs_Ang *Out)
@@ -190,7 +195,7 @@ static Struct_Range Trq_Range_Intersect(const Struct_Drive_Param *Param, const S
  * @param[in]      e_Path            本地采集、外部快照或独立单元的调用来源
  *
  * @retval true   已写入本拍给定。
- * @retval false  给定无效，独立路径失败前可能已推进斜坡。
+ * @retval false  本拍给定不可用。独立入口若在运动量检查处失败，已推进的转矩斜坡不回退。
  */
 static bool Cur_Cmd_Path_Step(const Struct_Drive_Param *Param, const Struct_Drive_In *In,
                               Struct_Motion Motion, Struct_Spd_State *State, Struct_Cur_Cmd *Out,
@@ -260,7 +265,7 @@ void Mtr_Ctrl_Rst(Struct_Mtr_Ctrl_State *State)
     *State = Stopped;
 }
 
-/** @brief 先处理撤权，再更新反馈资格和装载请求，最后决定是否接纳积分候选。 */
+/** @brief 先处理电流状态复位，再按调节或自举保持条件写请求，最后决定是否提交积分。 */
 void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,
                      Struct_Drive_Out *Out)
 {
@@ -373,7 +378,8 @@ static Enum_Gate Cur_Loop_Step(const Struct_Cur_Ctrl_State *State, const Struct_
  * @retval true   无须生成或已成功生成。
  * @retval false  本拍需要给定但生成失败。
  *
- * @post 仅 Cur_Cmd.is_Valid 表示本拍已发布给定。
+ * @post 跳过生成时不写给定。调用方须先使旧给定失效，以 Cur_Cmd.is_Valid 判断本拍结果。
+ * @note is_Cur_Cmd_Published 记录本轮运行中曾成功发布，用于首令等待超时判定。
  */
 static bool Cur_Cmd_Publish(Struct_Drive_State *State, const Struct_Drive_Param *Param,
                             const Struct_Drive_In *In, Enum_Gate e_Gate, Struct_Drive_Out *Out,

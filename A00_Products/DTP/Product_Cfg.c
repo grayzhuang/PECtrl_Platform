@@ -150,6 +150,7 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
     Param.Cfg = *Cfg;
     Param.Ver = Ver;
     Param.Wdg_Shift = Record->Wdg_Shift;
+    /* PWM 周期决定电流积分步长和转矩斜坡，速度任务再按分频换算积分增益与速度步长。 */
     Param.Ts = (float)Cfg->PWM_Period * 1e-6f;
     /* 与 acquire 的整数微秒对齐，奇数周期只截断半周期。 */
     const uint32_t Half = Cfg->PWM_Period/2U;

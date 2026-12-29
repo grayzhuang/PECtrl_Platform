@@ -16,6 +16,12 @@
 /**
  * @brief 由 Simulink C Caller 执行一次离散 PWM 事件。
  *
+ * Opt 的 C 下标从 0 开始，括号内为 MATLAB 序号。注入事件号按拍初入口计数从 0 起，-1 禁用。
+ * - 0、1（1、2）选择速度给定和板端时序，关闭时分别为转矩给定和工程帧时序。
+ * - 2、3（3、4）为出口跳闸事件号、原码路径开关。原码路径要求板端时序。
+ * - 4～7（5～8）为 ADC 缺帧、旋变超时、旋变故障、异常零点的注入事件号，仅原码路径使用。
+ * - 8～11（9～12）为手动零码开关、手动倍率开关、公共零码和无量纲倍率，仅在原码初始化时读取。
+ *
  * @param[in]   Samples  按回放端口顺序排列的 14 列输入
  * @param[in]   Mtr_ID   电机型号编号，主机支持 1 和 2
  * @param[in]   Opt      8 项 ISR 选项及 4 项 ADC 启动参数
@@ -27,7 +33,7 @@
  * @param[out]  is_OK    调用成功为 1，失败为 0
  *
  * @pre Pre 与 Next 使用独立缓冲区，快照只在相同构建的主机实例内传递。
- * @post 失败时清零 Ctrl、Diag 和 Evt，仍写出 Next。调用方应检查 is_OK。
+ * @post 失败时清零 Ctrl、Diag 和 Evt，仍写出 Next。该快照可能包含已推进的状态，须检查 is_OK。
  * @note 每次从 Pre 恢复实例，重复求值不推进拍初状态，每个离散事件只反馈一次 Next。
  */
 void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],

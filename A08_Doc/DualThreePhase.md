@@ -138,14 +138,14 @@ bool reg_ok = Cur_Ctrl_By_Ref_Step(&Mtr, &Gain, &Ref, &Fbk, Omega_Elec, &Integra
 
 ### 速度反馈和调节入口
 
-[Drive_Ctrl_Active_Step](../A02_ASW/Drive_Ctrl.c#L391) 先保存上次提交的 `Old_Spd`，再由 [Drive_Fbk_Diag_Step](../A02_ASW/Drive_Ctrl.c#L101) 调用 [Motion_Fbk_Step](../A02_ASW/Motion_Fbk.c#L11) 更新本拍角度和速度。失样后的历史清理由 `Drive_Ctrl.c` 负责。
+[Drive_Ctrl_Active_Step](../A02_ASW/Drive_Ctrl.c#L403) 先保存上次提交的 `Old_Spd`，再由 [Drive_Fbk_Diag_Step](../A02_ASW/Drive_Ctrl.c#L103) 调用 [Motion_Fbk_Step](../A02_ASW/Motion_Fbk.c#L11) 更新本拍角度和速度。失样后的历史清理由 `Drive_Ctrl.c` 负责。
 
-[Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中有两处调用文件内的 [Spd_Reg_Step](../A02_ASW/Mtr_Ctrl.c#L122)。整机每个合格速度拍只调节一次。
+[Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中有两处调用文件内的 [Spd_Reg_Step](../A02_ASW/Mtr_Ctrl.c#L127)。整机每个合格速度拍只调节一次。
 
 | 调用者 | 谁提供反馈、何时调用 | 对应用例 |
 |---|---|---|
-| [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L147) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
-| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L400) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
+| [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L152) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
+| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L406) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
 
 <a id="pwm-counts"></a>
 
@@ -194,7 +194,7 @@ PC 默认编译和回归不生成或检查快照。Simulink 的 `pe_sim_host` �
 
 使用 [RAM 标定接口](../A05_RTE/Drive_RTE.h) 时，先将 `Struct_Param_Calib` 清零，填写实例号、授权、递增请求号、活动基准版本以及本次操作的字段。
 
-1. 同一后台写者调用 [Param_Calib_Req](../A05_RTE/Param_Calib.c#L11) 冻结一个请求，返回 `PE_QUEUED` 后由 [Param_Calib_Idle_Step](../A05_RTE/Param_Calib.c#L41) 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 [Param_Calib_Step](../A05_RTE/Param_Calib.c#L106) 合并这两步。
+1. 同一后台写者调用 [Param_Calib_Req](../A05_RTE/Param_Calib.c#L11) 冻结一个请求，返回 `PE_QUEUED` 后由 [Param_Calib_Idle_Step](../A05_RTE/Param_Calib.c#L46) 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 [Param_Calib_Step](../A05_RTE/Param_Calib.c#L111) 合并这两步。
 2. `PE_EDIT` 编辑相电阻和四轴比例增益，`PE_DEFAULTS` 恢复默认，`PE_DISCARD` 放弃编辑。另发 `PE_APPLY` 才能在待机且确认禁止时采用。保存到 Flash 返回 `PE_UNSUPPORTED`。
 3. 速度运行时只接受独立的 `PE_SPEED_RATE`，单位为 (r/min)/s。新值必须为正且不超过现值，电阻与比例增益字段必须为零。仅在原速度任务到期拍采用，延续斜坡和积分，不重排分频。此操作共用候选区，会替代未提交的编辑。
 4. `PE_READY` 期间继续使用旧版，快环不等待。入队时校验授权、实例、请求号与基准版。后台核准编辑或速度斜率，合格的停机草稿仅重新绑定版本。ISR 在分频前由 [Param_Calib_Apply](../A05_RTE/Drive_RTE.c#L140) 复核本拍模式、命令、采样、已知故障和采用时机。拒绝时保留活动组，整组生效后才返回 `PE_APPLIED` 并记录 `Applied_Evt`。其后发生的跳闸仍撤权，保留已生效版本。

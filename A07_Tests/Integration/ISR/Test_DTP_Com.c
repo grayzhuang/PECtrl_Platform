@@ -455,7 +455,7 @@ static int Reset(void)
     return 0;
 }
 
-/** @brief 检查心跳重复、到期、断联和恢复时刻。 */
+/** @brief 以接收时标跨越心跳截止点，区分重复帧、当拍断联、后续心跳恢复和故障锁存。 */
 static int Heartbeat(void)
 {
     Fixture F;

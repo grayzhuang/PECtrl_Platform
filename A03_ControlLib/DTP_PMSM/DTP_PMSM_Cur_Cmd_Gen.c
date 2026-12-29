@@ -104,7 +104,12 @@ bool Cur_Cmd_Gen_Range_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur
     return true;
 }
 
-/** @brief 先生成受限基波，在副本上叠加谐波，逐桥核验后才替换基波。 */
+/**
+ * @brief 直给时优先保留受限直轴分量，转矩模式下用零直轴基波尝试差模注入。
+ *
+ * 所有谐波先累加到同一个候选。速度、角度、总转矩或任一绕组电流越界即回退到基波，
+ * 因而撤销注入和基波降额可以分别发生。
+ */
 void Cur_Cmd_Gen_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Cmd_Cfg *Cur_Cmd_Cfg,
                                Struct_Range Trq_Lim, const Struct_Bridge Bridge[2],
                                const Struct_Base_Lim *Base, float Omega_Elec, float Theta_Elec, float Trq,

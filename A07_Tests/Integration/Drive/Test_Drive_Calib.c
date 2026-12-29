@@ -100,7 +100,7 @@ static int Test_Param_Calib_Edges(void)
     return 0;
 }
 
-/** @brief 验证标定请求、候选构建和生效流程。 */
+/** @brief 对照草稿、候选与活动参数，核实版本末值和入口故障阻止发布时旧组仍可辨认。 */
 int Test_Param_Calib(void)
 {
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -188,7 +188,7 @@ int Test_Param_Calib(void)
     return 0;
 }
 
-/** @brief 检查候选版本的发布时间和参数一致性。 */
+/** @brief 跨拍保持排队请求，在采用事件同时核对活动版、派生版、参数许可和回执时标。 */
 int Test_Publication(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();
@@ -264,7 +264,7 @@ int Test_Publication(void)
     return 0;
 }
 
-/** @brief 检查运行中收紧速度斜率的条件与生效拍。 */
+/** @brief 在速度任务之间申请收紧斜率，区分准入前故障拒绝与采用后撤权保留新版。 */
 int Test_Rate_Update(void)
 {
     const Struct_Drive_Cfg Cfg = Product_Cfg_Default();

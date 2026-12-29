@@ -138,7 +138,7 @@ static int Test_Fbk_Edges(void)
     return 0;
 }
 
-/** @brief 核对新帧、重复帧和异常帧的准入结果。 */
+/** @brief 遍历六相有效掩码，区分相别与测量故障，再逐项破坏跳闸后的复位前提。 */
 int Test_Admission(void)
 {
     Struct_Drive_RTE RTE;
@@ -189,7 +189,7 @@ int Test_Admission(void)
 }
 
 /**
- * @brief 验证运行退出时调节状态清零与重启行为。
+ * @brief 从已有积分的运行态比较重复事件保持与带故障撤权，核对退出清零和重启初值。
  *
  * 从速度到期拍的真实提交值分叉，分别验证准入、调节后故障和出口跳闸。
  */

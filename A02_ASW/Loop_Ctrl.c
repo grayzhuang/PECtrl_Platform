@@ -8,7 +8,7 @@
 #include "Common/Regulator/PI_Reg.h"
 #include <math.h>
 
-/** @brief 先复制配置再清空实例，全部有效才置初始化标志。 */
+/** @brief 先暂存配置再清空实例，允许用原绑定配置重建，校验失败时不恢复旧实例。 */
 Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg)
 {
     if (!State) return PE_INVALID;

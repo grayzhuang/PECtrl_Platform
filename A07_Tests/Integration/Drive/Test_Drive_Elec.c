@@ -149,6 +149,7 @@ static int Test_Phs_Evidence(void)
  * @brief 核对积分候选在提交、保持和清零路径下的终值。
  *
  * 拍初、候选与清零值互异。四个桥掩码逐一判定提交或保持。
+ * 每次调用前已清空输出，只检查本次是否生成请求，旧请求的清理由上游负责。
  */
 static int Test_Commit_Paths(void)
 {
@@ -175,7 +176,7 @@ static int Test_Commit_Paths(void)
     return 0;
 }
 
-/** @brief 验证电气反馈、调节和调制结果。 */
+/** @brief 对比独立入口和整拍的给定与六相请求，再让单桥连续饱和以检查四轴积分保持。 */
 int Test_Elec(void)
 {
     CHECK(!Test_Commit_Paths());

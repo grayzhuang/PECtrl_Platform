@@ -9,7 +9,7 @@
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
-/** @brief 核对四轴调节电压、前馈与积分候选。 */
+/** @brief 分别对照四轴独立预期，区分 PI 裁剪、前馈叠加和末轴失败时整组候选的保留行为。 */
 int Test_Cur(void)
 {
     Struct_Axes Ff, Zero = {{0}}, Fbk = {{-1,2,1,-2}};

@@ -122,6 +122,9 @@ Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_
  *
  * @param[in,out]  Target  本实例的板级采集、通信与控制上下文
  * @param[in]      Raw     板级原码帧及采集状态
+ *
+ * @post 缺帧时清本拍样本号、原码区和有效掩码，直流电流值可能仍为旧值，须查有效位。
+ *       首次通道异常同时冻结质量和数据，后续采集只更新当前帧。
  */
 static void ADC_Frame_Convert(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
@@ -200,6 +203,9 @@ static int16_t RDC_Code_Delta(uint16_t A, uint16_t B)
  *
  * @retval 0            位置样本有效。
  * @retval PE_F_MOTION  旋变通信、设备故障或位置步进异常。
+ *
+ * @post 失败时本拍位置无效，更新最近失败证据并中断步进比较。下次合格位置重新建立基准。
+ *       成功时清连续失败次数，保留累计次数、锁存位和最近失败记录。
  */
 static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw)
 {
@@ -251,6 +257,9 @@ static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *
  *
  * @retval 0            本拍未报告校零故障，进度见校零状态。
  * @retval PE_F_CONFIG  校零失败。
+ *
+ * @post 集满 PE_ZERO_SAMPLES 个样本只置候选就绪。出口复核通过后才替换工作零点，下一拍使用。
+ * @see F28335_Target_Finish
  */
 static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
 {
@@ -308,6 +317,8 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
  * @param[in]      Simulation  主机注入命令，板级路径传 NULL
  *
  * @return 交给本拍调度的故障位掩码。
+ *
+ * @note 首次用 IRQ_Time 锚定名义时标，随后按 PWM 周期递推。通信时效和旋变错误记录仍用实际中断时标。
  */
 static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                                    uint32_t Evt, const Struct_Drive_Cmd *Simulation)

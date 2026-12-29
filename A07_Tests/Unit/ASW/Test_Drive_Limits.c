@@ -19,7 +19,7 @@ static const Struct_Drive_In Frame={
           .e_Src=PE_TORQUE,.Trq_Lim={-3,3}}
 };
 
-/** @brief 检查速度和转矩斜坡边界。 */
+/** @brief 分开构造单拍更新溢出和目标差值溢出，核对拒绝后旧斜坡与输出写点。 */
 static int Test_Ramp_Limits(void)
 {
     /* 1 s 周期只用于构造可表示的极大步长，不属于 F28335 的定时范围。 */

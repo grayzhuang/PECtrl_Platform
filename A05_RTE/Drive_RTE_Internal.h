@@ -47,6 +47,7 @@ Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
  *
  * @pre 初始化期间独占有效的 RTE 存储区，Top 非零。
  * @post 先置软件禁止，再绑定可用比较区间。失败时实例保持未初始化。
+ * @note 指定内部计数区间时再排除 0 和 Top 两端，任一桥无可用整数计数即失败。
  */
 Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, uint32_t Inst,
                                uint32_t Now, uint32_t Clk, uint16_t Top, bool is_Interior);

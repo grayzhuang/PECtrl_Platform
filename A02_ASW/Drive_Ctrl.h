@@ -11,26 +11,27 @@
 #include "Drive_IO.h"
 #include "Common/Diagnostic/Flt_Diag.h"
 
+/* 电角单位为 rad。独立预测按 ABC、UVW 排列，本地共用旋转时只读下标 0。 */
 typedef struct { float Theta_Sample[2], Theta_Center[2]; } Struct_Phs_Ang;
 typedef struct {
     uint16_t Owner;
     uint32_t Sequence;
-    bool is_Seen, is_Low_Enb, is_Low_Rst;
-    Struct_Drive_Cmd Drive_Cmd;
+    bool is_Seen, is_Low_Enb, is_Low_Rst; /* 同一命令所有者先出现低电平，后续新命令才可形成对应上升沿。 */
+    Struct_Drive_Cmd Drive_Cmd; /* 外部帧同序号重送时校对载荷，板端由采集路径识别新命令。 */
 } Struct_Drive_Cmd_Edge;
 typedef struct {
-    float Spd_Ramp, Integral, Trq_Cmd, Trq_Ramp;
-    uint32_t Evt, Time;
+    float Spd_Ramp, Integral, Trq_Cmd, Trq_Ramp; /* 速度斜坡为 r/min，PI 积分、保持转矩和转矩斜坡为 N·m。 */
+    uint32_t Evt, Time; /* 最近一次成功更新速度环的事件号与时间戳（μs），跨分频间隔保持。 */
     bool is_Valid, is_Limited;
 } Struct_Spd_State;
 typedef struct {
     Struct_Cur_Point Point;
     float Trq_Read; /* 转矩或速度模式下限幅与斜坡前的转矩请求，N·m */
-    uint32_t Inst, Evt, Origin, Ver;
+    uint32_t Inst, Evt, Origin, Ver; /* Evt 为给定发布拍。速度模式的 Origin 为转矩来源拍，其余模式等于 Evt。 */
     bool is_Valid;
 } Struct_Cur_Cmd;
 typedef struct {
-    Struct_Axes Integral;
+    Struct_Axes Integral; /* 共差模四轴已提交的积分电压，V。 */
     bool is_Fbk_Pre_Valid; /* 前拍已取得反馈资格，首个合格拍可尚未执行 PI */
 } Struct_Cur_Ctrl_State;
 /* 只含随运行结束整体归零的状态。速度斜坡在下一次获准的速度拍取反馈。 */
@@ -57,10 +58,12 @@ typedef struct {
 } Struct_Bus_Flt;
 
 typedef struct {
+    /* Entered_Time 为模式进入时刻（μs）。普通复位清锁存，保留首因及其事件号。 */
     uint32_t Inst, Entered_Time, Flt_Latched, First_Cause, First_Evt;
     bool is_Boot_Run_Pending; /* 自举转 Run 后仍可在正常首令等待时交付 50% */
     Enum_Drive_Mode e_Mode;
     Enum_Drive_Cmd_Src e_Src;
+    /* 异常相与过流相按 ABCUVW 排位，跳闸桥按 ABC、UVW 排位。 */
     uint16_t Owner, Bad_Phs_Mask, Over_Phs_Mask, Trip_Bridge_Mask;
     Struct_Drive_Cmd_Edge Drive_Cmd_Edge;
     Struct_Motion_State Motion;
@@ -74,11 +77,11 @@ typedef struct {
     bool is_ADC_Seen;
 } Struct_Drive_State;
 typedef struct {
-    Struct_Actuation Gate_Req;
+    Struct_Actuation Gate_Req; /* 本拍软件请求，须结合出口撤权与硬件禁止判断实际输出。 */
     Enum_Drive_Mode e_Mode;
     Struct_Cur_Cmd Cur_Cmd;
     Struct_Motion Motion;
-    Struct_Axes Cur_Fbk, Cur_Integral_Old;
+    Struct_Axes Cur_Fbk, Cur_Integral_Old; /* 本拍电流反馈（A）和计算前的积分电压（V）。 */
     Struct_Cur_Reg Cur_Reg;
     Struct_Mod PWM_Mod;
     float Spd_Fbk; /* 速度环实调时使用的拍初反馈，r/min */
@@ -230,7 +233,8 @@ void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, c
 /**
  * @brief 根据本拍执行条件提交电流环状态和 PWM 请求。
  *
- * 有故障或门极模式退出 PWM 时清除电流状态。执行调节后，任一桥跨度受限就保持四轴拍初积分。
+ * 故障或非 PWM 模式下只复位电流状态并返回，已有请求保持原值。
+ * 调节时任一桥跨度受限就保持四轴拍初积分，仅 PI 限幅仍提交调节器给出的候选。
  *
  * @param[in,out]  State         电流环积分与前拍反馈资格
  * @param[in]      In            提供本拍装载号和时钟域的输入快照
@@ -238,8 +242,9 @@ void Mtr_Ctrl_Step(Struct_Drive_State *State, const Struct_Drive_Param *Param, c
  * @param[in]      is_Boot_Hold  自举交接期间是否保持六相 50% 占空比
  * @param[in,out]  Out           本拍调节和调制候选，写回执行请求与限幅标志
  *
- * @pre 调节和调制候选来自同一控制拍，门极模式已确定。
- * @post 合格 PWM 拍保留反馈资格。未调节时积分归零，自举交接保持时请求六相 50% 占空比。
+ * @pre 调用方已清空本拍 Gate_Req。调节和调制候选来自同一控制拍，门极模式已确定。
+ * @post 无故障的 PWM 拍建立反馈资格。未调节时积分归零，自举保持时请求六相 50% 占空比。
+ *       未调节且无自举保持时不写请求。
  * @note 本函数只提交候选，不重复执行 PI 或调制。
  */
 void Cur_Ctrl_Commit(Struct_Cur_Ctrl_State *State, const Struct_Drive_In *In, Enum_Gate e_Gate, bool is_Boot_Hold,

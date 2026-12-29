@@ -8,7 +8,7 @@
 
 #include "Test_F28335_Drv_Internal.h"
 
-/** @brief 验证强制低、自举和运行模式的寄存器交接。 */
+/** @brief 在过零前后分别检查强制影子值、活动值和死区配置，确认撤权可取消待装载的解除请求。 */
 int Test_PWM(void)
 {
     Struct_F28335_Target Target;
@@ -215,7 +215,7 @@ int Test_PWM(void)
     return 0;
 }
 
-/** @brief 核对分桥跳闸锁存和整组输出禁止。 */
+/** @brief 逐相置 OST 再同时置 A、W 两相，核对相位图、桥别、软件禁止和硬件证据保留。 */
 int Test_Trips(void)
 {
     Struct_F28335_Target Target;

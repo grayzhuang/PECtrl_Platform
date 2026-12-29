@@ -55,9 +55,9 @@ void Drive_Flt_Latch(Struct_Drive_State *State, uint32_t Cause, uint32_t Evt, ui
 
 /* 供 RTE 准入或 Drive_Ctrl_Step 完成入口校验后使用。准入后到交付结束禁止改写本拍快照及活动参数。 */
 typedef enum {
-    PE_PATH_ACTIVE,   /* 本地原码生成的整拍，组和采集来源均已知 */
-    PE_PATH_FRAME,    /* 外部快照，含 RTE 整拍 */
-    PE_PATH_UNIT      /* 独立电机或给定单元 */
+    PE_PATH_ACTIVE,   /* 本地原码，复用采集端构建的身份和时标，仍检查版本及样本历史 */
+    PE_PATH_FRAME,    /* RTE 准入外部快照，应用层仍核对命令时效和两桥独立时标 */
+    PE_PATH_UNIT      /* 独立入口在本层完成所需配对或校验，不能假定经过 RTE */
 } Enum_Mtr_Path;
 
 /**

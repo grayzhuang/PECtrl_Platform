@@ -117,7 +117,7 @@ static int Test_Mtr_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
     return 0;
 }
 
-/** @brief 检查实时限矩变化对整机给定的影响。 */
+/** @brief 从同一启动快照分支，对照限矩收紧、错误载荷退运和斜坡已更新后给定失败的状态。 */
 int Test_Dynamic_Lim(void)
 {
     Struct_Drive_RTE RTE;

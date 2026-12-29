@@ -37,7 +37,12 @@ static bool Spd_Rate_Only(const Struct_Param_Calib *Param_Calib)
     return true;
 }
 
-/** @brief 在未占用的参数区处理请求，最后写入回执，排队期间 ISR 继续读取旧版。 */
+/**
+ * @brief 在后台写完候选再发布回执，构建期间 ISR 继续读取旧版。
+ *
+ * 速度斜率按速度任务周期换算为单次增量。发布 PE_READY 后仍须通过帧准入复核，
+ * 仅在速度任务到期时切换，不补算前面的控制拍。
+ */
 Enum_Param_Calib_Status Param_Calib_Idle_Step(Struct_Drive_RTE *RTE)
 {
     Struct_Param_Calib_State *Param_Calib_State = &RTE->Param_Calib;

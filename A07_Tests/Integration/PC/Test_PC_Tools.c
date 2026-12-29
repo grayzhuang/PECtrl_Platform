@@ -33,7 +33,7 @@ int Test_Export_Mtr_Main(int argc, char **argv);
  */
 int Test_Loop_Demo_Main(int argc, char **argv);
 
-/** @brief 按用例名执行PC 演示和电机参数导出入口的进程内测试。 */
+/** @brief 调用测试构建中重命名的两个程序入口，核对未知型号退出码、演示自检和标准输出状态。 */
 int Test_Case_Step(const char *Case_Name)
 {
     if (strcmp(Case_Name, "unknown_motor") == 0) {

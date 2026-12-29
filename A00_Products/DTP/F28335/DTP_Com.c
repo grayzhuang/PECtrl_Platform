@@ -40,7 +40,8 @@ void DTP_Com_Rx_Step(Struct_DTP_Com *Com)
 /**
  * @brief 按接收时间更新心跳记录和断联计数。
  *
- * 仅在相邻接收事件间比较时刻，差值按 32 位无符号 μs 回绕。
+ * 校零完成且已见心跳后才判超时。校零前已收到的心跳从校零完成时起算，
+ * 此后按接收时标判断，接收与当前中断的时差按 32 位无符号 μs 回绕。
  * 截止前已接收且可见的变化优先。恰在截止到达时，本拍先报告断联。
  *
  * @param[in,out]  Com     当前实例的命令、心跳与反馈交接状态
@@ -76,7 +77,7 @@ static bool DTP_Heartbeat_Step(Struct_DTP_Com *Com, bool is_New)
     return is_Expired || Com->is_Lost;
 }
 
-/** @brief 在选源变化时清除旧命令，按本地字段或接收时间决定本拍更新。 */
+/** @brief 先按接收时刻更新心跳，再取本地字段或切换后收到的 CAN 命令，换源时清空旧命令。 */
 void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovrd, Struct_Drive_In *In,
                   const Struct_F28335_Raw *Raw, const Struct_Drive_Cfg *Cfg)
 {
@@ -140,7 +141,12 @@ void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovr
     Cmd->Target = Request.Target;
 }
 
-/** @brief 在分频到期时冻结同拍信号，状态组丢失时仍推进发送心跳。 */
+/**
+ * @brief 分别冻结状态组与示波组，待发组尚未被取走时保留旧样本。
+ *
+ * 每 10 拍检查一次示波资格，每 100 拍先推进状态心跳。两组独立占用缓冲区，
+ * 后台同一次打包的状态和示波数据可能来自不同控制拍。
+ */
 void DTP_Com_Publish(Struct_DTP_Com *Com, const Struct_Drive_In *In, const Struct_Drive_Out *Out,
                      const Struct_Drive_State *State, uint16_t Pos)
 {

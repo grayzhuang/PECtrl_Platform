@@ -24,14 +24,14 @@ enum {
 typedef struct {
     /* 电压单位 V，通道依次为 A、B、C、U、V、W、Idc1、Idc2。 */
     float Offs[8], Sum_Delta[8], Low[8], High[8], Cand[8];
-    uint16_t Cnt, Anchor, Bad_Ch_Mask, Reason;
-    bool is_Pending, is_Ready;
+    uint16_t Cnt, Anchor, Bad_Ch_Mask, Reason; /* 样本数、起始机械位置码、异常通道位图及 PE_ZERO_* 原因组合。 */
+    bool is_Pending, is_Ready; /* 待出口复核的候选与已提交的工作零点分别标记。 */
 } Struct_ADC_Zero;
 
 typedef struct {
     Struct_ADC_Setup Active;
     Struct_ADC_Data Frame; /* 与 In.ADC 同帧，只读至下次采集 */
-    Struct_ADC_Quality First;
+    Struct_ADC_Quality First; /* 与 First_Data 一并冻结首次 ADC 异常，is_Recorded 为真后有效。 */
     Struct_ADC_Data First_Data;
     bool is_Recorded;
 } Struct_Target_ADC;
@@ -43,10 +43,12 @@ enum {
     PE_RDC_JUMP = 0x1000
 };
 typedef struct {
+    /* 当前原因、累计原因、最近合格码和最近失败的原始字与原因。 */
     uint16_t Flt, Latched, Last_Good, Bad_Word, Bad_Reason;
-    int16_t Delta, Bad_Delta;
+    int16_t Delta, Bad_Delta; /* 当前及最近失败的有向机械码差。 */
+    /* 最近失败事件和中断时刻（μs）、累计与连续失败数、各设备故障位计数。 */
     uint32_t Bad_Evt, Bad_Time, Failed, Consecutive, Device_Cnt[8];
-    bool is_History;
+    bool is_History; /* 可用 Last_Good 检查下一次步进，异常后清除。 */
 } Struct_RDC_Diag;
 
 typedef struct {
@@ -55,7 +57,7 @@ typedef struct {
     Struct_Drive_In In;
     Struct_DTP_Com Com;
     volatile Struct_Drive_Cmd_Ovrd Drive_Cmd_Ovrd;
-    uint32_t Nominal_Time, Samples;
+    uint32_t Nominal_Time, Samples; /* 名义控制时刻（μs）和实际取到 ADC 帧的次数。 */
     uint32_t ADC_Misses, SPI_Err;
     Struct_ADC_Zero Zero;
     Struct_Target_ADC ADC;
@@ -63,11 +65,11 @@ typedef struct {
     Struct_RDC_Diag RDC;
     uint16_t Trip_Phs_Mask;
     float Dc_Cur[2];            /* A，仅供观测 */
-    uint16_t Dc_Cur_Valid_Mask;
-    uint16_t TBPRD;
+    uint16_t Dc_Cur_Valid_Mask; /* 低两位对应两路直流电流，未置位时忽略对应观测值。 */
+    uint16_t TBPRD; /* 上下计数载波的半周期计数上限。 */
     volatile bool is_Busy;
     volatile Enum_Status e_Status;
-    volatile uint32_t Entries, Completed, Reentries;
+    volatile uint32_t Entries, Completed, Reentries; /* 入口总数（含重入）、返回 PE_OK 的次数和重入拒绝次数。 */
 } Struct_F28335_Target;
 
 /**
@@ -81,6 +83,7 @@ typedef struct {
  *
  * @pre 初始化时独占实例，运行时由同一个不可重入的 PWM 事件源调度。
  * @post 成功后软件禁止 PWM，等待首帧。载波寄存器由驱动层另行初始化。
+ *       失败时已写入的实例不可继续调度，须重新初始化。
  */
 Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_Cfg *Cfg);
 
@@ -119,6 +122,7 @@ Enum_Status F28335_ADC_Cfg_Apply(Struct_F28335_Target *Target, const Struct_ADC_
  *
  * @pre Now 从开放触发前的零点起计。快照在调用期间保持只读。
  * @note 调度器分配事件号，快照提供独立采样号。Frame 为 NULL 时按缺帧路径处理。
+ *       重入会消耗事件号并增加 Reentries，外层快照和执行状态保持不变。
  */
 Enum_Status F28335_Target_PWM_Step(Struct_F28335_Target *Target, uint32_t Now, const Struct_Drive_In *Frame);
 

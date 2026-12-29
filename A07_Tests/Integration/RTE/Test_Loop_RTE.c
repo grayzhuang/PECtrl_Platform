@@ -10,7 +10,7 @@
 #include "PC_BSP.h"
 #include "Loop_RTE.h"
 
-/** @brief 验证单回路运行、停机与故障复位。 */
+/** @brief 从非零积分触发故障，核对输出清零、保持锁存以及禁用复位后的重新启动。 */
 static int Test_Lifecycle(void)
 {
     Struct_Board Board = {0};
@@ -53,7 +53,7 @@ static int Test_Lifecycle(void)
     return 0;
 }
 
-/** @brief 核对两路单回路实例交错调度时的状态隔离。 */
+/** @brief 给两路施加相反方向的误差，再使一路故障，核对另一通道继续按自身积分输出。 */
 static int Test_Two_Ch(void)
 {
     Struct_Board Board_A = {0}, Board_B = {0};

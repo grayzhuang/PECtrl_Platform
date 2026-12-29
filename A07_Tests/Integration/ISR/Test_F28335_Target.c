@@ -151,7 +151,7 @@ static int Test_Wait_And_Trip(void)
     return 0;
 }
 
-/** @brief 验证 PWM 事件派发和实例重入处理。 */
+/** @brief 预置外层事件和有效请求，核对重入只增加入口与重入计数，再检查新事件的样本连续性。 */
 static int Test_Dispatch(void)
 {
     Struct_F28335_Target Target;

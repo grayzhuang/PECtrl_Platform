@@ -22,7 +22,7 @@
 typedef struct {
     float Dc_Bus_Under_Volt, Dc_Bus_Over_Volt; /* V，动作包含等号 */
     uint32_t On_Time, Off_Time; /* 动作及恢复确认时长，µs */
-    bool is_F16_Masked;
+    bool is_F16_Masked; /* 屏蔽板端 CAN 断联触发的 F16 故障，心跳跟踪与断联记录仍运行。 */
 } Struct_Common_Flt_Cfg;
 
 typedef struct {
@@ -32,23 +32,23 @@ typedef struct {
 typedef struct {
     Enum_Mtr_ID e_Mtr;
     uint32_t PWM_Period, Timeout, Pred_Time, Skew_Time, Cmd_Time; /* μs，Cmd_Time 也限定速度环输出的保持时间 */
-    uint16_t Spd_Div, Spd_Phase;
+    uint16_t Spd_Div, Spd_Phase; /* 速度环分频拍数与触发相位，相位从 0 起且小于分频拍数。 */
     float Theta_Elec_Offs, Theta_Mech_Step_Max, Spd_Prot_Fil_Tau; /* 电角零偏 rad、机械步进上限 rad、超速检测滤波 s */
     float Spd_Kp, Spd_Ki, Spd_Rate, Spd_Max; /* N·m/(r/min)、每秒积分、(r/min)/s、r/min */
     float Trq_Rate; /* N·m/s，0 表示本产品未选斜坡 */
     float Release, Sustained, Instant; /* 相电流保护，A */
-    uint32_t On_Time, Off_Time;
+    uint32_t On_Time, Off_Time; /* 持续过流动作与恢复确认时间，μs。母线计时见 Common_Flt。 */
     Struct_Common_Flt_Cfg Common_Flt;
     Struct_Mod_Cfg Mod;
     bool is_Bootstrap;
     bool is_CAN_Rst_Authorized; /* 仅软件复位，默认不授权 */
     uint32_t Charge_Time; /* 自举入态到 Run 的时长，μs */
-    Struct_Bridge Bridge[2];
+    Struct_Bridge Bridge[2]; /* 依次为 ABC、UVW 两桥的电流和占空比约束。 */
     Struct_Cur_Cmd_Cfg Cur_Cmd_Cfg;
     Struct_Axes Kp, Ki; /* V/A、V/(A·s) */
-    float Cur_PI_Volt_Max;
+    float Cur_PI_Volt_Max; /* 四轴 PI 各自对称限幅的幅值，V，前馈叠加与桥侧调制另行处理。 */
     bool is_Decouple;
-    uint32_t Startup_Timeout; /* PE_INIT、PE_ADC_CALIB 各自的期限，零沿用 Timeout */
+    uint32_t Startup_Timeout; /* 初始化与校零各自的期限，μs。零时通用入口沿用 Timeout，板端初始化另设启动期限。 */
 } Struct_Drive_Cfg;
 
 typedef struct {

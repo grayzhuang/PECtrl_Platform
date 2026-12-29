@@ -35,7 +35,7 @@ static int Test_ADC_Zero_Begin(Struct_F28335_Target *Target, Struct_F28335_Raw *
     return 0;
 }
 
-/** @brief 检查完整校零过程及候选零点的生效时刻。 */
+/** @brief 分别检查第 1000 个样本形成候选、出口提交零点和下一拍首次使用零点。 */
 int Test_ADC_Zero(void)
 {
     Struct_F28335_Target Target;
@@ -77,7 +77,7 @@ int Test_ADC_Zero(void)
     return 0;
 }
 
-/** @brief 验证异常采样下的校零失败及原因记录。 */
+/** @brief 逐项破坏采样和静止条件，并在末拍出口注入跳闸，核对失败原因和未提交的零点。 */
 int Test_ADC_Zero_Fail(void)
 {
     Struct_F28335_Target Start, Target;
@@ -164,7 +164,7 @@ int Test_ADC_Zero_Fail(void)
 }
 
 /**
- * @brief 检查自动和手动零码、增益来源的组合。
+ * @brief 用彼此可辨的地码、信号码和手动参数逐组核对零码来源、倍率和换算结果。
  *
  * 固定信号码 2064、实测地线 16。第三组专门区分乘单精度倒数与直接除法。
  */
@@ -250,7 +250,7 @@ static int Test_Standby_ADC(Struct_F28335_Target *Target, Struct_F28335_Raw *Raw
     return 0;
 }
 
-/** @brief 验证停机切换 ADC 配置的前提和版本处理。 */
+/** @brief 从已校零待机态改变重配前提，核对拒绝时保留旧版、成功后重新等待校零。 */
 int Test_ADC_Switch(void)
 {
     Struct_F28335_Target Target;
@@ -354,7 +354,7 @@ int Test_ADC_Switch(void)
     return 0;
 }
 
-/** @brief 核对 ADC 质量掩码和首个异常帧证据。 */
+/** @brief 对照缺帧和单通道异常，检查本拍有效掩码变化及首次异常原码是否仍冻结。 */
 int Test_ADC_Evidence(void)
 {
     const float Values[]={nextafterf(0.6f,0),0.6f,nextafterf(0.6f,1),
@@ -413,7 +413,7 @@ int Test_ADC_Evidence(void)
     return 0;
 }
 
-/** @brief 核对同拍多路 ADC 异常的独立记录。 */
+/** @brief 同拍注入多路异常，再分步恢复数值和窗口证据，核对相别、恢复资格与重复样本拒绝。 */
 int Test_ADC_Concurrent(void)
 {
     Struct_F28335_Target Start;

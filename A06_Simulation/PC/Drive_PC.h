@@ -21,6 +21,9 @@
  * @param[in]  Dc_Bus_Volt_Valid_Mask  两桥电压有效位，低位对应 ABC
  *
  * @return 供调用者继续填入测量值和命令的工程量帧。
+ *
+ * @note 默认禁用，预填 1.2 N·m 转矩目标，六相有效且位置、自检与零偏均就绪。
+ *        调用者应按场景覆盖测量值、有效位和命令。板端原码启动条件另由采集路径建立。
  */
 Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32_t Now,
                                const float Dc_Bus_Volt_Meas[2], uint16_t Dc_Bus_Volt_Valid_Mask);

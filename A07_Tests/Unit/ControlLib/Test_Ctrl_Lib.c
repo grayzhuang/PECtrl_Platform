@@ -17,7 +17,7 @@
 const Struct_Bridge Standard = {3,{0.1f,0.9f}};
 const Struct_Mtr Nominal_Mtr = {0.1f,0.05f,{{0.002f,0.003f,0.001f,0.0015f}},4};
 
-/** @brief 验证故障阈值、确认时限与锁存逻辑。 */
+/** @brief 在阈值端点和计时回绕处切换新样本、保持与间断，逐拍核对确认和恢复资格。 */
 static int Test_Diag(void)
 {
     CHECK(Flt_High(380,380,300).is_Trip && Flt_High(300,380,300).is_Healthy);
@@ -107,7 +107,7 @@ static int Test_Diag(void)
     return 0;
 }
 
-/** @brief 检查限幅、斜坡、滤波与角度回绕。 */
+/** @brief 对照双精度参考及边界输入，检查斜坡、低通与角度规约的结果及有效性。 */
 static int Test_Signal(void)
 {
     /* 用双精度公式独立求值，最后一次舍入到单精度。 */

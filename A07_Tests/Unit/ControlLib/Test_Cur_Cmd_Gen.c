@@ -205,7 +205,7 @@ static int Test_Cmd_Limits(void)
     return 0;
 }
 
-/** @brief 核对转矩换算、直给电流和谐波分配。 */
+/** @brief 用已知转矩系数核对正反给定，分别检查基波降额、有效差模注入和撤销注入后的回退值。 */
 int Test_Allocation(void)
 {
     Struct_Mtr Mtr = Nominal_Mtr;

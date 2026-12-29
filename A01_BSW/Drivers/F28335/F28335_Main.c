@@ -21,7 +21,7 @@
 static Struct_F28335_Target Target;
 static Struct_F28335_Raw Raw;
 static volatile uint32_t Idle_Cnt;
-enum { PWM_START_WAIT_US = 200U };
+enum { PWM_START_WAIT_US = 200U }; /* 从启动同步计数前开始计时，首拍关断确认与引脚切换共用期限，μs。 */
 
 /**
  * @brief 在 ePWM1 过零事件中完成采集、控制、输出和出口复核。
@@ -72,7 +72,12 @@ __interrupt void eCAN0_ISR(void)
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP9;
 }
 
-/** @brief 配置外设时钟和提供微秒时基的 CPU Timer 2。 */
+/**
+ * @brief 建立系统时钟，保持 ePWM 时基停止并配置 1 MHz 的 CPU Timer 2。
+ *
+ * @pre 启动阶段全局中断关闭，尚未开放 PWM 引脚。
+ * @post Timer 2 已装载但未启动，驱动初始化成功后才开始计时。
+ */
 static void Clk_Init(void)
 {
     DisableDog();
@@ -91,7 +96,12 @@ static void Clk_Init(void)
     CpuTimer2Regs.TCR.bit.TRB = 1;
 }
 
-/** @brief 连接 PWM 和 CAN 中断向量并开放相应中断组。 */
+/**
+ * @brief 绑定 PWM 与 CAN 中断向量并开放对应 PIE 和 CPU 中断组。
+ *
+ * @pre 已完成 PIE、采集和 CAN 初始化，全局中断仍关闭。
+ * @note 由启动入口随后开放 TBCLKSYNC 和全局中断，等待首次 PWM 事件。
+ */
 static void ePWM_IRQ_Init(void)
 {
     EALLOW;
@@ -130,6 +140,9 @@ static void Background_Step(void)
 
 /**
  * @brief 初始化板级资源，确认首拍关断条件后切换引脚并进入后台循环。
+ *
+ * 在 200 μs 内观察到入口计数变化后，关中断复核软件禁止、关断请求和片内强制双低。
+ * 复核时仍在期限内才切换 GPIO 复用，此时尚未授权功率输出。
  *
  * @return 板端常驻运行，寄存器替身构建返回启动验证结果。
  *

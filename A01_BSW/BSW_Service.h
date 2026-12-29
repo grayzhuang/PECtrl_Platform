@@ -20,16 +20,16 @@ typedef struct {
 } Struct_ADC_Cfg;
 typedef struct {
     Struct_ADC_Cfg Cfg;
-    float Manual_Scale;
-    uint32_t Ver;
+    float Manual_Scale; /* 手动倍率对应的换算系数，V/码，仅手动增益路径使用。 */
+    uint32_t Ver; /* 非零工作组版本，独立于控制参数版本。 */
 } Struct_ADC_Setup;
 typedef struct {
     uint16_t Pin[10]; /* 电流八路、母线电压两路。地线、参考固定为结果 10、11 */
     Struct_Range Action, Recovery; /* V，动作有效区 (Low,High]，恢复区 [Low,High] */
 } Struct_ADC_Board;
 typedef struct {
-    uint16_t Raw[12]; /* 原始 ADCRESULT 顺序 */
-    float Volt[10], Zero_Code, Gain, Scale; /* 未裁剪电压，公共系数单位 V/码 */
+    uint16_t Raw[12]; /* ADCRESULT 顺序，0～9 经 Pin 映射，10 为地，11 为参考。 */
+    float Volt[10], Zero_Code, Gain, Scale; /* 八路电流和两路母线的引脚电压（V）、零码、无量纲倍率、V/码。 */
     uint16_t Manual_Mask; /* 位 0 手动零码，位 1 手动倍率 */
 } Struct_ADC_Data;
 
@@ -77,15 +77,16 @@ bool ADC_Cur_Window_Step(const Struct_ADC_Board *Board, float Volt, uint16_t Bit
  *
  * @pre 通道映射和工作组已经核准。调用方清空质量对象并写入本帧身份。
  * @post 参考异常时整组换算失败，即使采用手动参数也不沿用上拍系数。
+ *       地码不低于参考码或参考达到满码时，十路电压和公共系数清零，原码与满码证据保留。
  */
 uint16_t ADC_Decode(const Struct_ADC_Board *Board, const Struct_ADC_Setup *Setup, Struct_ADC_Data *Frame,
                     Struct_ADC_Quality *ADC_Quality);
 /* 计数闭区间由最终周期与两桥 Duty 硬限确定。启动后只读，修改依赖须重新初始化。 */
 typedef struct {
-    uint16_t Low[2], High[2];
+    uint16_t Low[2], High[2]; /* ABC、UVW 各自的最小和最大可用比较计数。 */
 } Struct_PWM_Lim;
 typedef struct {
-    uint16_t Top, Cmp[6];
+    uint16_t Top, Cmp[6]; /* 载波计数上限与 ABCUVW 比较值。软件禁止时可能保留上拍计数。 */
     bool is_Inhibit_Cmd; /* 普通 PWM 禁止命令，独立于片内强制和跳闸状态 */
     Struct_PWM_Lim Lim;
 } Struct_PWM;

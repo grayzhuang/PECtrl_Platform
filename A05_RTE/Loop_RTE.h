@@ -18,6 +18,7 @@
  * @param[in]      Cfg    单回路离散 PI 增益和输出边界
  *
  * @pre 调用方按配置所用的采样周期调度，保证板级、回路和配置对象在调用期间有效。
+ * @post 本拍输入按值读取一次，控制结果在返回前交给 BSP_Write。禁用或故障拍仍提交零命令。
  */
 void Loop_RTE_Step(Struct_Board *Board, Struct_Loop_State *Loop, const Struct_Loop_Cfg *Cfg);
 

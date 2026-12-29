@@ -3,7 +3,7 @@
  * @file DSP28x_Project.h
  * @brief F28335 主机测试用的外设寄存器与中断替身。
  *
- * @note 无参 int 检查函数以 0 表示通过，非零表示失败。
+ * @note 仅模拟用例显式驱动的寄存器变化。启动验证返回 0 表示断言通过，非零表示失败。
  */
 
 /* 仅供 PC 驱动分支测试。字段独立存放，不模拟寄存器别名、写一清零或硬件时序。 */
@@ -131,7 +131,7 @@ void IT_Interrupt_Enable(void);
 /**
  * @brief 在指定接收阶段模拟 PWM 中断抢占 CAN 中断。
  *
- * @param[in]  Stage  接收流程中设置的抢占位置
+ * @param[in]  Stage  1 为读取邮箱后，2 为写完槽后，3 为发布写序号后
  * @param[in]  Write  抢占点处的队列写入位置
  */
 void IT_CAN_Preempt(unsigned Stage, unsigned Write);
@@ -142,7 +142,11 @@ void ePWM_ISR(void);
 /** @brief 在允许 PWM 中断抢占前记录到达时刻，再读取 CAN 命令邮箱。 */
 void eCAN0_ISR(void);
 
-/** @brief 通过重命名的板端主函数启动寄存器替身测试。 */
+/**
+ * @brief 通过重命名的板端主函数启动寄存器替身测试。
+ *
+ * @return 符合本场景预期的启动结果时返回 0，否则返回非零值。
+ */
 int IT_Board_Start(void);
 
 /**

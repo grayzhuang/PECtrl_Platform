@@ -196,7 +196,9 @@ static const Struct_Drive_Out Empty_Out = {0};
  * @retval PE_REJECTED   首帧故障或执行窗口不合格。
  *
  * @pre 输入帧和执行窗口在本次同步调用期间保持有效。
- * @post 仅准入成功才提交事件号、样本号和速度分频。重复事件不重算，但仍处理入口故障。
+ * @post 仅 PE_OK 写入 Stamp 并推进事件号、样本号和速度分频。
+ * @note 重复事件先清本次输出，再检查入口故障。无故障时直接返回，
+ *       有故障时先拒绝就绪候选并撤权。新事件在检查执行窗口前先置软件禁止。
  */
 static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                                         const Struct_Window_State *Window, Struct_Drive_Out *Out,

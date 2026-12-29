@@ -6,7 +6,7 @@
 
 #include "Drive_PC.h"
 
-/** @brief 由事件号推导装载号，按产品周期设置采样、装载和作用中心时刻。 */
+/** @brief 位置与两桥采样同刻，以半周期后为装载点、一周期后为作用中心，装载号取下一事件号。 */
 Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32_t Now,
                                const float Dc_Bus_Volt_Meas[2], uint16_t Dc_Bus_Volt_Valid_Mask)
 {

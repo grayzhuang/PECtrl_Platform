@@ -10,7 +10,7 @@
 #include "Drive_Ctrl.h"
 #include "Drivers/F28335/F28335_Drv.h"
 
-#define PE_HEARTBEAT_US 200000UL
+#define PE_HEARTBEAT_US 200000UL /* 上位机心跳变化的截止间隔，μs。 */
 
 typedef struct {
     float Target; /* 整机 N·m 或机械 r/min */
@@ -30,46 +30,49 @@ typedef struct {
 
 typedef struct {
     Struct_DTP_Request Request;
-    uint32_t Rx_us;
+    uint32_t Rx_us; /* 接收中断时间戳，μs，后台排队不延长有效期。 */
     uint16_t Heartbeat;
-    bool is_Scope, is_Ready;
+    bool is_Scope, is_Ready; /* 示波请求开关。后台最后置就绪，PWM 取用或丢弃后释放。 */
 } Struct_CAN_Cmd;
 
 typedef struct {
     uint32_t Flt;
-    uint16_t Trip, Bus, Bad, Over;
+    uint16_t Trip, Bus, Bad, Over; /* 跳闸桥、母线来源、异常相和过流相，对应故障字的不同位段。 */
 } Struct_DTP_Flt;
 typedef struct {
     Struct_DTP_Flt Fault;
-    float Bus[2], Theta_Mech, Spd;
+    float Bus[2], Theta_Mech, Spd; /* ABC、UVW 母线电压（V）、机械角（rad）与控制转速（r/min）。 */
     Struct_Phs Cur;
     uint16_t Bus_Valid, Heartbeat, Mode;
-    bool is_Motor, is_Ready;
+    bool is_Motor, is_Ready; /* is_Motor 为真时才可读电流、位置和转速。 */
 } Struct_DTP_Status;
 typedef struct {
-    Struct_Axes Fbk, Cmd;
+    Struct_Axes Fbk, Cmd; /* 共差模四轴反馈和给定，A。无有效给定时 Cmd 填零。 */
+    /* ABC 相电流（A）、电角（rad）、电角速度（rad/s）、速度给定和反馈（r/min）。 */
     float Cur[3], Theta_Elec, Omega_Elec, Spd_Cmd, Spd;
     uint16_t Pos, Mode;
     bool is_Ready;
 } Struct_DTP_Scope;
 typedef struct {
     Struct_CAN_Data Data[PE_CAN_COUNT];
-    uint16_t Pending, Epoch;
-    uint32_t Saturated;
+    uint16_t Pending, Epoch; /* 待提交邮箱的报文位图与打包代次，代次改变后旧组作废。 */
+    uint32_t Saturated; /* 定点编码发生饱和的累计字段数。 */
 } Struct_DTP_Tx;
 typedef struct {
     /* 单写单读。三个方向均先写完整内容，最后写 16 位索引或就绪位。 */
-    volatile Struct_CAN_FIFO Rx;
-    volatile Struct_CAN_Cmd Cmd;
+    volatile Struct_CAN_FIFO Rx; /* CAN 接收中断入队，后台逐帧解码。 */
+    volatile Struct_CAN_Cmd Cmd; /* 后台发布单个候选，PWM 中断拍首消费。 */
+    /* 两组由 PWM 出口独立发布，后台完成对应组的打包或丢弃后清就绪位。 */
     volatile Struct_DTP_Status Status;
     volatile Struct_DTP_Scope Scope;
-    volatile uint16_t Tx_Epoch;
+    volatile uint16_t Tx_Epoch; /* 每次进入总线离线状态时递增。 */
     volatile bool is_Bus_Off, is_Scope;
     Struct_DTP_Tx Tx; /* 仅后台 */
+    /* 拒收帧、重复心跳、丢弃反馈组、进入离线及断联次数。 */
     uint32_t Rejected, Duplicate, Tx_Dropped, Bus_Off_Cnt, Lost_Cnt;
-    uint32_t Now, Calib_us, Last_us, Lost_us, Select_us;
+    uint32_t Now, Calib_us, Last_us, Lost_us, Select_us; /* 中断当前、校零完成、心跳基准、断联和切源时刻，μs。 */
     volatile uint16_t Last_HB;
-    uint16_t DSP_HB, Ticks;
+    uint16_t DSP_HB, Ticks; /* 状态报文的 8 位循环心跳与控制拍分频计数。 */
     volatile bool is_Seen;
     bool is_Calibrated, is_Lost, is_Switched;
 } Struct_DTP_Com;
@@ -100,7 +103,7 @@ void DTP_Com_Take(Struct_DTP_Com *Com, const volatile Struct_Drive_Cmd_Ovrd *Ovr
                   const Struct_F28335_Raw *Raw, const Struct_Drive_Cfg *Cfg);
 
 /**
- * @brief 从 PWM 中断出口发布同拍的状态和示波快照。
+ * @brief 从 PWM 中断出口按各组分频和缓冲区状态发布状态或示波快照。
  *
  * @param[in,out]  Com    当前实例的命令、心跳与反馈交接状态
  * @param[in]      In     本拍整机输入快照

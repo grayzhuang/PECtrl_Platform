@@ -49,7 +49,7 @@ bool Flt_Confirm_Step(Struct_Flt_Confirm *State, Struct_Flt_Evidence In, uint32_
     return Flt_Prot_Step(State, &In, On, Off);
 }
 
-/** @brief 先处理间断和强制命中，再按新样本的方向更新计时，最后提交状态。 */
+/** @brief 先用间断或强制动作打断旧计时，再由新样本选择动作或恢复方向，达到时限即提交。 */
 bool Flt_Prot_Step(Struct_Flt_Confirm *State, const Struct_Flt_Evidence *In, uint32_t On, uint32_t Off)
 {
     Struct_Flt_Confirm Next = *State;

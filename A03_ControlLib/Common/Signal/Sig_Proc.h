@@ -11,7 +11,9 @@
 #include <stdbool.h>
 
 typedef struct { float Low, High; } Struct_Range;
+/* Value 仅在 is_Valid 时可用。is_Limited 表示正常受限，可与有效标志同时成立。 */
 typedef struct { float Value; bool is_Valid, is_Limited; } Struct_Scalar;
+/* 调用方保管滤波历史，清除 is_Valid 后下一有效样本按首点处理。 */
 typedef struct { float Value; bool is_Valid; } Struct_Fil;
 
 /**
@@ -44,9 +46,10 @@ Struct_Scalar Lim(float X, Struct_Range Range);
  * @param[in]      Period  离散步长，s
  * @param[in,out]  State   上一拍的斜坡值，受限更新时写回
  *
- * @return 斜坡输出及有效、限幅标志。
+ * @return 斜坡值及有效、限幅标志。目标、增量或最终值任一被裁剪即报告限幅。
  *
  * @post 失败时保留原状态，停机清理由调用方负责。
+ * @note 某方向速率为零时禁止向该方向爬升。若区间收紧使旧值越界，最终仍裁剪到新区间。
  */
 Struct_Scalar Ramp_Step(float Target, Struct_Range Range, float Rise, float Fall, float Period,
                         float *State);

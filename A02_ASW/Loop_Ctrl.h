@@ -43,6 +43,8 @@ typedef struct {
  *
  * @retval PE_OK       已保存有效配置。
  * @retval PE_INVALID  缺少状态或配置无效。
+ *
+ * @post 只要 State 可写就先清空实例，配置失败后须重新初始化。
  */
 Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg);
 
@@ -55,6 +57,8 @@ Enum_Status Loop_Ctrl_Init(Struct_Loop_Ctrl *State, const Struct_Loop_Cfg *Cfg);
  *
  * @retval PE_OK       已完成调用，运行或故障状态见输出模式。
  * @retval PE_INVALID  缺少输入、输出或已初始化的实例。
+ *
+ * @post 调用无效且 Out 可写时，命令置零、模式置 PE_DISABLED。输出指针为空时不执行控制。
  */
 Enum_Status Loop_Ctrl_Step(Struct_Loop_Ctrl *State, const Struct_Sample *In, Struct_Loop_Out *Out);
 

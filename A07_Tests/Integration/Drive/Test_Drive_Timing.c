@@ -11,7 +11,7 @@
 #include "Drive_Ctrl_Internal.h"
 #endif
 
-/** @brief 检查连续事件的控制调用轨迹。 */
+/** @brief 在两次调节间重放同一事件，核对调用次数、比较计数和积分保持，再检查下一拍递推。 */
 int Test_Trace(void)
 {
     Struct_Drive_RTE RTE;
@@ -119,7 +119,7 @@ static int Test_Phs_Ang_Pred(const Struct_Drive_Param *Param)
     return 0;
 }
 
-/** @brief 核对采样、预测和装载的时序约束。 */
+/** @brief 分别改变两桥采样和作用中心时差，用独立角数组核对旋转结果及超窗后的请求撤销。 */
 int Test_Timing(void)
 {
     Struct_Drive_RTE RTE;

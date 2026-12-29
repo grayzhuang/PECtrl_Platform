@@ -11,8 +11,8 @@
 
 /* 仅用于 PC 回放。产品端可以提供另一份 BSP_Intf.h 实现。 */
 struct Struct_Board {
-    Struct_Sample Sample;
-    Struct_Loop_Out Out;
+    Struct_Sample Sample; /* 主机在调度前写入，本拍 BSP_Read 按值取样。 */
+    Struct_Loop_Out Out; /* BSP_Write 更新最近一次请求，主机在调度返回后读取。 */
 };
 
 #endif

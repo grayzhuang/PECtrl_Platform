@@ -6,7 +6,7 @@
 
 | 要改什么 | 编辑位置 | 编辑时核对 |
 |---|---|---|
-| 默认电机 | [Product_Cfg.h · CFG_MOTOR](Product_Cfg.h#L13) | 编译选项可预定义型号。[PC 回放](../PC/Replay_Main.c#L33)和 [Simulink](../../A06_Simulation/Simulink/Sim_PWM_ISR.c#L23) 按工况另选 ID |
+| 默认电机 | [Product_Cfg.h · CFG_MOTOR](Product_Cfg.h#L13) | 编译选项可预定义型号。[PC 回放](../PC/Replay_Main.c#L36)和 [Simulink](../../A06_Simulation/Simulink/Sim_PWM_ISR.c#L23) 按工况另选 ID |
 | 电机本体 | [01 共差模电感](Mtr_Param.c#L14) · [02 自感与互感](Mtr_Param.c#L35) | 电阻按每相，磁链按每组。每台只填一种电感，另一种留零 |
 | 周期、分频、相位 | [C01 控制时序](Product_Cfg.c#L19) | 相位从 0 计数。改周期时联查板端计数、模型步长及保护时限 |
 | 旋变装配零偏 | [C02 位置反馈](Product_Cfg.c#L24) | 单位为电角 rad。绕组间的空间相移在电机库 |
@@ -24,7 +24,7 @@
 | [母线电压](Product_Cfg.c#L79) | 两桥共用阈值，分别计时。`Common_Flt.On_Time`、`Off_Time` 为零时，首个满足相应条件的有效样本即可确认。恢复确认后仍需满足整机复位条件 |
 | [位置与速度](Product_Cfg.c#L85) | 机械角增量按单拍判断。超速使用独立的保护测速滤波，时间常数用秒 |
 | [时序与 F16](Product_Cfg.c#L90) | 时间用 μs。CAN 断联按[心跳期限](F28335/DTP_Com.h#L13)判断。屏蔽 F16 仍保留断联记录，不清除已有锁存 |
-| [启动与复位权限](Product_Cfg.c#L97) | [板端主入口](../../A01_BSW/Drivers/F28335/F28335_Main.c#L148)启用自举。`Startup_Timeout` 为零时，[目标初始化](F28335/F28335_Target.c#L52)补入[板级期限](F28335/F28335_Target.h#L18)，通用 ASW 沿用 `Timeout` |
+| [启动与复位权限](Product_Cfg.c#L97) | [板端主入口](../../A01_BSW/Drivers/F28335/F28335_Main.c#L161)启用自举。`Startup_Timeout` 为零时，[目标初始化](F28335/F28335_Target.c#L52)补入[板级期限](F28335/F28335_Target.h#L18)，通用 ASW 沿用 `Timeout` |
 
 ## CCS 调试清单
 
@@ -37,7 +37,7 @@
 | `e_Src` | `PE_TORQUE` 使用转矩给定，`PE_SPEED` 使用速度给定 |
 | `Trq_Target` · `Spd_Target` | 整机转矩 N·m、机械转速 r/min。每拍只读取当前模式的目标 |
 
-**多次编辑可能跨拍。** [命令采样](F28335/DTP_Com.c#L80)可以读到中间值。改模式和目标前应保持禁用并确认待机。运行或自举中切源会退运，旧来源的使能沿不能沿用。详见[命令与联锁](../../A08_Doc/Architecture.md#f28335-板端命令与通信)。
+**多次编辑可能跨拍。** [命令采样](F28335/DTP_Com.c#L81)可以读到中间值。改模式和目标前应保持禁用并确认待机。运行或自举中切源会退运，旧来源的使能沿不能沿用。详见[命令与联锁](../../A08_Doc/Architecture.md#f28335-板端命令与通信)。
 
 ### 只读观察
 

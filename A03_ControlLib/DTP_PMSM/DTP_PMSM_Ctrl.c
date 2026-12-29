@@ -41,7 +41,7 @@ bool Bridge_Valid(const Struct_Bridge *Bridge)
 }
 
 /**
- * @brief 将对齐的两组旋转坐标分量组合为共差模四轴量。
+ * @brief 取两组 dq 分量的半和作为共模，取 UVW 减 ABC 的半差作为差模。
  *
  * @param[in]   Pair  按 ABC、UVW 排列的两组 dq 分量
  * @param[out]  Axes  共模 d、q 与差模 d、q 分量，与对应相分量同单位
@@ -113,7 +113,7 @@ bool Phs_To_Axes(const Struct_Phs *Phs, const float Theta_Elec[2], Struct_Axes *
     return isfinite(Sample[0]) && isfinite(Sample[1]) && Phs_To_Axes_Prepared(Phs, Sample, false, Axes);
 }
 
-/** @brief 按绕组计算旋转投影，最后以半和、半差合成四轴反馈。 */
+/** @brief 分组等幅投影并按各自采样角旋转，去掉零序后再合成共差模反馈。 */
 bool Phs_To_Axes_Prepared(const Struct_Phs *Phs, const float Theta_Sample[2], bool is_Shared, Struct_Axes *Axes)
 {
     Struct_Dq Pair[2];
@@ -224,7 +224,7 @@ bool Cur_Gain_Valid(const Struct_Cur_Gain *Gain, const Struct_Axes *Integral_Old
     return true;
 }
 
-/** @brief 在同拍候选区记录 PI 限幅前电压、叠加前馈后的指令和积分候选。 */
+/** @brief 逐轴比较限幅前后的 PI 电压形成掩码，再叠加前馈，积分仅写入候选区。 */
 bool Cur_Ctrl_Prepared_Step(const Struct_Mtr *Mtr, const Struct_Cur_Gain *Gain, const Struct_Axes *Ref,
                             const Struct_Axes *Fbk, float Omega_Elec, const Struct_Axes *Integral_Old,
                             Struct_Cur_Reg *Out)

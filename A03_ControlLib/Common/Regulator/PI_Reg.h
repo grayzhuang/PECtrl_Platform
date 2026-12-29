@@ -27,7 +27,7 @@ extern "C" {
  * @param[out]  Cmd            本拍限幅后的控制量
  * @param[out]  Next_Integral  下一拍积分，与 Cmd 同单位
  *
- * @retval 1  已写出本拍控制量和下一拍积分。
+ * @retval 1  已写出本拍控制量和下一拍积分，包括正常限幅。
  * @retval 0  参数、输出地址或数值计算无效。
  *
  * @pre 两个输出地址有效且互异，下限严格小于上限。

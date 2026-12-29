@@ -9,7 +9,7 @@
 #include "Test_Ctrl_Lib_Internal.h"
 #include <float.h>
 
-/** @brief 核对两桥占空比、跨度限制和调制状态。 */
+/** @brief 交换两桥母线电压，核对限幅位和比例随桥别互换，再检查非对称窗口的逐相修正。 */
 int Test_Mod(void)
 {
     Struct_Bridge Bridge_B[2] = {Standard,Standard};
@@ -159,7 +159,7 @@ int Test_Mod(void)
 }
 
 /**
- * @brief 检查调制中的除法和浮点数值边界。
+ * @brief 用跨度临界值和单精度端点区分母线下限、跨度缩放和舍入后占空比裁剪。
  *
  * 比例按物理量核对。C 相末位和修正标志使用独立的 PC 单精度参考。
  */

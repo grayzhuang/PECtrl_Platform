@@ -14,7 +14,7 @@ bool Replay_Fields_Valid(const double *Samples)
            Samples[13] >= 0 && Samples[13] <= 3 && Samples[13] == floor(Samples[13]);
 }
 
-/** @brief 在默认帧上填入各列数据，非零改阻请求分两步编辑并申请采用。 */
+/** @brief 按输入列覆盖默认帧，禁用时用连续两个请求号编辑电阻并申请采用，完成准备再写帧。 */
 bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, Struct_Drive_In *Frame)
 {
     if (!Replay_Fields_Valid(Samples)) return false;
@@ -45,7 +45,7 @@ void Replay_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Resul
     Sim_Out_Write(RTE, Result, Ctrl);
 }
 
-/** @brief 从索引 6 开始写入调度结果，保留各输入路径独立构造的占空比。 */
+/** @brief 从索引 6 写软件许可、反馈和已提交积分，保留各路径单独生成的前六列。 */
 void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, double *Ctrl)
 {
     Ctrl[6] = !RTE->PWM.is_Inhibit_Cmd;

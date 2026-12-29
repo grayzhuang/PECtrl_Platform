@@ -17,24 +17,24 @@ enum {
     PE_RDC_DOS_MISMATCH = 0x10, PE_RDC_DOS_RANGE = 0x20, PE_RDC_LOS = 0x40, PE_RDC_CLIP = 0x80
 };
 typedef struct {
-    uint32_t IRQ_Time; /* μs */               /* Timer 2 入口实测值，与名义采样时基分开 */
-    uint16_t ADC[12];              /* ADCRESULT0..11，去掉低四位 */
+    uint32_t IRQ_Time; /* Timer 2 入口时标，μs，与名义采样时基分开 */
+    uint16_t ADC[12]; /* ADCRESULT0..11 去掉低四位，仅 is_ADC_Ready 时可读 */
     uint16_t Pos_Word;        /* 24 位帧的前 16 位 */
     uint16_t RDC_Flt;            /* 帧尾 8 位，仅在 PE_RDC_OK 时有效 */
-    Enum_RDC_Status e_Pos_Status;
+    Enum_RDC_Status e_Pos_Status; /* 仅反映传输，PE_RDC_OK 时仍须判断设备故障字和位置步进。 */
     uint16_t Trip_Phs_Mask;          /* 六个 OST 锁存位，顺序 A B C U V W */
-    bool is_ADC_Ready, is_PWM_Inhibited;     /* 仅确认 MCU 内部禁止状态 */
+    bool is_ADC_Ready, is_PWM_Inhibited; /* 本轮 ADC 已取数、MCU 片内强制禁止已回读，分别有效 */
     bool is_Bus_Off;
 } Struct_F28335_Raw;
 
 /* eCAN 寄存器原码。MDL 低八位为 B0，C28x 的 char 宽度不参与线序。 */
 typedef struct {
-    uint32_t ID, Ctrl, MDL, Rx_us;
+    uint32_t ID, Ctrl, MDL, Rx_us; /* 邮箱标识、控制字、低数据字及本次取帧时标（μs）。 */
 } Struct_CAN_Rx;
 typedef struct {
     Struct_CAN_Rx Slot[2];
-    uint16_t Write, Read;
-    uint32_t Lost, Overflow, Unstable;
+    uint16_t Write, Read; /* 单写者递增序号，低位选槽，写读序号的无符号差为 2 时队列已满。 */
+    uint32_t Lost, Overflow, Unstable; /* 硬件丢帧标志命中、软件满队列丢弃、复制中被覆盖的次数。 */
 } Struct_CAN_FIFO;
 typedef struct { uint32_t MDL, MDH; } Struct_CAN_Data;
 enum { PE_CAN_E0, PE_CAN_E1, PE_CAN_F0, PE_CAN_F1, PE_CAN_F2, PE_CAN_F3, PE_CAN_F4, PE_CAN_COUNT };
@@ -134,6 +134,7 @@ bool F28335_ePWM_Is_Inhibited(void);
  * @pre 外设已完成初始化，当前中断独占采集缓冲区。
  * @post 仅在 is_ADC_Ready 时使用 ADC 数组，仅在 e_Pos_Status 为 PE_RDC_OK 时使用旋变数据。
  * @note IRQ_Time 记录中断入口微秒时标，采样时刻由产品层另行构造。
+ *       旋变通信异常仍尝试读取 ADC。两路结果分别判断，出口复位 ADC 序列并清本拍触发标志。
  */
 void F28335_Drv_Acquire(Struct_F28335_Raw *Raw);
 

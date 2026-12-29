@@ -2,6 +2,9 @@
 /**
  * @file Ref_SFun.c
  * @brief 单回路参考模型的 Simulink S-Function 回调。
+ *
+ * X[0] 为绕组电流（A）或 Buck 输出电压（V），X[1] 仅 Buck 保存电感电流（A），绕组时置零。
+ * X[2] 为 PI 积分，绕组用 V，Buck 用占空比。输出依次为给定、拍初反馈和本拍命令。
  */
 
 #define S_FUNCTION_NAME Ref_SFun
@@ -62,6 +65,8 @@ static void mdlInitializeConditions(SimStruct *S)
 
 /**
  * @brief 按拍初状态计算输出，将对象与积分的下一拍候选写入工作区。
+ *
+ * 同一采样时刻可以反复计算输出。此处只覆盖候选，离散状态仅由 mdlUpdate 提交一次。
  *
  * @param[in,out]  S    当前 S-Function 实例
  * @param[in]      Tid  Simulink 任务编号，单速率回调中未使用

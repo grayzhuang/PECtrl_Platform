@@ -12,8 +12,8 @@
 #include "DTP_PMSM/DTP_PMSM_Ctrl_Internal.h"
 #include "Test_Common.h"
 
-extern const Struct_Bridge Standard;
-extern const Struct_Mtr Nominal_Mtr;
+extern const Struct_Bridge Standard; /* 共用单桥基准，电流峰值 3 A，占空比范围 0.1～0.9。 */
+extern const Struct_Mtr Nominal_Mtr; /* 控制库用例共用的只读电机，改变工况时复制到用例局部变量。 */
 
 /** @brief 检查两组旋转系数及共用基准角路径。 */
 int Test_Phs_Coefficients(void);

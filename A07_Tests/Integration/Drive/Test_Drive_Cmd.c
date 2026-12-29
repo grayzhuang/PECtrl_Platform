@@ -116,7 +116,7 @@ static int Test_Drive_Cmd_Edge(void)
     return 0;
 }
 
-/** @brief 验证整机使能、保持和复位命令的处理。 */
+/** @brief 使同源命令失效后持续给高电平，再补低电平与新上升沿，区分命令恢复和重新启动。 */
 int Test_Drive_Cmd(void)
 {
     Struct_Drive_RTE RTE;
@@ -152,7 +152,7 @@ int Test_Drive_Cmd(void)
     return 0;
 }
 
-/** @brief 核对充电期间的门极请求与转运行交接。 */
+/** @brief 改变充电到期拍与速度分频的相对位置，核对自举退出时六相 50% 请求及等待期间的撤权。 */
 int Test_Bootstrap(void)
 {
     Struct_Drive_RTE RTE;

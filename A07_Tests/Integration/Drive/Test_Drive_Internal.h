@@ -13,7 +13,7 @@
 #include "Test_Common.h"
 
 /* 仅供整机测试库共享，每个用例自备实例和初态。 */
-extern const float Test_Bus[2];
+extern const float Test_Bus[2]; /* ABC、UVW 两路 48 V 公共激励，各用例在自己的帧副本上改变工况。 */
 
 /**
  * @brief 按 100 μs 周期构造两桥 48 V 的测试帧。
@@ -44,6 +44,8 @@ Enum_Status Test_Step(Struct_Drive_RTE *RTE, Struct_Drive_In In, Struct_Drive_Ou
  * @param[in]   Inst  非零驱动实例号
  *
  * @return 检查通过返回 0，断言失败返回非零值。
+ *
+ * @post 成功后处于事件 3 结束时的运行态，已取得前拍反馈资格，尚无普通 PWM 请求。
  */
 int Test_Startup(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Inst);
 

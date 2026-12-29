@@ -85,7 +85,7 @@ static int Test_Internal_Transform(void)
     return 0;
 }
 
-/** @brief 验证双三相正逆变换与共差模轴序。 */
+/** @brief 用带负 30° 绕组偏移的六相输入核对共模交轴幅值，再检查任一角越界时输出保持。 */
 int Test_Transform(void)
 {
     CHECK(!Test_Internal_Transform());

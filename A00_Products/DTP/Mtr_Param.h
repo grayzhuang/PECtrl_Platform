@@ -15,10 +15,10 @@ typedef enum { MTR_MODAL = 1, MTR_SELF_MUTUAL = 2 } Enum_Mtr_Basis;
 typedef struct {
     Enum_Mtr_ID e_ID;
     const char *Name;
-    uint16_t Ver, Np;
+    uint16_t Ver, Np; /* 电机库记录版本与极对数，记录版本独立于 RTE 活动参数版。 */
     float Rs, Psif, Wdg_Shift, J; /* 每相 Ω、每组 Wb、电角 rad、kg·m² */
-    Enum_Mtr_Basis e_Basis;
-    Struct_Axes Modal; /* H */
+    Enum_Mtr_Basis e_Basis; /* 只填写所选基准的数据，另一组全部置零。 */
+    Struct_Axes Modal; /* 共模 d、q 和差模 d、q 轴电感，H */
     float Self_Dx, Self_Qx, Mutual_Dx, Mutual_Qx; /* H，与 Modal 互斥 */
 } Struct_Mtr_Param;
 

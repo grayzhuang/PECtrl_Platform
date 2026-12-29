@@ -38,7 +38,7 @@ static int Test_PI_Lim(void)
     return 0;
 }
 
-/** @brief 核对非法 PI 参数与输出指针处理。 */
+/** @brief 预填不同旧值，区分空指针或同址时不写、数值无效时两项清零。 */
 static int Test_Bad_In(void)
 {
     float U = 1, Next = 1;

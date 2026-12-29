@@ -16,7 +16,7 @@ static volatile struct EPWM_REGS *const PWM[6] = {
 enum { ABC_VFO_OST = 1U << 8, UVW_VFO_OST = 1U << 11 };
 
 enum { PWM_FORCE_LOW = 5U, PWM_DB_BYPASS = 0U, PWM_DB_COMPLEMENTARY = 0x000bU };
-static uint16_t Boot_Phase;
+static uint16_t Boot_Phase; /* 两桥同步轮选的相序号 0～2，驱动初始化时从第 0 相开始。 */
 
 /** @brief 将 Timer 2 的递减值从 32 位满量程中扣除。 */
 uint32_t F28335_Timer_Read(void)
@@ -53,12 +53,13 @@ static void ADC_Init(void)
 }
 
 /**
- * @brief 尝试取出本轮结果，成功后复位序列并清除触发标志。
+ * @brief 检查 SOCA、序列完成和空闲标志，仅读取本轮已完成的 ADC 结果。
  *
  * @param[out]  A  按 ADCRESULT 顺序保存的 12 个右对齐采样码
  *
  * @retval true   已取出全部 12 个结果。
  * @retval false  未触发或转换尚未完成，保留原结果。
+ * @note 取数不改变序列和触发标志，统一由 F28335_Drv_Acquire 收尾。
  */
 static bool ADC_Read(uint16_t A[12])
 {
@@ -322,7 +323,12 @@ bool F28335_Drv_Init(uint16_t Top)
     return AdcRegs.ADCREFSEL.bit.REF_SEL == 1;
 }
 
-/** @brief 利用首段 SPI 传输等待时间读取 ADC，未完成时在收尾处再尝试。 */
+/**
+ * @brief 在首段 SPI 等待期间尝试读 ADC，未取到或未发起 SPI 时在出口补读。
+ *
+ * 释放 WR/FSYNC 和位置锁存信号后汇总采集状态。无论是否读到结果，
+ * 每拍只在出口复位一次序列并清除 INT_SEQ1 和 SOCA，再采集跳闸相别。
+ */
 void F28335_Drv_Acquire(Struct_F28335_Raw *Raw)
 {
     Raw->IRQ_Time = F28335_Timer_Read();

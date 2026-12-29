@@ -57,7 +57,7 @@ bool ADC_Cur_Window_Step(const Struct_ADC_Board *Board, float Volt, uint16_t Bit
     return false;
 }
 
-/** @brief 先核对地与参考码，按板级引脚顺序换算并分别记录电流与母线质量。 */
+/** @brief 先检查地与参考，即使手动换算也保留满码证据，再按板级映射分开记录电流与母线质量。 */
 uint16_t ADC_Decode(const Struct_ADC_Board *Board, const Struct_ADC_Setup *Setup, Struct_ADC_Data *Frame,
                     Struct_ADC_Quality *ADC_Quality)
 {
@@ -150,7 +150,7 @@ bool PWM_Cmp_Lim_Prepare(const Struct_Bridge Bridge[2], uint16_t Top, Struct_PWM
  * @param[in]  Low   最小可用比较计数
  * @param[in]  High  最大可用比较计数
  *
- * @return 单相比较计数。
+ * @return 先加半个计数再截断，最后将结果限制到包含 Low 和 High 的计数区间。
  */
 static uint16_t PWM_Quantize(float Duty, float Top, uint16_t Low, uint16_t High)
 {

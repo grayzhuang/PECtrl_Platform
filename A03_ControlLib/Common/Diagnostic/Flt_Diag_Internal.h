@@ -21,7 +21,8 @@
  * @retval false  证据间断或种类无效。
  *
  * @pre State 与 In 有效且不重叠，动作与健康证据互斥。
- * @note 强制动作优先于证据有效性，保持值不提供新的计时依据。
+ * @post 间断清计时和恢复资格，已确认的故障仍保持。强制动作即使在间断时也能置位。
+ * @note 保持值可因撤销检测或恢复使能而中止对应计时，不能单凭 Tick 到期确认动作或恢复。
  */
 bool Flt_Prot_Step(Struct_Flt_Confirm *State, const Struct_Flt_Evidence *In, uint32_t On, uint32_t Off);
 

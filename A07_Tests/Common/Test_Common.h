@@ -11,10 +11,11 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Release 模式同样执行，报告首个不一致。 */
+/* 仅用于可返回整数状态的测试函数。Release 同样执行，首错打印文件、行号和表达式后返回 1。 */
 #define CHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "%s:%d %s\n", __FILE__, __LINE__, #expr); return 1; \
 } } while (0)
+/* 转为 double 后比较绝对误差，包含 0.00001 端点，不随被测量幅值缩放。 */
 #define NEAR(a,b) (fabs((double)(a) - (double)(b)) <= 0.00001)
 
 #endif

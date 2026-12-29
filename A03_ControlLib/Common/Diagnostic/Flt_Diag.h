@@ -14,20 +14,23 @@
 typedef struct { bool is_Valid, is_Trip, is_Healthy; } Struct_Flt_Judge;
 typedef struct {
     float Trip_Low, Release_Low, Release_High, Trip_High;
-    bool is_Low_Inclusive, is_High_Inclusive;
+    bool is_Low_Inclusive, is_High_Inclusive; /* 分别决定低侧和高侧动作是否包含等号，恢复窗始终含两端。 */
 } Struct_Flt_Window;
 typedef struct { Struct_Flt_Judge Judge; bool is_Low, is_High; } Struct_Flt_Window_Result;
+/* BREAK 中断连续性，HOLD 沿用旧证据，NEW 才能以当前 Tick 确认计时到期。 */
 typedef enum { PE_BREAK, PE_HOLD, PE_NEW } Enum_Sample_Kind;
+/* 每测点共用一个计时起点，依次为未计时、动作计时、恢复计时。 */
 typedef enum { PE_TIMER_IDLE, PE_TIMER_ON, PE_TIMER_OFF } Enum_Flt_Timer;
 typedef struct {
     Enum_Sample_Kind e_Kind;
-    uint32_t Tick;
+    uint32_t Tick; /* 新样本时标，与动作和恢复时限同单位，按无符号差计时。 */
+    /* 前两项是互斥的样本判定。检测和恢复分别使能。Gap_Pre 先断开前段，强制动作优先。 */
     bool is_Trip, is_Healthy, is_Detect, is_Recover, is_Gap_Pre, is_Force_Trip;
 } Struct_Flt_Evidence;
 typedef struct {
-    bool is_Confirm, is_Release_OK;
+    bool is_Confirm, is_Release_OK; /* 当前已确认动作、已具备恢复资格。解除整机锁存还需复位授权。 */
     Enum_Flt_Timer e_Timer;
-    uint32_t Start;
+    uint32_t Start; /* 仅计时中有效，切换动作与恢复方向时取当前新样本时标。 */
 } Struct_Flt_Confirm;
 
 /**

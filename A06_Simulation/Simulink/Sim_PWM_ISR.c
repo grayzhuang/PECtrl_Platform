@@ -11,7 +11,7 @@
 typedef char State_Fits[(sizeof(Struct_F28335_Target) <= PE_ISR_STATE) ? 1 : -1];
 typedef char Diag_Fits[(PE_ISR_DIAG == PE_DIAG_COUNT && PE_ISR_EVENT == PE_EVT_COUNT) ? 1 : -1];
 
-/** @brief 在局部副本上执行控制，出口序列化完整实例并清零快照尾部。 */
+/** @brief 从 Pre 恢复局部实例，首次建立原码路径时读取 ADC 设置，成功或失败均写回 Next 并清零尾部。 */
 void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],
                  const uint8_t Pre[PE_ISR_STATE], double Ctrl[19], float Diag[PE_ISR_DIAG],
                  uint32_t Evt[PE_ISR_EVENT], uint8_t Next[PE_ISR_STATE], uint16_t *is_OK)

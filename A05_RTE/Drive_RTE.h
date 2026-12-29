@@ -11,23 +11,25 @@
 #include "BSW_Service.h"
 
 typedef enum { PE_EDIT, PE_DEFAULTS, PE_DISCARD, PE_APPLY, PE_SAVE, PE_SPEED_RATE } Enum_Param_Calib_Action;
+/* 后台发布 QUEUED，处理后返回 IDLE（草稿完成）、UNSUPPORTED（不支持保存）或 READY。
+ * READY 由帧准入采用后置 APPLIED。后台拒绝或准入撤销时置 DENIED。 */
 typedef enum { PE_IDLE, PE_READY, PE_APPLIED, PE_DENIED, PE_UNSUPPORTED, PE_QUEUED } Enum_Param_Calib_Status;
 typedef struct {
-    uint32_t Inst, ID, Base;
+    uint32_t Inst, ID, Base; /* 目标实例、请求号与编辑所依据的活动版本。 */
     bool is_Authorized;
     Enum_Param_Calib_Action e_Action;
-    float Rs;
-    Struct_Axes Kp;
+    float Rs; /* 定子电阻，Ω。 */
+    Struct_Axes Kp; /* 共差模四轴电流环比例增益，V/A。 */
     float Spd_Rate; /* PE_SPEED_RATE 只允许收紧转速给定斜率，(r/min)/s */
 } Struct_Param_Calib;
 typedef struct {
-    uint32_t ID, Base, Applied_Evt;
+    uint32_t ID, Base, Applied_Evt; /* Applied_Evt 记录实际采用拍，不能用它判定当前请求是否已经生效。 */
     volatile Enum_Param_Calib_Status e_Status;
     Struct_Param_Calib Req; /* 从入队至回执不可改写 */
-    Struct_Drive_Param Pending;
+    Struct_Drive_Param Pending; /* 后台构建的草稿，发布 READY 后冻结到准入作出决定。 */
 } Struct_Param_Calib_State;
 typedef struct {
-    uint32_t Load_ID, Clk;
+    uint32_t Load_ID, Clk; /* 必须与本拍请求的装载编号和时钟域配对。 */
     uint16_t PWM_Available_Mask; /* 低六位声明已配置的通道 */
     uint32_t Flt;          /* 入口已有的板级或采集错误 */
 } Struct_Window_State;
@@ -36,6 +38,7 @@ typedef struct {
     Struct_Param_Calib_State Param_Calib;
     Struct_Drive_State Drive;
     Struct_PWM PWM;
+    /* 首帧等待起点（μs）、时钟域、最近准入事件和样本号、累计准入次数。 */
     uint32_t Start_Time, Clk, Evt, Sample, Calls;
     uint16_t Cnt;
     bool is_Init, is_Acquired, is_Spd_Due; /* is_Acquired 后 Evt 与 Sample 才有历史值 */
@@ -71,13 +74,15 @@ Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, u
  *
  * @retval PE_OK         本拍控制调用已完成，输出许可另查本拍状态。
  * @retval PE_WAIT       等待首帧条件，或首帧前复位成功后重新等待。
- * @retval PE_DUPLICATE  与上一次准入的事件号相同，未重复执行控制。
- * @retval PE_REJECTED   首帧故障或执行窗口不合格。
+ * @retval PE_DUPLICATE  事件号与上次准入相同，本次无新门极请求。
+ * @retval PE_REJECTED   首帧故障或执行窗口不合格，软件禁止 PWM。
  * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
  *
  * @pre 实例已初始化，输入、状态和输出互不重叠。返回前不得修改 In 和 Window。
  * @post 版本切换与复位授权调整只作用于本拍内部视图，不回写输入快照。
- * @note 每次调用对应一个外部事件，时标与间隔以 μs 计。重复事件不推进分频，入口故障仍可撤权。
+ * @note 每次调用对应一个外部事件，时标与间隔以 μs 计。重复事件不推进采样和分频。
+ *       无入口故障时清空本次 Out，保持积分、原软件禁止命令和比较计数。
+ *       若重复事件带入口故障，仍撤权并将就绪的标定候选置为 PE_DENIED。
  * @warning PE_OK 不保证 PWM 已开放。须核对本拍故障、门极请求、软件禁止和板级保护。
  * @see Drive_RTE_Begin, Drive_RTE_Finish
  */
@@ -101,7 +106,8 @@ Enum_Status Drive_RTE_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
  *
  * @pre 与整拍入口二选一。Prepared 与 In 分离，本拍结束前独占准备区和输出区。
  * @post 仅 PE_OK 写入 Prepared。此时已推进准入和分频，须对同一事件执行一次 ASW 和一次收尾。
- * @see Drive_Ctrl_Step, Drive_RTE_Finish
+ * @note 重复事件与拒绝时的输出、保持和撤权规则同 Drive_RTE_Step。未准入时不得调用收尾。
+ * @see Drive_RTE_Step, Drive_Ctrl_Step, Drive_RTE_Finish
  */
 Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
                             const Struct_Window_State *Window, Struct_Drive_Out *Out,

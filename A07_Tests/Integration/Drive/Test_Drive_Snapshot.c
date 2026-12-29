@@ -31,7 +31,7 @@ static bool Test_Cleared(const Struct_Drive_Out *Out)
            !Out->is_Ctrl_Limited && !Out->PWM_Mod.Span_Lim_Mask;
 }
 
-/** @brief 检查输入快照、控制结果和状态的交接。 */
+/** @brief 预填非零请求与诊断量，检查提前返回后应清的输出以及仅禁止 PWM 时仍保留的积分。 */
 int Test_Snapshot(void)
 {
     Struct_Drive_RTE RTE;
@@ -116,7 +116,7 @@ int Test_Snapshot(void)
 }
 
 /**
- * @brief 验证两个驱动实例交错执行时的状态隔离。
+ * @brief 将交错运行与单独运行逐拍比较，核实一个实例故障复位不会改变另一实例的分频和积分。
  *
  * A 故障后单独复位，B 的速度到期相位和四轴提交应与单独运行完全相同。
  */
@@ -242,7 +242,7 @@ static int Test_Cfg_Edge(void)
     return 0;
 }
 
-/** @brief 核对首个有效反馈与后续电流调节资格。 */
+/** @brief 破坏配置或实例配对以检查旧许可失效，再按同一输入比对整拍与分段交接。 */
 int Test_Qualification(void)
 {
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();

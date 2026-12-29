@@ -19,8 +19,10 @@ static const uint16_t CAN_Box[PE_CAN_COUNT] = {31,30,28,27,26,25,24};
  *
  * @param[in]  Expected  掩码后的 CCE 期望值，置位为 16，清零为 0
  *
- * @retval true   期限内已读到期望位型。
- * @retval false  等待超时。
+ * @retval true   本轮读取命中期望位型。
+ * @retval false  未命中且已等待至少 1000 μs，或已完成 4096 次轮询。
+ *
+ * @note 先读确认位再检查时间，轮询次数上限也覆盖计时器停转的情况。
  */
 static bool CAN_CCE_Wait(uint32_t Expected)
 {
@@ -83,7 +85,7 @@ bool F28335_CAN_Init(void)
     return true;
 }
 
-/** @brief 复制过程中若邮箱被覆盖则重取一次，仍不稳定时留待后续中断。 */
+/** @brief 只将稳定帧发布到双槽队列。邮箱复制时被覆盖则换时标重读一次，再次覆盖时保留待收标志。 */
 void F28335_CAN_Read(volatile Struct_CAN_FIFO *Rx, uint32_t Rx_us)
 {
     if (!(ECanaRegs.CANRMP.all & CAN_RX_MASK)) return;
