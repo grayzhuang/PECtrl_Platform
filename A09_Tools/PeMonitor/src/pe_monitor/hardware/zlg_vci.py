@@ -1,4 +1,4 @@
-"""ControlCAN x64，固定经典 CAN 1 Mbit/s。"""
+"""ControlCAN x64，经典 CAN 多档位定时。"""
 
 import ctypes as c
 import os
@@ -8,6 +8,20 @@ from ..config import check_sdk
 from ..protocol import Frame
 
 U, B, W = c.c_uint32, c.c_uint8, c.c_uint16
+
+
+# ZLG ControlCAN V3.10，VCI_INIT_CONFIG，仅用于类型 4。
+BIT_TIMING = {
+    1000000: (0, 0x14),
+    800000: (0, 0x16),
+    500000: (0, 0x1C),
+    400000: (0x80, 0xFA),
+    250000: (1, 0x1C),
+    200000: (0x81, 0xFA),
+    125000: (3, 0x1C),
+    100000: (4, 0x1C),
+    50000: (9, 0x1C),
+}
 
 
 class Board(c.Structure):
@@ -71,7 +85,9 @@ def load_sdk():
 class ZlgCanSource:
     opened = False
 
-    def open(self, channel, mode, index):
+    def open(self, channel, mode, index, bitrate=1000000):
+        timing = BIT_TIMING[bitrate]
+        self.close_error = None
         self.sdk = load_sdk()
         self.dev = (4, index)
         self.ch = (*self.dev, channel)
@@ -81,10 +97,13 @@ class ZlgCanSource:
         self.opened = True
         try:
             board = Board()
-            if self.sdk.VCI_ReadBoardInfo(*self.dev, c.byref(board)) != 1 or board.channels <= channel:
+            if (
+                self.sdk.VCI_ReadBoardInfo(*self.dev, c.byref(board)) != 1
+                or board.channels <= channel
+            ):
                 raise OSError("无法核实设备信息或通道")
             # ZLG CAN 测试软件与接口函数使用手册，表 2.3。
-            cfg = Init(0, 0xFFFFFFFF, 0, 1, 0, 0x14, {"normal": 0, "listen": 1}[mode])
+            cfg = Init(0, 0xFFFFFFFF, 0, 1, *timing, {"normal": 0, "listen": 1}[mode])
             if self.sdk.VCI_InitCAN(*self.ch, c.byref(cfg)) != 1:
                 raise OSError("通道配置失败")
             if self.sdk.VCI_StartCAN(*self.ch) != 1:
@@ -94,7 +113,7 @@ class ZlgCanSource:
                 "model": board.model.decode("gb18030", "replace"),
                 "channels": board.channels,
                 "versions": list(board.versions),
-                "bitrate": 1000000,
+                "bitrate": bitrate,
                 "tick_ns": 100_000,
             }
         except Exception:
@@ -128,6 +147,10 @@ class ZlgCanSource:
 
     def close(self):
         if self.opened:
-            self.opened = False
+            # 初始化失败时已尝试释放，线程收尾只传播原错误。
+            if self.close_error:
+                raise OSError(self.close_error)
             if self.sdk.VCI_CloseDevice(*self.dev) != 1:
-                raise OSError("设备关闭失败")
+                self.close_error = "设备关闭失败"
+                raise OSError(self.close_error)
+            self.opened = False

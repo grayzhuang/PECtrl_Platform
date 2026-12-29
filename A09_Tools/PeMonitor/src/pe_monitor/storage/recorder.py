@@ -1,6 +1,7 @@
 """写线程持有 SQLite，仅接收线程变更分发边界。"""
 
 import base64
+import hashlib
 import json
 import sqlite3
 import threading
@@ -8,6 +9,7 @@ import time
 import uuid
 from collections import deque
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 
 from .. import __version__
@@ -51,11 +53,18 @@ class Recorder:
         self.info = dict(
             info,
             version=__version__,
-            schema_version=1,
-            profile=profile.name,
-            profile_text=profile.text,
-            dbc_hash=profile.digest,
-            dbc_b64=base64.b64encode(profile.dbc).decode("ascii"),
+            schema_version=2,
+            profile=profile.name if profile else None,
+            decoder={
+                "type": "dbc",
+                "name": profile.name,
+                "profile_text": profile.text,
+                "profile_hash": hashlib.sha256(profile.text.encode()).hexdigest(),
+                "dbc_hash": profile.digest,
+                "dbc_b64": base64.b64encode(profile.dbc).decode("ascii"),
+            }
+            if profile
+            else None,
             created_utc=datetime.now(UTC).isoformat(),
         )
         self.id = uuid.uuid4().hex
@@ -119,7 +128,10 @@ class Recorder:
                   timestamp INTEGER, valid INTEGER);
                 CREATE TABLE events(seq INTEGER, ns INTEGER, detail TEXT);
             """)
-            db.execute("INSERT INTO session VALUES (?)", (json.dumps({**self.info, **self.status()}),))
+            db.execute(
+                "INSERT INTO session VALUES (?)",
+                (json.dumps({**self.info, **self.status()}),),
+            )
             db.commit()
             self.ready.set()
             next_commit = time.monotonic() + 0.2
@@ -129,7 +141,12 @@ class Recorder:
                 if batch:
                     if batch[0].seq != self.start_seq + self.committed + pending:
                         raise ValueError("记录序号不连续")
-                    db.executemany("INSERT INTO frames VALUES (?,?,?,?,?,?,?,?,?,?)", batch)
+                    # 每批至多 512 帧，一条多行语句减少逐帧 SQLite 调用和线程切换。
+                    # SQL 只拼接占位符。原始数据、时标及标志均经绑定参数写入。
+                    values = ",".join(["(?,?,?,?,?,?,?,?,?,?)"] * len(batch))
+                    db.execute(
+                        "INSERT INTO frames VALUES " + values, tuple(chain.from_iterable(batch))
+                    )
                     pending += len(batch)
                 if pending and (pending >= 1024 or time.monotonic() >= next_commit):
                     db.commit()
@@ -147,7 +164,12 @@ class Recorder:
             ):
                 self.error = self.error or "记录范围不完整"
             final = "Incomplete" if self.error else "Complete"
-            result = {**self.info, **self.status(), "state": final, "complete": not self.error}
+            result = {
+                **self.info,
+                **self.status(),
+                "state": final,
+                "complete": not self.error,
+            }
             db.executemany(
                 "INSERT INTO events VALUES (?,?,?)",
                 [

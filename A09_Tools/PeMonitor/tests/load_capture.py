@@ -16,29 +16,50 @@ from pe_monitor.service.ipc import endpoint, listen
 from pe_monitor.service.server import Server
 
 
-def observe(name, session):
+def observe(name, session, total):
     client = Client(name)
     while True:
+        before = time.perf_counter()
         state = client.query("status", session=session)
-        print(json.dumps([state["received"], state["as_of_seq"], state["process_queue"]]), flush=True)
-        if state["record"] and state["record"]["state"] in ("Complete", "Incomplete"):
+        print(
+            json.dumps(
+                [
+                    state["received"],
+                    state["as_of_seq"],
+                    state["process_queue"],
+                    round((time.perf_counter() - before) * 1000, 3),
+                ]
+            ),
+            flush=True,
+        )
+        if (
+            state["received"] >= int(total)
+            and state["record"]
+            and state["record"]["state"] in ("Complete", "Incomplete")
+        ):
             return
         time.sleep(1)
 
 
-def run(profile, root, rate, seconds):
+def run(profile, root, rate, seconds, raw=False):
     import subprocess
 
     from pe_monitor.gui.main_window import C, MainWindow, W
 
     app = W.QApplication([])
     root.mkdir(parents=True, exist_ok=False)
-    prof = load_profile(profile)
-    packets = sorted(prof.messages.items())
-    # 用周期短的报文作为高频流，同时测试长周期状态、反馈及复用信号。
-    packets = [x for x in packets if x[0] not in [int(k) for k in prof.cfg.get("expiry_ms", {})]] + [
-        x for x in packets if x[0] in [int(k) for k in prof.cfg.get("expiry_ms", {})]
-    ] * 10
+    if raw and profile == DEMO:
+        # 缺少解析器时仍可独立生成不带映射的合成流。
+        packets = [(320, 8), (321, 4)]
+    else:
+        prof = load_profile(profile)
+        messages = [(i, m.length) for i, m in sorted(prof.messages.items())]
+        fast = set(map(int, prof.cfg.get("expiry_ms", {})))
+        packets = [x for x in messages if x[0] not in fast] + [
+            x for x in messages if x[0] in fast
+        ] * 10
+    if rate < 100 or seconds < 1 or not packets or min(n for _, n in packets) < 2:
+        raise ValueError("压力向量要求每秒至少 100 帧、至少 1 s，报文长度至少 2 字节")
     total = rate * seconds
     enable = threading.Event()
     ended = threading.Event()
@@ -63,10 +84,10 @@ def run(profile, root, rate, seconds):
             now = time.monotonic_ns()
             frames = []
             for seq in range(first, first + count):
-                i, m = packets[(seq - 1) % len(packets)]
-                payload = bytearray(m.length)
+                i, length = packets[(seq - 1) % len(packets)]
+                payload = bytearray(length)
                 payload[-2:] = (seq % 4096).to_bytes(2, "little")
-                frames.append(Frame(seq, now, 0, i, bytes(payload), m.length))
+                frames.append(Frame(seq, now, 0, i, bytes(payload), length))
             return tuple(frames)
 
         def close(self):
@@ -80,22 +101,37 @@ def run(profile, root, rate, seconds):
     assert ready.wait(3)
     admin = Client(name)
     admin.query("hello")
-    sid = admin.query("connect", profile="test", channel=0, index=0, mode="listen")["session_id"]
+    sid = admin.query(
+        "connect", profile=None if raw else "test", channel=0, index=0, mode="listen"
+    )["session_id"]
     w = MainWindow(
-        client=Client(name), settings=C.QSettings(str(root / "qt.ini"), C.QSettings.IniFormat)
+        client=Client(name),
+        settings=C.QSettings(str(root / "qt.ini"), C.QSettings.IniFormat),
     )
     w.tabs.setCurrentIndex(1)
     w.show()
     rec = admin.query("record.start", session=sid, output=str(root / "capture"))
     log = (root / "cli.log").open("w")
     cli = subprocess.Popen(
-        [sys.executable, __file__, "--observe", name, sid],
+        [sys.executable, __file__, "--observe", name, sid, str(total)],
         stdout=log,
         stderr=log,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     start = time.monotonic()
     clock = time.process_time()
+    gaps = []
+    original = w.scope.append_raw if raw else w.scope.append
+
+    def consume(page):
+        if page.get("gap"):
+            gaps.append(page["gap"])
+        original(page)
+
+    if raw:
+        w.scope.append_raw = consume
+    else:
+        w.scope.append = consume
     enable.set()
     report = 0
     try:
@@ -103,8 +139,8 @@ def run(profile, root, rate, seconds):
             app.processEvents()
             if time.monotonic() - start > seconds + 30:
                 raise RuntimeError("超时")
-            if cli.poll() is not None:
-                raise RuntimeError("CLI 已退出")
+            if cli.poll() is not None and not ended.is_set():
+                raise RuntimeError(f"CLI 已退出 {cli.returncode}")
             if time.monotonic() - start >= report:
                 s = admin.query("status", session=sid)
                 print(
@@ -126,20 +162,34 @@ def run(profile, root, rate, seconds):
             time.sleep(0.005)
         assert cli.wait(timeout=6) == 0
         assert w.sid == sid and w.feed.cursor == total
+        assert w.tabs.currentIndex() == 1 and w.scope.series
+        import ctypes
+
+        # PROCESS_MEMORY_COUNTERS 前四个 DWORD 包含结构长度、页错误数及 x64 的峰值工作集。
+        counters = (ctypes.c_uint32 * 18)()
+        counters[0] = ctypes.sizeof(counters)
+        assert ctypes.windll.psapi.GetProcessMemoryInfo(
+            ctypes.c_void_p(-1), ctypes.byref(counters), counters[0]
+        )
+        latencies = [json.loads(line)[3] for line in (root / "cli.log").read_text().splitlines()]
         state = admin.query("status")
         duration = time.monotonic() - start
         result = {
+            "raw": raw,
+            "peak_rss_bytes": counters[2] + (counters[3] << 32),
+            "cli_queries": len(latencies),
+            "cli_max_ms": max(latencies),
+            "cli_p95_ms": sorted(latencies)[int(len(latencies) * 0.95)],
             "rate": rate,
             "seconds": seconds,
             "duration": duration,
             "cpu_s": time.process_time() - clock,
             "session": state,
             "gui_seq": w.feed.cursor,
+            "gui_gaps": gaps,
             "gui_log": w.events.toPlainText(),
         }
         print("end", duration, state["as_of_seq"], state["record"], flush=True)
-        assert state["record"]["complete"] and state["record"]["committed_frames"] == total
-        assert state["process_queue"]["lost"] == 0 and state["as_of_seq"] == total
     finally:
         w.close()
         if cli.poll() is None:
@@ -155,14 +205,24 @@ def run(profile, root, rate, seconds):
     result["size_bytes"] = dbpath.stat().st_size
     with sqlite3.connect(dbpath) as db:
         row = db.execute("SELECT count(*),min(seq),max(seq) FROM frames").fetchone()
-        assert row == (total, 1, total)
+        result["stored_range"] = row
         # 主键唯一，逐行检查来源编号对应的载荷和 ID。
-        for seq, i, b in db.execute("SELECT seq,can_id,data FROM frames ORDER BY seq"):
+        for seq, i, b, dlc in db.execute("SELECT seq,can_id,data,dlc FROM frames ORDER BY seq"):
+            expected_id, n = packets[(seq - 1) % len(packets)]
             assert (
-                i == packets[(seq - 1) % len(packets)][0]
-                and int.from_bytes(b[-2:], "little") == seq % 4096
+                i == expected_id
+                and dlc == n
+                and b == bytes(n - 2) + (seq % 4096).to_bytes(2, "little")
             )
-    (root / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    result["verified_frames"] = row[0]
+    result["not_saved"] = total - row[0]
+    (root / "result.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    assert state["record"]["complete"] and state["record"]["committed_frames"] == total
+    assert state["process_queue"]["lost"] == 0 and state["as_of_seq"] == total
+    assert row == (total, 1, total)
+    assert not gaps, "GUI 历史不连续"
     print("VERIFIED", total, flush=True)
 
 
@@ -172,9 +232,10 @@ if __name__ == "__main__":
     p.add_argument("--root", type=Path)
     p.add_argument("--seconds", type=int, default=1800)
     p.add_argument("--rate", type=int, default=5300)
-    p.add_argument("--observe", nargs=2)
+    p.add_argument("--raw", action="store_true")
+    p.add_argument("--observe", nargs=3)
     args = p.parse_args()
     if args.observe:
         observe(*args.observe)
     else:
-        run(args.profile, args.root.resolve(), args.rate, args.seconds)
+        run(args.profile, args.root.resolve(), args.rate, args.seconds, args.raw)

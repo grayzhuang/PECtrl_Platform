@@ -2,14 +2,26 @@
 
 import argparse
 import json
+import re
 import sqlite3
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from .analysis import TYPES, validate_selector
+from .api import Capture, MonitorClient, collect, pages, require_raw
 from .client import Client
 from .config import MonitorError, doctor
+
+
+def bitrate(value, available):
+    match = re.fullmatch(r"([0-9]{1,12})([km]?)", value.lower())
+    if match:
+        number = int(match[1]) * {"": 1, "k": 1000, "m": 1000000}[match[2]]
+        if number in available:
+            return number
+    raise MonitorError(f"波特率无效，可选 bit/s {available}")
 
 
 def parser():
@@ -28,21 +40,48 @@ def parser():
     command("result").add_argument("id")
     command("service").add_argument("op", choices=["start", "stop", "status", "run"])
     c = command("connect")
-    c.add_argument("--profile", required=True)
+
+    def view(q):
+        opt = q.add_mutually_exclusive_group()
+        opt.add_argument("--raw", action="store_true")
+        opt.add_argument("--profile", metavar="ALIAS")
+
+    def selector(q):
+        q.add_argument("--id", dest="ids", action="append", type=lambda text: int(text, 0))
+        q.add_argument("--frame", choices=TYPES)
+
+    view(c)
+    c.add_argument("--bitrate", help="如 500k、500000 或 1M")
     c.add_argument("--channel", required=True, type=int, choices=[0, 1])
     c.add_argument("--mode", required=True, choices=["listen", "normal"])
     c.add_argument("--index", type=int, default=0)
-    for name in ("disconnect", "stats", "faults", "events"):
+    selector(command("stats", True))
+    for name in ("disconnect", "faults", "events"):
         command(name, True)
     m = command("monitor", True)
+    selector(m)
+    m.add_argument("--raw", action="store_true")
     m.add_argument("--duration", type=float, default=10)
     m.add_argument("--interval", type=float, default=1)
     m.add_argument("--jsonl", action="store_true")
-    for name in ("recent", "frames"):
-        r = command(name, True)
-        r.add_argument("--seconds", type=float, default=2)
-        if name == "recent":
-            r.add_argument("--signals")
+    r = command("recent", True)
+    r.add_argument("--signals")
+    r.add_argument("--seconds", type=float, default=2)
+    for name in ("discover", "inspect", "frames"):
+        r = command(name)
+        target = r.add_mutually_exclusive_group(required=True)
+        target.add_argument("--session")
+        target.add_argument("--file", type=Path)
+        selector(r)
+        r.add_argument("--seconds", type=float)
+        r.add_argument("--start", type=float)
+        r.add_argument("--end", type=float)
+        if name == "frames":
+            r.add_argument("--raw", action="store_true")
+            r.add_argument("--from-seq", type=int)
+            r.add_argument("--to-seq", type=int)
+        else:
+            r.add_argument("--duration", type=float)
     r = command("record", True)
     r.add_argument("op", choices=["start", "status", "stop"])
     r.add_argument("--duration", type=float)
@@ -51,6 +90,7 @@ def parser():
     r.add_argument("--output", type=Path)
     for name in ("analyze", "export", "replay"):
         q = command(name)
+        view(q)
         q.add_argument("file", type=Path)
         if name == "replay":
             q.add_argument("--speed", type=float, default=1)
@@ -62,12 +102,94 @@ def parser():
     return p
 
 
+def read_window(a):
+    opts = {
+        key: getattr(a, key)
+        for key in ("seconds", "duration", "start", "end", "from_seq", "to_seq")
+        if getattr(a, key, None) is not None
+    }
+    seq = opts.keys() & {"from_seq", "to_seq"}
+    if seq and (len(seq) != 2 or len(opts) != 2):
+        raise MonitorError("序号查询需要首尾序号，且不能同时指定时间")
+    if a.file:
+        if opts.keys() & {"seconds", "duration"}:
+            raise MonitorError("文件使用 --start 与 --end")
+        source = Capture(a.file, "raw" if a.action != "frames" or a.raw else None)
+    else:
+        if opts.keys() & {"start", "end"}:
+            raise MonitorError("在线使用 --seconds 或 --duration")
+        source = MonitorClient.attach(
+            a.session, "raw" if a.action != "frames" or a.raw else None, client=Client()
+        )
+    with source:
+        return getattr(source, a.action)(ids=a.ids, frame=a.frame, **opts)
+
+
+def observe(a, c):
+    if not 0 < a.duration < 1e8 or not 0 < a.interval < 1e8:
+        raise MonitorError("时长或间隔无效")
+    validate_selector(a.ids, a.frame)
+    args = {"session": a.session}
+    initial = c.query("status", **args)
+    raw = bool(a.raw or initial.get("raw") or a.ids or a.frame)
+    if raw:
+        require_raw(c)
+    cursor = initial["as_of_seq"]
+    deadline = initial["host_ns"] + round(a.duration * 1e9)
+    seen = False
+    gap = None
+    while True:
+        wait = (deadline - time.monotonic_ns()) / 1e9
+        time.sleep(max(0, min(a.interval, 0.5 if raw else a.interval, wait)))
+        data = c.query("status", **args)
+        if data["state"] == "Error":
+            raise MonitorError(data["error"], 3)
+        if raw:
+            count = 0
+            for p in pages(
+                c,
+                "frames",
+                **args,
+                after_seq=cursor,
+                through_seq=data["as_of_seq"],
+                by_seq=True,
+                ids=a.ids,
+                frame=a.frame,
+                raw=True,
+            ):
+                gap = gap or p["gap"]
+                count += sum(f["ns"] <= deadline for f in p["rows"])
+                cursor = p["next_after_seq"]
+            seen |= count > 0
+            data.update(matched=count, gap=gap)
+        else:
+            seen |= any(x["quality"] == "Valid" for x in data["signals"].values())
+        if a.jsonl or not a.json:
+            emit(data, a.jsonl)
+        if data["host_ns"] >= deadline:
+            break
+    result = {
+        "operation": "monitor",
+        "result_version": 2,
+        "terminal": True,
+        "seen": seen,
+        "gap": gap,
+        "reason": "HISTORY_GAP" if gap else "OBSERVED" if seen else "NO_DATA",
+        "exit_code": 10 if gap else 0 if seen else 4,
+        "status": data,
+    }
+    return result
+
+
 def run(a):
     cmd = a.action
+    if cmd in ("discover", "inspect", "frames"):
+        return read_window(a)
+    view = "raw" if getattr(a, "raw", False) else getattr(a, "profile", None)
     if cmd in ("gui", "replay"):
         from .gui.main_window import launch
 
-        return launch(getattr(a, "file", None), getattr(a, "speed", 1))
+        return launch(getattr(a, "file", None), getattr(a, "speed", 1), view)
     if cmd == "doctor":
         return doctor()
     if cmd == "devices":
@@ -87,9 +209,7 @@ def run(a):
         data = json.loads(text.decode("utf-8-sig")) if text.strip() else []
         return data if isinstance(data, list) else [data]
     if cmd in ("analyze", "export"):
-        from .storage.reader import Capture
-
-        with Capture(a.file) as cap:
+        with Capture(a.file, view) as cap:
             return cap.analyze() if cmd == "analyze" else cap.export_csv(a.output, a.start, a.end)
     c = Client()
     if cmd == "service":
@@ -107,38 +227,29 @@ def run(a):
     if cmd == "result":
         return c.query("request.status", id=a.id)
     if cmd == "connect":
-        c.query("hello")
-        return c.query("connect", channel=a.channel, mode=a.mode, index=a.index, profile=a.profile)
+        caps = require_raw(c)
+        extra = {}
+        if a.bitrate is not None:
+            extra["bitrate"] = bitrate(a.bitrate, caps["bitrates"])
+        return c.query(
+            "connect",
+            channel=a.channel,
+            mode=a.mode,
+            index=a.index,
+            profile=a.profile,
+            **extra,
+        )
     args = {"session": a.session}
+    if cmd == "stats" and (a.ids or a.frame):
+        require_raw(c)
+        args.update(ids=a.ids, frame=a.frame)
     if cmd == "monitor":
-        if not 0 < a.duration < 1e8 or not 0 < a.interval < 1e8:
-            raise MonitorError("时长或间隔无效")
-        end = time.monotonic() + a.duration
-        seen = False
-        while time.monotonic() < end:
-            data = c.query("status", **args)
-            seen |= any(x["quality"] == "Valid" for x in data["signals"].values())
-            emit(data, a.jsonl or a.json)
-            time.sleep(max(0, min(a.interval, end - time.monotonic())))
-        if not seen:
-            raise MonitorError("未观察到有效信号", 4)
-        return None
-    if cmd in ("recent", "frames"):
+        return observe(a, c)
+    if cmd == "recent":
         args.update(seconds=a.seconds)
-        if getattr(a, "signals", None):
+        if a.signals:
             args["signals"] = a.signals.split(",")
-        page = c.query(cmd, **args)
-        while page["next_after_seq"] < page["through_seq"]:
-            more = c.query(
-                cmd,
-                **args,
-                after_seq=page["next_after_seq"],
-                through_seq=page["through_seq"],
-                as_of_ns=page["as_of_ns"],
-            )
-            page["rows"].extend(more["rows"])
-            page["next_after_seq"] = more["next_after_seq"]
-            page["gap"] = page["gap"] or more["gap"]
+        page = collect(pages(c, cmd, **args))
         if not page["rows"]:
             raise MonitorError("时间窗内无数据", 4)
         return page
@@ -160,7 +271,10 @@ def run(a):
 def emit(value, compact):
     print(
         json.dumps(
-            value, ensure_ascii=not sys.stdout.isatty(), allow_nan=False, indent=None if compact else 2
+            value,
+            ensure_ascii=not sys.stdout.isatty(),
+            allow_nan=False,
+            indent=None if compact else 2,
         ),
         flush=True,
     )
@@ -171,7 +285,28 @@ def main():
     try:
         value = run(a)
         if value is not None:
-            emit(value, a.json)
+            if a.action in ("frames", "inspect", "discover"):
+                empty = not (value["rows"] if a.action == "frames" else value["counts"]["matched"])
+                incomplete = value.get("record_complete") is False
+                limited = (
+                    value.get("statistics_complete") is False
+                    or value.get("gap")
+                    or value.get("truncated")
+                )
+                if value.get("window", {}).get("interrupted"):
+                    code, reason = 3, "DEVICE_ERROR"
+                elif incomplete:
+                    code, reason = 6, "INCOMPLETE"
+                elif limited:
+                    code, reason = 10, "INSUFFICIENT_COVERAGE"
+                elif empty:
+                    code, reason = 4, "NO_DATA"
+                else:
+                    code, reason = 0, "OBSERVED"
+                value.update(exit_code=code, reason=reason)
+            emit(value, a.json or getattr(a, "jsonl", False))
+            if a.action in ("frames", "inspect", "discover", "monitor"):
+                return value["exit_code"]
             if isinstance(value, dict) and (
                 value.get("record_complete") is False or value.get("state") == "Incomplete"
             ):
@@ -197,7 +332,14 @@ def main():
             else 1,
         )
         print(
-            json.dumps({"code": code, "error": str(exc)}, ensure_ascii=not sys.stderr.isatty()),
+            json.dumps(
+                {
+                    "code": code,
+                    "error": str(exc),
+                    "reason": getattr(exc, "reason", "ERROR"),
+                },
+                ensure_ascii=not sys.stderr.isatty(),
+            ),
             file=sys.stderr,
         )
         return code

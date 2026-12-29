@@ -194,7 +194,9 @@ ePWM1 为同步源，ePWM2～6 从零相位同步。六相按 A、B、C、U、V�
 
 [PECtrl Monitor](../A09_Tools/PeMonitor/README.md) 是独立的 Windows 上位机，不加入控制器构建。一个[采集会话](../A09_Tools/PeMonitor/src/pe_monitor/core/session.py)拥有一个物理通道。接收线程按批复制驱动缓冲区并分配顺序号，处理线程发布信号与统计，记录线程独立将原始帧写入 SQLite。监控数值的过期只影响 PC 显示。记录按接收批次划定边界，不能把 PC 收到报文的时刻当作 DSP 采样拍。
 
-GUI 和 CLI 通过[本机服务](../A09_Tools/PeMonitor/src/pe_monitor/service/server.py)分别查询同一会话，按各自的游标取历史。关闭客户端保留采集和记录，显式断开才会释放通道。上位机不发送应用帧。CAN 控制器在正常模式仍参与总线应答。离线回放只读文件，不连接设备。
+GUI、CLI 和 [Python 只读接口](../A09_Tools/PeMonitor/src/pe_monitor/api.py)通过[本机服务](../A09_Tools/PeMonitor/src/pe_monitor/service/server.py)分别查询同一会话，按各自的游标取历史。关闭客户端保留采集和记录，显式断开才会释放通道。上位机不发送应用帧。CAN 控制器在正常模式仍参与总线应答。离线回放只读文件，不连接设备。
+
+新会话以原始报文为默认视图。速率由服务在打开时选定，单次值优先于本机配置，缺省 1 Mbit/s。可选协议只参与解释。原始帧先分发至记录和处理两条队列，处理或客户端历史的缺口与文件丢失分开报告。V2 允许空协议快照，V1 保持只读。时标回退、时间来源切换或序号缺口会分段，先识别原始序列的间断，再过滤 ID。关闭失败保留错误会话。
 
 <a id="f28335-command"></a>
 

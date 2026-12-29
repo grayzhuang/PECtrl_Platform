@@ -75,3 +75,56 @@ def test_concurrent(server, tmp_path):
     owner.query("shutdown")
     t.join(2)
     assert not t.is_alive()
+
+
+def test_busy_before_write_only(monkeypatch):
+    """等待空闲后另一个客户端可能先接入。只在写入前等待，禁止重发。"""
+    from pe_monitor.config import MonitorError
+    from pe_monitor.service import ipc
+
+    handles = []
+    waits = []
+    sent = []
+
+    class Handle:
+        def Close(self):
+            handles.append("closed")
+
+    def open_pipe(*args):
+        handles.append("open")
+        if len(handles) < 3:
+            raise ipc.pywintypes.error(231, "CreateFile", "busy")
+        return Handle()
+
+    def fail_read(handle):
+        raise ipc.pywintypes.error(231, "ReadFile", "busy")
+
+    monkeypatch.setattr(ipc.win32file, "CreateFile", open_pipe)
+    monkeypatch.setattr(ipc.win32pipe, "WaitNamedPipe", lambda name, ms: waits.append(ms))
+    monkeypatch.setattr(ipc, "write", lambda handle, obj: sent.append(obj))
+    monkeypatch.setattr(ipc, "read", fail_read)
+    command = {"request_id": "once", "method": "disconnect"}
+    with pytest.raises(MonitorError) as exc:
+        ipc.request(command, "unused")
+    assert exc.value.code == 7
+    assert sent == [command] and handles == ["open", "open", "open", "closed"]
+    assert len(waits) == 2 and 0 < waits[1] <= waits[0] <= 1000
+
+
+def test_pipe_wait_budget(monkeypatch):
+    from pe_monitor.config import MonitorError
+    from pe_monitor.service import ipc
+
+    def busy(*args):
+        raise ipc.pywintypes.error(231, "CreateFile", "busy")
+
+    class Clock:
+        monotonic = staticmethod(iter([0, 0.25, 0.75, 1.0]).__next__)
+
+    waits = []
+    monkeypatch.setattr(ipc, "time", Clock)
+    monkeypatch.setattr(ipc.win32file, "CreateFile", busy)
+    monkeypatch.setattr(ipc.win32pipe, "WaitNamedPipe", lambda name, ms: waits.append(ms))
+    with pytest.raises(MonitorError) as exc:
+        ipc.request({"request_id": "deadline"}, "unused")
+    assert exc.value.code == 7 and waits == [750, 250]

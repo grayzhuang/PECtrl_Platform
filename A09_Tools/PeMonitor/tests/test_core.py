@@ -205,10 +205,10 @@ def test_io_failure(session, tmp_path, monkeypatch):
     real = sqlite3.connect
 
     class Fail(sqlite3.Connection):
-        def executemany(self, sql, *args):
+        def execute(self, sql, *args):
             if "INTO frames" in sql:
                 raise sqlite3.OperationalError("磁盘写入失败")
-            return super().executemany(sql, *args)
+            return super().execute(sql, *args)
 
     monkeypatch.setattr(sqlite3, "connect", lambda name: real(name, factory=Fail))
     session.start_record(tmp_path / "full")

@@ -3,6 +3,7 @@
 import json
 import struct
 import threading
+import time
 
 import pywintypes
 import win32api
@@ -82,13 +83,20 @@ def write(h, obj):
 def request(payload, name=None):
     path = name or endpoint()
     try:
-        try:
-            h = win32file.CreateFile(path, READ_WRITE, 0, None, 3, win32con.FILE_FLAG_OVERLAPPED, None)
-        except pywintypes.error as exc:
-            if exc.winerror != 231:
-                raise
-            win32pipe.WaitNamedPipe(path, 1000)
-            h = win32file.CreateFile(path, READ_WRITE, 0, None, 3, win32con.FILE_FLAG_OVERLAPPED, None)
+        # WaitNamedPipe 不预留实例。并发客户端可能抢先接入，共用原 1 s 等待预算。
+        # 仅重试尚未建立的连接。写入或读取出错时不得重发管理请求。
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                h = win32file.CreateFile(
+                    path, READ_WRITE, 0, None, 3, win32con.FILE_FLAG_OVERLAPPED, None
+                )
+                break
+            except pywintypes.error as exc:
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if exc.winerror != 231 or remaining_ms < 1:
+                    raise
+                win32pipe.WaitNamedPipe(path, remaining_ms)
         try:
             write(h, payload)
             response = read(h)
@@ -98,14 +106,21 @@ def request(payload, name=None):
         finally:
             h.Close()
     except (OSError, EOFError, pywintypes.error) as exc:
-        raise MonitorError(f"服务不可达或请求结果待确认 {payload['request_id']} · {exc}", 7) from exc
+        raise MonitorError(
+            f"服务不可达或请求结果待确认 {payload['request_id']} · {exc}", 7
+        ) from exc
 
 
 def serve_one(h, server, slots):
     try:
         data = read(h)
         response = server.dispatch(data)
-        write(h, response)
+        try:
+            write(h, response)
+        except MonitorError as exc:
+            response.pop("result", None)
+            response.update(ok=False, code=2, error=str(exc))
+            write(h, response)
         # 等待读端关闭，避免异步写完成后提前释放未读字节。
         transfer(h, 1, 1000)
     except (OSError, EOFError, ValueError, MonitorError, pywintypes.error):
@@ -123,7 +138,14 @@ def listen(server, name=None, ready=None):
     # 始终保留一个实例，防止服务处理请求时另一进程创建同名首实例。
     def create(flag):
         return win32pipe.CreateNamedPipe(
-            path, 3 | win32con.FILE_FLAG_OVERLAPPED | flag, 8, 32, 65536, 65536, 1000, security
+            path,
+            3 | win32con.FILE_FLAG_OVERLAPPED | flag,
+            8,
+            32,
+            65536,
+            65536,
+            1000,
+            security,
         )
 
     slots = threading.BoundedSemaphore(16)

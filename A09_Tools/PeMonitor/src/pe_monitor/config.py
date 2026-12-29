@@ -15,6 +15,15 @@ class MonitorError(Exception):
     def __init__(self, message, code=2):
         super().__init__(message)
         self.code = code
+        self.reason = {
+            2: "INVALID_ARGUMENT",
+            3: "DEVICE_ERROR",
+            4: "NO_DATA",
+            5: "FILE_ERROR",
+            6: "INCOMPLETE",
+            7: "UNAVAILABLE",
+            8: "CONFLICT",
+        }.get(code, "ERROR")
 
 
 def load_config():
@@ -25,7 +34,10 @@ def load_config():
 def profile_path(alias):
     if alias == "demo":
         return DEMO
-    value = load_config().get("profiles", {}).get(alias)
+    profiles = load_config().get("profiles", {})
+    if not isinstance(profiles, dict):
+        raise MonitorError("profiles 应为别名表")
+    value = profiles.get(alias)
     if not value:
         raise MonitorError(f"未登记配置 {alias}")
     return Path(value)
@@ -93,9 +105,40 @@ def doctor():
             result["manifests"] = {
                 p.name: check_manifest(p) for p in (dll, dll.parent / "kerneldlls" / "usbcan.dll")
             }
-    except (OSError, MonitorError) as exc:
+    except (OSError, MonitorError, ValueError, TypeError) as exc:
         result["sdk_error"] = str(exc)
-    result["profiles"] = {
-        p: load_profile(profile_path(p)).name for p in ["demo", *load_config().get("profiles", {})]
-    }
+    from .hardware.zlg_vci import BIT_TIMING
+
+    result.update(
+        raw_available=True,
+        supported_bitrates=list(BIT_TIMING),
+        profiles={},
+        profile_errors={},
+    )
+    try:
+        cfg = load_config()
+    except (ValueError, OSError) as exc:
+        cfg = {}
+        result["config_error"] = str(exc)
+    result["default_bitrate"] = cfg.get("default_bitrate", 1000000)
+    if type(result["default_bitrate"]) is not int or result["default_bitrate"] not in BIT_TIMING:
+        result["default_bitrate"] = None
+        result["bitrate_error"] = "本机默认值不可用，请修改配置或显式指定速率"
+    profiles = cfg.get("profiles", {})
+    if not isinstance(profiles, dict):
+        result["config_error"] = "profiles 应为别名表"
+        profiles = {}
+    for p in ["demo", *profiles]:
+        try:
+            result["profiles"][p] = load_profile(profile_path(p)).name
+        except (
+            OSError,
+            MonitorError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            result["profiles"][p] = None
+            result["profile_errors"][p] = str(exc)
     return result

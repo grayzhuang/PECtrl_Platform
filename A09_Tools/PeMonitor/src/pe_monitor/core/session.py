@@ -20,7 +20,7 @@ class Session:
         self.rx = threading.Thread(target=self.receive_loop, name="CAN")
         self.process = threading.Thread(target=self.process_loop, name="Decode")
         self.boundary = threading.Lock()
-        self.rec = self.error = None
+        self.rec = self.error = self.close_error = None
         self.stopping = False
         self.received = 0
         self.state = "Opening"
@@ -49,6 +49,8 @@ class Session:
         self.process.join(5)
         if self.rx.is_alive() or self.process.is_alive():
             raise MonitorError("尚未完成关闭", 8)
+        if self.close_error:
+            raise MonitorError(self.close_error, 3)
 
     def record_active(self):
         return self.rec is not None and self.rec.thread.is_alive()
@@ -83,7 +85,13 @@ class Session:
     def receive_loop(self):
         try:
             self.info.update(
-                self.source.open(**{k: self.options[k] for k in ("channel", "mode", "index")})
+                self.source.open(
+                    **{
+                        k: self.options[k]
+                        for k in ("channel", "mode", "index", "bitrate")
+                        if k in self.options
+                    }
+                )
             )
             self.monitor.tick_ns = self.info.get("tick_ns")
             self.state = "Monitoring"
@@ -107,10 +115,18 @@ class Session:
                     if not self.queue.put(batch) and r and r.state == "Recording":
                         if r.diagnostics and r.diagnostics[-1][0] + 1 == batch[0].seq:
                             _, start, _ = r.diagnostics[-1]
-                            r.diagnostics[-1] = (self.received, start, "处理队列连续缺口，原始记录独立")
+                            r.diagnostics[-1] = (
+                                self.received,
+                                start,
+                                "处理队列连续缺口，原始记录独立",
+                            )
                         else:
                             r.diagnostics.append(
-                                (self.received, batch[0].ns, "处理队列缺口，原始记录独立")
+                                (
+                                    self.received,
+                                    batch[0].ns,
+                                    "处理队列缺口，原始记录独立",
+                                )
                             )
         except Exception as exc:  # noqa: BLE001  线程边界必须上报终态，不能让客户端继续相信旧数据。
             self.error = str(exc)
@@ -123,7 +139,8 @@ class Session:
             try:
                 self.source.close()
             except Exception as exc:  # noqa: BLE001  线程边界必须上报终态，不能让客户端继续相信旧数据。
-                self.error = str(exc)
+                self.close_error = f"设备关闭未确认，禁止重新打开 · {exc}"
+                self.error = self.close_error
             self.state = "Error" if self.error else "Idle"
             self.ready.set()
 

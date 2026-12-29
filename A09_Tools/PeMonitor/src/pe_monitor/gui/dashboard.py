@@ -50,6 +50,13 @@ class Dashboard(W.QWidget):
         meta = info["meta"]
         v = W.QVBoxLayout(self.body)
         v.setContentsMargins(0, 0, 0, 0)
+        if info.get("raw"):
+            self.raw_text = W.QLabel()
+            self.raw_text.setWordWrap(True)
+            self.raw_text.setStyleSheet("font-size:16px; padding:24px;")
+            v.addWidget(self.raw_text)
+            v.addStretch()
+            return
         grid = W.QGridLayout()
         v.addLayout(grid)
         for i, k in enumerate(info["cards"]):
@@ -93,10 +100,24 @@ class Dashboard(W.QWidget):
             v.addStretch()
 
     def update_status(self, s, scope):
+        if s.get("raw"):
+            age = s.get("last_frame_ns")
+            last = f"{(s['host_ns'] - age) / 1e6:.1f} ms 前" if age is not None else "未收到"
+            self.note.setText("RAW  ·  未解析产品信号或故障")
+            self.raw_text.setText(
+                f"接收 {s['received']:,} 帧     {s.get('time_source', 'unknown')} 时标     报文类型 {s['id_count']}     最近一帧 {last}\n"
+                f"处理队列缺失 {s.get('process_queue', {}).get('lost', 0)} 帧     已提交 {(s.get('record') or {}).get('committed_frames', 0)} 帧\n"
+                "在 CAN 报文页按 ID 聚合或定位序号。在实时波形页选择 ID 和 B0～B7，B4.0 表示第五字节最低位。"
+            )
+            return
         hb = s["heartbeat"]
         age = hb["progress_age_ms"]
         progress = "未见" if age is None else f"{age:.0f} ms 前"
-        msg = [f"心跳变化   {progress}", f"重复   {hb['repeated']}", f"不连续   {hb['discontinuities']}"]
+        msg = [
+            f"心跳变化   {progress}",
+            f"重复   {hb['repeated']}",
+            f"不连续   {hb['discontinuities']}",
+        ]
         if s.get("mirror_mismatch"):
             msg.append("两桥状态不一致")
         if s["last_fault_bits"]:
@@ -111,7 +132,9 @@ class Dashboard(W.QWidget):
             value.setText(formatted(m, v) + "  " + (m["unit"] if ok else ""))
             value.setStyleSheet(f"font-size:21px;font-weight:600;color:{color}")
             age = v["age_ms"]
-            quality.setText(QUALITY[v["quality"]] + (f"   ·   {age:.0f} ms" if age is not None else ""))
+            quality.setText(
+                QUALITY[v["quality"]] + (f"   ·   {age:.0f} ms" if age is not None else "")
+            )
             quality.setStyleSheet("color:#8ea5bd;font-size:12px")
         if scope.zero is None:
             return

@@ -5,8 +5,7 @@ import math
 import tomllib
 from typing import NamedTuple
 
-import cantools
-from cantools.database.errors import DecodeError
+from .config import MonitorError
 
 
 class Frame(NamedTuple):
@@ -32,6 +31,12 @@ def load_profile(path):
 
 class Profile:
     def __init__(self, text, dbc):
+        try:
+            import cantools
+            from cantools.database.errors import DecodeError
+        except ImportError as exc:
+            raise MonitorError("DBC 解析需要安装 pe-monitor[dbc]，可改用 RAW") from exc
+        self.decode_error = DecodeError
         self.text, self.dbc = text, dbc
         self.cfg = cfg = tomllib.loads(text)
         self.name = cfg["name"]
@@ -42,7 +47,10 @@ class Profile:
             source = dbc.decode("utf-8-sig")
         except UnicodeDecodeError:
             source = dbc.decode("gb18030")
-        db = cantools.database.load_string(source, database_format="dbc")
+        try:
+            db = cantools.database.load_string(source, database_format="dbc")
+        except Exception as exc:
+            raise ValueError(f"DBC 解析失败 {exc}") from exc
         self.messages = {m.frame_id: m for m in db.messages if not m.is_extended_frame}
         for key, length in cfg.get("required", {}).items():
             if int(key) not in self.messages or self.messages[int(key)].length != length:
@@ -94,7 +102,7 @@ class Profile:
             return None
         try:
             raw = m.decode(f.data, scaling=False, decode_choices=False)
-        except (DecodeError, ValueError):
+        except (self.decode_error, ValueError):
             return None
         out = {}
         fields = self.fields[f.can_id]
@@ -108,3 +116,38 @@ class Profile:
             else:
                 out[key] = (v, "Valid")
         return out
+
+
+def describe(profile):
+    if profile is None:
+        return {
+            "name": "RAW · 原始报文",
+            "raw": True,
+            "digest": None,
+            "meta": {},
+            "plots": [],
+            "cards": [],
+            "trends": [],
+        }
+    return dict(profile.describe(), raw=False)
+
+
+def classify(f, profile):
+    """帧结构先于解码意图，远程帧只保留请求长度。"""
+    if (
+        not 0 <= f.dlc <= 8
+        or len(f.data) != (0 if f.remote else f.dlc)
+        or not 0 <= f.can_id <= (0x1FFFFFFF if f.extended else 0x7FF)
+    ):
+        return "malformed", None
+    if profile is None:
+        return "not_requested", None
+    if f.remote or f.extended:
+        return "not_applicable", None
+    m = profile.messages.get(f.can_id)
+    if not m:
+        return "unmapped", None
+    if f.dlc != m.length:
+        return "length_mismatch", None
+    values = profile.decode(f)
+    return ("decoded" if values is not None else "decode_error"), values

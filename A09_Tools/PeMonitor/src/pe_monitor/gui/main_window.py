@@ -10,9 +10,11 @@ from PySide6 import QtCore as C
 from PySide6 import QtGui as G
 from PySide6 import QtWidgets as W
 
+from .. import __version__
 from ..client import Client
 from ..config import load_config
 from ..hardware.replay import ReplaySource
+from ..protocol import classify, describe
 from .dashboard import QUALITY, Dashboard, formatted
 from .scope import Scope
 
@@ -40,7 +42,9 @@ def fill(t, rows):
 
 
 class Feed:
-    def __init__(self, path, speed, client):
+    def __init__(self, path, speed, client, view=None):
+        self.view = view
+        self.caps = {}
         self.path, self.speed = path, speed
         self.client = client or Client()
         self.replay = None
@@ -53,14 +57,30 @@ class Feed:
 
     def poll(self, action=None):
         now = time.monotonic()
+        self.located = None
         if self.path:
             if not self.replay:
                 replay = ReplaySource()
-                replay.open(self.path)
+                replay.open(self.path, self.view)
                 self.replay = replay
-                self.info = replay.profile.describe()
+                self.info = describe(replay.profile)
                 self.last = now
             r = self.replay
+            if action and action[0] == "locate":
+                seq = action[1]
+                item = next(r.capture.read_frames(from_seq=seq, to_seq=seq), None)
+                if item:
+                    status, values = classify(item, r.profile)
+                    self.located = dict(
+                        item.json(),
+                        decode_status=status,
+                        decoded=values,
+                        time_source="device"
+                        if item.valid and r.capture.info.get("tick_ns")
+                        else "host",
+                        source_sha256=r.capture.source_digest(),
+                        record_id=r.capture.info.get("record_id"),
+                    )
             if action and action[0] == "seek":
                 self.position = r.duration * action[1]
                 r.seek(self.position)
@@ -75,14 +95,23 @@ class Feed:
             status = dict(
                 state="Replay",
                 session_id="replay",
-                received=r.monitor.seq,
+                received=r.played,
                 generation=self.generation,
-                profile=r.profile.name,
-                record=r.capture.info,
+                profile=self.info["name"],
+                record={
+                    k: v
+                    for k, v in r.capture.info.items()
+                    if k not in ("decoder", "dbc_b64", "profile_text")
+                },
+                warning=r.capture.warning,
+                tick_ns=r.capture.info.get("tick_ns"),
                 source=r.capture.info.get("source"),
                 progress=self.position / (r.duration or 1),
                 **r.monitor.snapshot(r.now),
             )
+
+            integrity = r.capture.integrity()
+            status["record"].update(integrity, complete=integrity["record_complete"])
 
             def query(kind, **args):
                 if kind == "stats":
@@ -90,14 +119,34 @@ class Feed:
                 return r.monitor.read_since(kind, now=r.now, **args)
         else:
             if not self.started:
-                self.client.start()
+                hello = self.client.start() or {}
+                self.caps = hello.get("capabilities", {})
                 self.started = True
-            if action:
-                self.client.query(action[0], **action[1])
+            if action and action[0] == "locate":
+                seq = action[1]
+                rows = self.client.query(
+                    "frames",
+                    session=self.sid,
+                    by_seq=True,
+                    after_seq=seq - 1,
+                    through_seq=seq,
+                )["rows"]
+                self.located = rows[0] if rows else None
+            elif action:
+                try:
+                    self.client.query(action[0], **action[1])
+                except Exception:
+                    if action[0] == "connect":
+                        self.started = False
+                    raise
             status = self.client.query("status")
             sid = status["session_id"]
+            status["capabilities"] = self.caps
             if not sid:
+                if self.sid:
+                    self.caps = self.client.query("hello").get("capabilities", {})
                 self.sid = self.info = self.cursor = None
+                status["capabilities"] = self.caps
                 return status, None, [], None
 
             def query(kind, **args):
@@ -107,10 +156,20 @@ class Feed:
                 self.info = query("profile")
                 self.cursor = None
                 self.sid = sid
+        if action and action[0] == "locate":
+            status["located"] = self.located
         pages = []
-        end = None
+        end = as_of = None
         for _ in range(8):
-            page = query("recent", after_seq=self.cursor, through_seq=end, seconds=60)
+            raw = self.info.get("raw", False)
+            page = query(
+                "frames" if raw else "recent",
+                after_seq=self.cursor,
+                through_seq=end,
+                seconds=5 if raw else 60,
+                **({"as_of_ns": as_of} if as_of and not self.path else {}),
+            )
+            as_of = page["as_of_ns"]
             pages.append(page)
             self.cursor = page["next_after_seq"]
             end = page["through_seq"]
@@ -118,7 +177,10 @@ class Feed:
                 break
         detail = None
         if now - self.details >= 0.2:
-            detail = (query("frames", after_seq=max(0, status["as_of_seq"] - 150)), query("stats"))
+            detail = (
+                query("frames", after_seq=max(0, status["as_of_seq"] - 150)),
+                query("stats"),
+            )
             self.details = now
         return status, self.info, pages, detail
 
@@ -128,12 +190,12 @@ class Feed:
 
 
 class MainWindow(W.QMainWindow):
-    def __init__(self, path=None, speed=1, client=None, settings=None):
+    def __init__(self, path=None, speed=1, client=None, settings=None, view=None):
         super().__init__()
         self.setWindowTitle("PECtrl Monitor   /   只读工作区")
         self.resize(1380, 880)
         self.settings = settings or C.QSettings("PECtrl", "Monitor")
-        self.feed = Feed(path, speed, client)
+        self.feed = Feed(path, speed, client, view)
         self.pool = ThreadPoolExecutor(1)
         self.pending = self.action = self.sid = self.rid = None
         self.last_status = {}
@@ -157,7 +219,17 @@ class MainWindow(W.QMainWindow):
         rawbox = W.QVBoxLayout(rawpage)
         self.filter = W.QLineEdit(placeholderText="按十六进制 ID 或报文名过滤")
         self.aggregate = W.QCheckBox("按 ID 聚合")
-        rawbox.addWidget(self.filter)
+        searchbar = W.QHBoxLayout()
+        self.seq_search = W.QLineEdit(placeholderText="会话序号")
+        self.seq_search.setMaxLength(19)
+        self.seq_search.setMaximumWidth(155)
+        self.seq_search.returnPressed.connect(self.locate)
+        searchbar.addWidget(self.filter)
+        searchbar.addWidget(self.seq_search)
+        find_frame = W.QPushButton("定位原帧")
+        find_frame.clicked.connect(self.locate)
+        searchbar.addWidget(find_frame)
+        rawbox.addLayout(searchbar)
         rawbox.addWidget(self.aggregate)
         rawbox.addWidget(self.raw)
         self.raw.installEventFilter(self)
@@ -178,7 +250,8 @@ class MainWindow(W.QMainWindow):
         left.setMinimumWidth(255)
         left.setMaximumWidth(355)
         layout = W.QVBoxLayout(left)
-        layout.addWidget(W.QLabel("PECtrl   /   MONITOR     0.1"))
+        layout.setSpacing(5)
+        layout.addWidget(W.QLabel(f"PECtrl   /   MONITOR     {__version__}"))
         self.summary = W.QLabel("等待数据")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -200,8 +273,15 @@ class MainWindow(W.QMainWindow):
             layout.addWidget(self.slider)
         else:
             form = W.QFormLayout()
+            form.setVerticalSpacing(5)
             self.profile = W.QComboBox()
-            self.profile.addItems([*load_config().get("profiles", {}), "demo"])
+            self.bitrate = W.QComboBox()
+            self.profile.addItem("RAW · 无 DBC")
+            try:
+                aliases = load_config().get("profiles", {})
+            except (ValueError, OSError):
+                aliases = {}
+            self.profile.addItems([*(aliases if isinstance(aliases, dict) else {}), "demo"])
             self.index = W.QSpinBox()
             self.channel, self.mode = W.QComboBox(), W.QComboBox()
             self.channel.addItems(["请选择", "CAN0", "CAN1"])
@@ -210,11 +290,12 @@ class MainWindow(W.QMainWindow):
                 ("协议", self.profile),
                 ("设备索引", self.index),
                 ("通道", self.channel),
+                ("波特率", self.bitrate),
                 ("模式", self.mode),
             ]:
                 form.addRow(label, w)
             layout.addLayout(form)
-            self.connect_btn = button("连接设备   ·   1 Mbit/s", self.connect_device)
+            self.connect_btn = button("连接设备", self.connect_device)
             self.disconnect_btn = button("断开共享设备", self.disconnect_device)
             self.duration = W.QSpinBox()
             self.duration.setRange(0, 86400)
@@ -230,6 +311,9 @@ class MainWindow(W.QMainWindow):
             button("重新附加服务", self.reattach)
         self.tree = W.QTreeWidget()
         self.tree.setHeaderLabels(["信号目录"])
+        self.tree.setMinimumHeight(40)
+        self.tree.itemDoubleClicked.connect(self.select_raw)
+        self.tree.hide()
         layout.addWidget(self.tree, 1)
         button("离开查看", self.close)
         if not path:
@@ -275,14 +359,41 @@ class MainWindow(W.QMainWindow):
         if not self.action:
             self.action = (op, args)
 
+    def select_raw(self, item, _column):
+        key = item.data(0, C.Qt.UserRole)
+        if key:
+            self.filter.setText(key)
+            index = self.scope.raw_id.findData(key)
+            if index >= 0:
+                self.scope.raw_id.setCurrentIndex(index)
+                self.tabs.setCurrentIndex(1)
+            else:
+                self.tabs.setCurrentIndex(3)
+
+    def locate(self):
+        n = self.seq_search.text()
+        if self.sid and n.isdecimal() and 0 < int(n) < 2**63:
+            self.enqueue("locate", int(n))
+        else:
+            self.log("请选择数据源并输入正整数序号")
+
     def connect_device(self):
+        if not self.bitrate.count():
+            self.log("服务不支持 V0.2，请核对版本")
+            return
+        if self.bitrate.currentData() is None:
+            self.log("请选择有效的波特率")
+            return
         if not self.channel.currentIndex() or not self.mode.currentIndex():
             self.log("请明确选择通道和应答模式")
             return
         self.enqueue(
             "connect",
             {
-                "profile": self.profile.currentText(),
+                "profile": self.profile.currentText() if self.profile.currentIndex() else None,
+                (
+                    "bitrate" if self.bitrate.currentIndex() else "expected_default"
+                ): self.bitrate.currentData(),
                 "channel": self.channel.currentIndex() - 1,
                 "mode": ("listen", "normal")[self.mode.currentIndex() - 1],
                 "index": self.index.value(),
@@ -291,7 +402,10 @@ class MainWindow(W.QMainWindow):
 
     def disconnect_device(self):
         sid = self.sid
-        if W.QMessageBox.question(self, "影响全部客户端", f"断开共享会话 {sid}？") == W.QMessageBox.Yes:
+        if (
+            W.QMessageBox.question(self, "影响全部客户端", f"断开共享会话 {sid}？")
+            == W.QMessageBox.Yes
+        ):
             self.enqueue("disconnect", {"session": sid})
 
     def record(self):
@@ -357,7 +471,38 @@ class MainWindow(W.QMainWindow):
         self.rid = r.get("record_id")
         if not self.feed.path:
             active = r.get("state") in ("Recording", "Starting", "Finalizing")
-            self.connect_btn.setEnabled(not sid)
+            caps = status.get("capabilities", {})
+            if self.bitrate.property("caps") != str(caps) or self.sid and not sid:
+                self.bitrate.clear()
+                if caps.get("raw"):
+                    rate = caps["default_bitrate"]
+                    self.bitrate.addItem(
+                        f"默认 · {rate} bit/s" if rate else "默认值无效 · 请选档", rate
+                    )
+                    for b in caps["bitrates"]:
+                        self.bitrate.addItem(
+                            "1 Mbit/s" if b == 1000000 else f"{b // 1000} kbit/s", b
+                        )
+                else:
+                    self.log("当前服务未声明 V0.2 连接能力，请核对版本")
+                self.bitrate.setProperty("caps", str(caps))
+            if sid and self.sid != sid:
+                self.bitrate.setCurrentIndex(
+                    self.bitrate.findText(
+                        "1 Mbit/s"
+                        if status.get("bitrate") == 1000000
+                        else f"{(status.get('bitrate') or 0) // 1000} kbit/s"
+                    )
+                )
+                self.index.setValue(status.get("index", 0))
+                self.channel.setCurrentIndex(status.get("channel", 0) + 1)
+                self.profile.setCurrentIndex(
+                    self.profile.findText(status["profile"]) if status.get("profile") else 0
+                )
+                self.mode.setCurrentIndex({"listen": 1, "normal": 2}.get(status.get("mode"), 0))
+            for w in (self.bitrate, self.index, self.profile, self.channel, self.mode):
+                w.setEnabled(not sid)
+            self.connect_btn.setEnabled(not sid and bool(self.bitrate.count()))
             self.disconnect_btn.setEnabled(bool(sid) and not active)
             self.record_btn.setEnabled(status["state"] == "Monitoring" and not active)
             self.stop_btn.setEnabled(bool(active))
@@ -365,12 +510,19 @@ class MainWindow(W.QMainWindow):
             self.slider.setValue(round(1000 * status["progress"]))
         if self.generation != status.get("generation", 0):
             self.generation = status["generation"]
+            self.raw.setRowCount(0)
             self.scope.clear()
             self.last_ui = 0
         if self.sid != sid:
             self.sid = sid
             self.rate_sample = self.rate = self.last_event = None
             self.tree.clear()
+            self.tree.setVisible(bool(info))
+            self.tree.setHeaderLabels(
+                ["报文目录 · 双击查看" if info and info.get("raw") else "信号目录"]
+            )
+            self.raw_keys = ()
+            self.filter.clear()
             self.scope.clear()
             self.overview.setRowCount(0)
             self.raw.setRowCount(0)
@@ -385,19 +537,42 @@ class MainWindow(W.QMainWindow):
                         groups[group] = W.QTreeWidgetItem(self.tree, [group])
                     W.QTreeWidgetItem(groups[group], [m["label"] + "  " + key])
                 self.meta = info["meta"]
-                saved = self.settings.value("channels/" + info["digest"])
+                saved = (
+                    self.settings.value("channels/" + info["digest"]) if info["digest"] else None
+                )
+                if info.get("raw"):
+                    if self.tabs.currentIndex() == 0:
+                        self.tabs.setCurrentIndex(3)
+                    self.tabs.setTabEnabled(2, False)
+                else:
+                    self.tabs.setTabEnabled(2, True)
+                if status.get("warning"):
+                    self.log(status["warning"])
                 self.scope.configure(info, json.loads(saved) if saved else None)
                 self.digest = info["digest"]
                 self.log("附加 " + sid)
         if not info:
             self.banner.setText("●   服务空闲     /     未连接设备    ·    只读")
-            self.summary.setText("选择设备、协议和工作模式")
+            self.summary.setText("选择设备、通道、配置速率和工作模式")
             self.statusBar().clearMessage()
             return
+        if "located" in status:
+            hit = status["located"]
+            if hit:
+                self.sample = W.QMessageBox(self)
+                self.sample.setWindowTitle("会话样本")
+                self.sample.setText(json.dumps(hit, indent=2, ensure_ascii=False))
+                self.sample.open()
+            else:
+                self.log("该序号不在可用范围，请查封存记录")
         for page in pages:
-            self.scope.append(page)
+            if info.get("raw"):
+                self.scope.append_raw(page)
+            else:
+                self.scope.append(page)
             if page["gap"]:
-                self.log(f"客户端历史缺口 {page['gap']}")
+                label = "回放视窗跳过" if self.feed.path else "客户端历史缺口"
+                self.log(f"{label} {page['gap']}")
         if self.tabs.currentIndex() == 1:
             self.scope.render()
         now = time.monotonic()
@@ -432,20 +607,34 @@ class MainWindow(W.QMainWindow):
             and not r.get("complete")
             else ""
         )
+        if self.feed.path:
+            sid = str(r.get("record_id") or "—")[:8]
         self.banner.setText(
             f"●   {source}   /   {state}    ·    {info['name']}    ·    {sid}    ·    {r.get('state', '未记录')}"
             + warning
         )
         origin = r if self.feed.path else status
         summary = ""
+        rate_label = (
+            "1 Mbit/s"
+            if origin.get("bitrate") == 1000000
+            else f"{origin['bitrate'] // 1000} kbit/s"
+            if origin.get("bitrate")
+            else "速率未知"
+        )
+        detail_label = (
+            f"报文类型 {status.get('id_count', 0)}"
+            if info.get("raw")
+            else f"心跳 {status['heartbeat']['value']}"
+        )
         if r:
             summary = f"\n记录 {str(r.get('record_id', ''))[:8]}  ·  {r.get('file_bytes', 0) / 1048576:.1f} MiB"
             if r.get("state") == "Recording" and r.get("deadline_ns"):
                 remain = max(0, (r["deadline_ns"] - status["host_ns"]) / 1e9)
                 summary += f"  ·  剩余 {remain:.1f} s"
         self.summary.setText(
-            f"{origin.get('model', '')}  {origin.get('mode', '')}  通道 {origin.get('channel', '—')}\n"
-            f"心跳 {status['heartbeat']['value']}   接收 {status['received']:,} 帧\n"
+            f"{origin.get('model', '')}  {origin.get('mode', '')}  通道 {origin.get('channel', '—')}\n适配器速率  {rate_label}\n"
+            f"{detail_label}   接收 {status['received']:,} 帧\n"
             f"固件身份未核实    {status.get('error') or ''}{summary}"
         )
         rows = []
@@ -454,7 +643,13 @@ class MainWindow(W.QMainWindow):
             val = formatted(m, v)
             age = v["age_ms"]
             rows.append(
-                [m["label"], val, m["unit"], QUALITY[v["quality"]], "—" if age is None else f"{age:.1f}"]
+                [
+                    m["label"],
+                    val,
+                    m["unit"],
+                    QUALITY[v["quality"]],
+                    "—" if age is None else f"{age:.1f}",
+                ]
             )
         fill(self.overview, rows)
         self.faults.setPlainText(
@@ -474,6 +669,11 @@ class MainWindow(W.QMainWindow):
                 ensure_ascii=False,
             )
         )
+        if info.get("raw"):
+            self.faults.setPlainText(
+                "未解析产品故障 · RAW\n"
+                + json.dumps(status["events"], ensure_ascii=False, indent=2)
+            )
         self.records.setPlainText(
             json.dumps(
                 {k: v for k, v in r.items() if k not in ("profile_text", "dbc_b64")},
@@ -492,34 +692,96 @@ class MainWindow(W.QMainWindow):
 
     def show_raw(self, page, stats):
         self.raw_data = page["rows"]
-        search = self.filter.text().lower()
+        self.raw.setColumnCount(7)
+        if self.last_status.get("raw"):
+            keys = tuple(stats["intervals"])
+            if keys != self.raw_keys:
+                self.raw_keys = keys
+                self.tree.clear()
+                for key in keys:
+                    item = W.QTreeWidgetItem(self.tree, [key])
+                    item.setData(0, C.Qt.UserRole, key)
+        self.aggregate.setText(
+            "按 ID 汇总" if stats.get("statistics_complete", True) else "按 ID 汇总 · 统计受限"
+        )
+        search = self.filter.text().strip().lower().removeprefix("0x")
         names = {m["can_id"]: m["message"] for m in self.meta.values()}
+
+        def visible(tag):
+            return search in (tag + " " + names.get(int(tag.split(":")[1], 16), "")).lower()
+
         if self.aggregate.isChecked():
-            self.raw.setHorizontalHeaderLabels(["ID", "计数", "均值 / μs", "最大 / μs", "无效"])
-            fill(
-                self.raw,
-                [
-                    [i, v["count"], v["mean_us"], v["max_us"], v["invalid"]]
-                    for i, v in stats["intervals"].items()
-                    if search in (i + " " + names.get(int(i.split(":")[1], 16), "")).lower()
-                ],
+            self.raw.setHorizontalHeaderLabels(
+                ["ID", "计数", "首序号", "末序号", "DLC", "均值 / μs", "最大 / μs"]
             )
-        else:
-            self.raw.setHorizontalHeaderLabels(["ID", "时刻 / ns", "DLC", "原始数据", "序号"])
-            fill(
-                self.raw,
+            rows = [
                 [
-                    [f"{x['can_id']:03X}", x["ns"], x["dlc"], x["data"], x["seq"]]
-                    for x in self.raw_data
-                    if search in (f"{x['can_id']:03X} " + names.get(x["can_id"], "")).lower()
-                ],
+                    key,
+                    v["count"],
+                    v.get("first_seq", "—"),
+                    v.get("last_seq", "—"),
+                    ", ".join(map(str, v.get("dlc", {}))),
+                    round(v["mean_us"], 2) if v["mean_us"] is not None else "—",
+                    v["max_us"] if v["max_us"] is not None else "—",
+                ]
+                for key, v in stats["intervals"].items()
+                if visible(key)
+            ]
+        else:
+            self.raw.setHorizontalHeaderLabels(
+                ["ID", "时刻 / ns", "DLC", "原始数据", "序号", "变化字节", "时标来源"]
+            )
+            rows = []
+            previous = {}
+            for x in self.raw_data:
+                key = f"{'EXT' if x['extended'] else 'STD'}:{x['can_id']:03X}" + (
+                    ":RTR" if x["remote"] else ""
+                )
+                if not visible(key):
+                    continue
+                diff = "—"
+                current = x["data"].split()
+                segment = x.get("segment")
+                if x["remote"] or x.get("decode_status") == "malformed":
+                    previous.pop(key, None)
+                else:
+                    if key in previous:
+                        prev, seg = previous[key]
+                        if seg == segment and len(prev) == len(current):
+                            diff = (
+                                " ".join(f"B{i}" for i, d in enumerate(current) if d != prev[i])
+                                or "同前"
+                            )
+                    previous[key] = current, segment
+                rows.append(
+                    [
+                        key,
+                        x["ns"],
+                        x["dlc"],
+                        x["data"],
+                        x["seq"],
+                        diff,
+                        x.get("time_source", "—"),
+                    ]
+                )
+        fill(self.raw, rows)
+        for col in (1, 3):
+            self.raw.horizontalHeader().setSectionResizeMode(
+                col,
+                W.QHeaderView.ResizeToContents
+                if not self.aggregate.isChecked()
+                else W.QHeaderView.Stretch,
             )
 
     def show_frame(self, row, col):
         if not self.aggregate.isChecked():
+            if not self.raw.item(row, 4) or not self.raw.item(row, 4).text().isdigit():
+                return
             seq = int(self.raw.item(row, 4).text())
-            frame = next(f for f in self.raw_data if f["seq"] == seq)
-            lines = [f"#{seq}    {frame['data']}"]
+            frame = next((f for f in self.raw_data if f["seq"] == seq), None)
+            if not frame:
+                return
+            lines = [f"#{seq}    {frame['data']}   {frame.get('decode_status', '')}"]
             for key, (value, quality) in (frame["decoded"] or {}).items():
                 meta = self.meta[key]
                 lines.append(
@@ -528,8 +790,14 @@ class MainWindow(W.QMainWindow):
             W.QMessageBox.information(self, "报文详情", "\n".join(lines))
 
     def eventFilter(self, obj, event):
-        if obj is self.raw and event.type() == C.QEvent.KeyPress and event.matches(G.QKeySequence.Copy):
-            W.QApplication.clipboard().setText("\t".join(x.text() for x in self.raw.selectedItems()))
+        if (
+            obj is self.raw
+            and event.type() == C.QEvent.KeyPress
+            and event.matches(G.QKeySequence.Copy)
+        ):
+            W.QApplication.clipboard().setText(
+                "\t".join(x.text() for x in self.raw.selectedItems())
+            )
             return True
         return super().eventFilter(obj, event)
 
@@ -539,10 +807,12 @@ class MainWindow(W.QMainWindow):
             return
         self.closed = True
         self.timer.stop()
-        if self.sid and hasattr(self, "digest"):
+        if self.sid and getattr(self, "digest", None):
             self.settings.setValue(
                 "channels/" + self.digest,
-                json.dumps([[box.currentData() for box, _ in items] for _, items in self.scope.panels]),
+                json.dumps(
+                    [[box.currentData() for box, _ in items] for _, items in self.scope.panels]
+                ),
             )
         self.settings.setValue("layout", self.saveState())
         self.pool.submit(self.feed.close)
@@ -550,11 +820,11 @@ class MainWindow(W.QMainWindow):
         super().closeEvent(event)
 
 
-def launch(path=None, speed=1):
+def launch(path=None, speed=1, view=None):
     if not 0 < speed <= 100:
         raise ValueError("播放速度应在 0 到 100 之间")
     app = W.QApplication.instance() or W.QApplication([])
-    window = MainWindow(path, speed)
+    window = MainWindow(path, speed, view=view)
     app.windows_open = [window]
     window.show()
     app.exec()
