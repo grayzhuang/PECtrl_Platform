@@ -31,7 +31,7 @@ if(UNIX)
 endif()
 
 add_library(pe_interface INTERFACE)
-target_include_directories(pe_interface INTERFACE A04_Interface)
+target_include_directories(pe_interface INTERFACE A04_Interface A03_ControlLib)
 
 add_library(pe_asw STATIC A02_ASW/Loop_Ctrl.c)
 target_include_directories(pe_asw PUBLIC A02_ASW)

@@ -42,8 +42,7 @@ if ($Mode -eq 'check') {
     foreach ($entry in $links | Where-Object { $_.type -eq '1' -and $_.locationURI -like 'PE_ROOT/*' }) {
         $sources += Join-Path $root ($entry.locationURI -replace '^PE_ROOT/','')
     }
-    $dirs = @(($sources | ForEach-Object { Split-Path -Parent $_ }) + "$root/A04_Interface" | Sort-Object -Unique)
-    $sources += @(Get-ChildItem -LiteralPath $dirs -File -Filter '*.h' | Select-Object -ExpandProperty FullName)
+    $sources = @(& "$PSScriptRoot/inputs.ps1" -Source $sources)
     $newer = @(Get-Item -LiteralPath $sources | Where-Object { $_.LastWriteTimeUtc -gt $stamp.UtcDateTime.AddSeconds(1) })
     if ($newer) { Write-Warning '检测到比映像更新的本地输入，仅报告已有映像的结构检查结果。' }
     [pscustomobject]@{

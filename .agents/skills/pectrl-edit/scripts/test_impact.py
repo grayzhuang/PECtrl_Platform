@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""用实际源码的内存副本核对分派和 TI 中断识别，不改动被审文件。"""
+"""用实际源码的内存副本核对控制库引用、分派和 TI 中断识别，不改动被审文件。"""
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +29,29 @@ class ImpactTest(unittest.TestCase):
         # 即使接口名和端口都没变，导入脚本退回旧目录也应判为待复核。
         self.check_change(impact.IMPORTER, "fullfile(root, 'A03_ControlLib', 'Common', 'Regulator')",
                           "fullfile(root, 'A03_ControlLib')", "Common")
+
+    def test_control_includes(self):
+        test = "A07_Tests/Unit/ControlLib/Test_Ctrl_Lib.c"
+        for path, old, new in [
+            (impact.DTP, "Common/Regulator/PI_Reg_Internal.h", "PI_Reg_Internal.h"),
+            (impact.LOOP, "Common/Regulator/PI_Reg.h", "PI_Reg.h"),
+            ("A04_Interface/Drive_IO.h", "DTP_PMSM/DTP_PMSM_Ctrl.h", "DTP_Ctrl.h"),
+            ("A03_ControlLib/Common/Signal/Sig_Proc.h", "Common/Math/Math_Const.h", "Math_Const.h"),
+            (test, '#include "Common/Filter/LPF.h"', '/*\n#include "Common/Filter/LPF.h"\n*/'),
+        ]:
+            with self.subTest(path=path):
+                self.check_change(path, old, new, path)
+
+    def test_control_names(self):
+        # 同目录短名、跨目录路径及注释均合法。不同目录的同名对象仍会混淆目标清单。
+        files = dict(self.files)
+        files[impact.PI] += '\n/*\n#include "DTP_Ctrl.h"\n*/\n'
+        review = []
+        impact.check_control_headers(files, review)
+        self.assertEqual(review, [])
+        files["A03_ControlLib/DTP/pi_reg.c"] = ""
+        impact.check_control_headers(files, review)
+        self.assertIn(impact.PI, "\n".join(review))
 
     def test_current_ref(self):
         # 断开公开引用入口，其他电流路径仍然存在，不能用它们代替这条调用链。

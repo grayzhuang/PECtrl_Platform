@@ -88,9 +88,7 @@ if ($ti) {
     }
 }
 
-# 同目录及接口头文件只用于提示可能的时效问题，不能替代编译器依赖分析。
-$includeDirs = @(($inputs | ForEach-Object { Split-Path -Parent $_ }) + "$root/A04_Interface" | Sort-Object -Unique)
-$headers = @(Get-ChildItem -LiteralPath $includeDirs -File -Filter '*.h' | Select-Object -ExpandProperty FullName)
+$inputs = @(& "$PSScriptRoot/inputs.ps1" -Source $inputs)
 if ($run) {
     $logDir = Join-Path $root 'Build/Logs'
     [void][IO.Directory]::CreateDirectory($logDir)
@@ -199,7 +197,7 @@ $threshold = if ($run) { $start } else {
     $dated = if ($renew.Count) { Get-Item -LiteralPath $renew } else { $artifacts }
     ($dated | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
 }
-$newer = @(Get-Item -LiteralPath ($inputs + $headers) | Where-Object { $_.LastWriteTimeUtc -gt $threshold } | Select-Object -ExpandProperty FullName)
+$newer = @(Get-Item -LiteralPath $inputs | Where-Object { $_.LastWriteTimeUtc -gt $threshold } | Select-Object -ExpandProperty FullName)
 if ($newer) {
     if ($run) { throw "构建期间输入发生变化，请复核 $($newer -join ', ')" }
     Write-Warning '检测到比已有产物更新的输入，请核对 NewerInputs。'

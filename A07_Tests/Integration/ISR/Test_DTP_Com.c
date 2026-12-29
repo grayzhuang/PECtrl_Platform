@@ -592,7 +592,7 @@ static int Codec(void)
     return 0;
 }
 
-/** @brief 核对反馈报文的量化、故障位和通道顺序。 */
+/** @brief 核对反馈报文的量化、故障位、通道顺序和积压时各组的采样时刻。 */
 static int Feedback(void)
 {
     Struct_DTP_Com C={0};
@@ -644,13 +644,30 @@ static int Feedback(void)
     In.is_Pos_Valid=true;
     for(int Swap=0;Swap<2;++Swap) {
         C=(Struct_DTP_Com){.is_Scope=true};
-        In.Cur_Phs_Meas=(Struct_Phs){{3,Swap?-3:0,Swap?0:-3,0,6,-6}};
+        In.Cur_Phs_Meas=(Struct_Phs){{3,Swap?-3.0f:0.0f,Swap?0.0f:-3.0f,0,6,-6}};
         for(int i=0;i<100;++i) DTP_Com_Publish(&C,&In,&Out,&State,4025);
         DTP_Com_Pack(&C);
         CHECK(C.Tx.Pending==127 && (C.Tx.Data[PE_CAN_E1].MDL>>16)==0x4523UL);
         CHECK(C.Tx.Data[PE_CAN_F0].MDL==0x40400000UL);
         CHECK(C.Tx.Data[PE_CAN_F0].MDH==(Swap?0xbfddb3d7UL:0x3fddb3d7UL));
     }
+    /* ABC 三相电流测量值之和不为零。第 10 拍示波组保持到后台打包，两个轴分别为
+     * 5/3 和根号三 A，按单精度倒数及乘积分别舍入。第 100 拍状态组另取新样本。 */
+    C=(Struct_DTP_Com){.is_Scope=true};
+    In.Cur_Phs_Meas=(Struct_Phs){{2,1,-2,0,3,-3}};
+    for(int i=0;i<9;++i) DTP_Com_Publish(&C,&In,&Out,&State,4025);
+    CHECK(!C.Scope.is_Ready && !C.Status.is_Ready);
+    DTP_Com_Publish(&C,&In,&Out,&State,4025);
+    CHECK(C.Scope.is_Ready && !C.Status.is_Ready);
+    In.Cur_Phs_Meas=(Struct_Phs){{4,-2,1,0,6,-6}};
+    for(int i=10;i<99;++i) DTP_Com_Publish(&C,&In,&Out,&State,4025);
+    CHECK(C.Scope.is_Ready && !C.Status.is_Ready && C.Tx_Dropped==8);
+    DTP_Com_Publish(&C,&In,&Out,&State,4025);
+    CHECK(C.Scope.is_Ready && C.Status.is_Ready && C.Tx_Dropped==9);
+    DTP_Com_Pack(&C);
+    CHECK(C.Tx.Pending==127 && (C.Tx.Data[PE_CAN_E1].MDL>>16)==0x4523UL);
+    CHECK(C.Tx.Data[PE_CAN_F0].MDL==0x3fd55556UL && C.Tx.Data[PE_CAN_F0].MDH==0x3fddb3d7UL);
+
     Struct_DTP_Flt Bits={.Flt=PE_F_SENSOR};
     for(unsigned i=0;i<6;++i) {
         const uint32_t Expected[]={1024,512,256,65536,32768,16384};

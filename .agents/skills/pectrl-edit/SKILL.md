@@ -37,6 +37,8 @@ description: 审阅或修改 PECtrl_Platform 的 C 接口、控制实现、产�
 
 在平台根目录执行 [impact.py](scripts/impact.py)，使用 Python 3.9+ 标准库。默认检查公开 PI、间接调用、C Caller 映射和两级多实例测试。`pi_path` 区分直接调用（`direct`）与共享轴计算（`shared_axis`），按对应路径检查。指定其他 C 标识符时只定位源码与 MATLAB 脚本中的引用。
 
+默认检查还核对控制库同名文件和字面包含路径。同目录可用引号短名，跨目录从 `A03_ControlLib` 根解析。对 PI 与低通的 C 调用另查直接包含的声明头。宏展开和条件编译下的实际依赖由对应目标编译验证。
+
 ```powershell
 $impact = './.agents/skills/pectrl-edit/scripts/impact.py'
 python -B $impact

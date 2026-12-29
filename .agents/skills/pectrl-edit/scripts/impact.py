@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""只读定位公开源码中的 C 符号。默认核对 PI、端口、调用路径、测试分派和多实例隔离。"""
+"""只读定位公开源码中的 C 符号。默认核对控制库引用、PI、端口、调用路径、测试分派和多实例隔离。"""
 import argparse
 import csv
 from collections import defaultdict, deque
@@ -468,6 +468,46 @@ def check_tests(files, bodies, graph, result, review):
     return implementations.get(("test_drive", "Test_Isolation"))
 
 
+def check_control_headers(files, review):
+    """只检查控制库的字面包含路径。引号可就近查找同目录头，跨目录从 A03 根解析。"""
+    root = "A03_ControlLib/"
+    names = {}
+    for path in files:
+        if path.startswith(root) and path.endswith((".c", ".h")):
+            key = Path(path).name.casefold()
+            if key in names:
+                review.append(f"控制库文件同名 {names[key]}、{path}")
+            names[key] = path
+
+    old = {"DTP_Ctrl.h", "DTP_Ctrl_Internal.h", "Cur_Cmd_Gen.h", "PWM_Mod.h"}
+    required = {PUBLIC: root + "Common/Regulator/PI_Reg.h", AXIS: AXIS_HEADER,
+                "LPF_Step": root + "Common/Filter/LPF.h"}
+    include = re.compile(r'(?m)^[ \t]*(#)[ \t]*include[ \t]*(?:"([^"\n]+)"|<([^>\n]+)>)')
+    for path, text in files.items():
+        if not path.endswith((".c", ".h")):
+            continue
+        code = IGNORED.sub(mask, text)
+        found = set()
+        for match in include.finditer(text):
+            if code[match.start(1)] != "#":  # 块注释内的示例不算包含指令。
+                continue
+            name = match[2] or match[3]
+            base = Path(name).name
+            local = path.rsplit("/", 1)[0] + "/" + name
+            if match[2] and "/" not in name and local in files:
+                found.add(local)
+            elif root + name in files:
+                found.add(root + name)
+            elif (base.casefold() in names or base in old
+                  or name.startswith(("Common/", "DTP/", "DTP_PMSM/", root))):
+                line = text.count("\n", 0, match.start()) + 1
+                review.append(f"{path}:{line} 无法从控制库包含根解析 {name}")
+        if path.endswith(".c"):
+            for fn, header in required.items():
+                if header not in found and re.search(rf"\b{fn}\s*\(", code):
+                    review.append(f"{path} 使用 {fn}，缺少直接引用 {header}")
+
+
 def inspect(files, symbol=PUBLIC):
     review, fail = [], []
     refs, bodies, graph = scan(files, symbol, review)
@@ -479,6 +519,7 @@ def inspect(files, symbol=PUBLIC):
             if not files.get(file):
                 review.append(f"{file} 缺失或为空")
         result[AXIS] = refs[AXIS]
+        check_control_headers(files, review)
         # 只要共享轴实现留下任一标志，就检查完整声明、定义和两处调用，避免半迁移退回旧规则。
         use_axis = (AXIS_HEADER in files or any(r["kind"] != "matlab" for r in refs[AXIS])
                     or any(re.search(r'(?m)^\s*#\s*include\s*[<"](?:Common/Regulator/)?PI_Reg_Internal\.h[>"]', files.get(f, ""))
