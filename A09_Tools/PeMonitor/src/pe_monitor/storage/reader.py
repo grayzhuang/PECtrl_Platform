@@ -10,6 +10,7 @@ from itertools import batched
 from pathlib import Path
 
 from ..analysis import Timeline, frame_type, matches, scan, select_ids
+from ..checks import check_rows, make_rule
 from ..config import MonitorError, profile_path
 from ..core.monitor import Monitor
 from ..protocol import Frame, Profile, classify, load_profile
@@ -196,6 +197,21 @@ class Capture:
         for f in self.read_frames(**window):
             t.advance(f)
             yield f, t
+
+    def check(self, kind, *, can_id, frame, **options):
+        """在同一只读快照内核验完整性与目标规则。"""
+        spec = make_rule(kind, can_id, frame, **options)
+        info = self.provenance()
+        info.update(source="file", source_sha256=self.source_digest())
+        window = dict(
+            start_ns=self.info.get("start_ns"),
+            end_ns=self.info.get("end_ns"),
+            first_seq=info["record_first_seq"],
+            through_seq=info["record_last_seq"],
+            gap=info["first_gap"],
+        )
+        # 全记录判定按序号扫描，异常主机时标不能让中间帧落在查询范围外。
+        return check_rows(spec, self.timed(from_seq=1), info, window)
 
     def discover(self, can_id=None, frame=None, *, ids=None, _inspect=False, **window):
         ids = select_ids(can_id, ids, frame)

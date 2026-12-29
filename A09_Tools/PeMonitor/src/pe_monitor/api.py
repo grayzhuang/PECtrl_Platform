@@ -3,6 +3,7 @@
 import time
 
 from .analysis import Timeline, matches, scan, select_ids
+from .checks import check_rows, duration_ns, make_rule, match_wait, target
 from .client import Client
 from .config import MonitorError
 from .protocol import Frame
@@ -63,6 +64,7 @@ class MonitorClient:
 
     def __init__(self, client, session_id, state, view):
         self.client = client
+        self.instance = getattr(client, "service_id", None)
         self.session_id = session_id
         self.state = state
         self.view = view
@@ -73,6 +75,138 @@ class MonitorClient:
 
     def __exit__(self, *args):
         self.client = None
+
+    def _live_status(self):
+        if self.client is None:
+            raise MonitorError("观察端已关闭", 7)
+        state = self.client.query("status", session=self.session_id)
+        if (
+            getattr(self.client, "service_id", None) != self.instance
+            or state.get("session_id") != self.session_id
+        ):
+            raise MonitorError("服务或会话已更换", 8)
+        if state["state"] != "Monitoring":
+            raise MonitorError(state.get("error") or "采集已中断", 3, window=self.window.copy())
+        return state
+
+    def _live_window(self, duration, *, raw=True, window=None):
+        """冻结接收边界，追赶处理队列。只读有界增量，不回取旧窗口。"""
+        span = duration_ns(duration)
+        w = self.window = {} if window is None else window
+        initial = self._live_status()
+        cursor = initial["received"]
+        start = initial["host_ns"]
+        deadline = start + span
+        lost = initial["process_queue"]["lost"]
+        w.update(
+            after_seq=cursor,
+            start_ns=start,
+            end_ns=deadline,
+            first_seq=None,
+            through_seq=cursor,
+            gap=None,
+            truncated=False,
+        )
+        w["lost_at_start"] = lost
+        clock = Timeline(initial.get("tick_ns"))
+        final = None
+        while True:
+            remaining = (deadline - time.monotonic_ns()) / 1e9
+            time.sleep(min(0.05, max(0, remaining)) if final is None else 0.005)
+            state = self._live_status()
+            if not raw and state.get("decoder_error"):
+                raise MonitorError("默认解释已中断", 7, window=w.copy())
+            if final is None and state["host_ns"] >= deadline:
+                final = state["received"]
+            upper = state["as_of_seq"]
+            if final is not None:
+                upper = min(upper, final)
+            if upper > cursor:
+                for page in pages(
+                    self.client,
+                    "frames",
+                    session=self.session_id,
+                    raw=raw,
+                    after_seq=cursor,
+                    through_seq=upper,
+                    by_seq=True,
+                ):
+                    w["gap"] = w["gap"] or page["gap"]
+                    w["truncated"] |= page["truncated"]
+                    for row in page["rows"]:
+                        if not start < row["ns"] <= deadline:
+                            continue
+                        f = frame_from_row(row)
+                        clock.advance(f)
+                        w["first_seq"] = w["first_seq"] or f.seq
+                        w["through_seq"] = f.seq
+                        yield f, clock, row
+                    cursor = page["next_after_seq"]
+            if state["process_queue"]["lost"] != lost:
+                w["truncated"] = True
+            if final is not None and cursor >= final:
+                break
+            if time.monotonic_ns() >= deadline + 1000000000:
+                w["truncated"] = True
+                break
+        self._live_status()
+
+    def wait(self, *, timeout, can_id=None, frame=None, signal=None, changed=False):
+        """等待第一条新报文或两个新鲜有效值之间的首次变化。"""
+        expiry = signal_id = None
+        if signal is None:
+            if changed:
+                raise MonitorError("--changed 需要指定信号")
+            selector = target(can_id, frame)
+        else:
+            if not changed or can_id is not None or frame is not None:
+                raise MonitorError("信号变化条件与报文条件互斥")
+            if self.client is None:
+                raise MonitorError("观察端已关闭", 7)
+            meta = self.client.query("profile", session=self.session_id)["meta"].get(signal)
+            if not meta:
+                raise MonitorError("当前会话未定义该信号")
+            signal_id = meta.get("can_id")
+            expiry = duration_ns(meta["expiry_ms"], "ms")
+            selector = {"signal": signal, "changed": True}
+        rows = self._live_window(timeout, raw=signal is None)
+        hit = match_wait(rows, selector, expiry, signal_id)
+        if hit:
+            state = self._live_status()
+            self.window["truncated"] |= (
+                state["process_queue"]["lost"] != self.window["lost_at_start"]
+            )
+            self.window["end_ns"] = hit["ns"]
+        if self.window["gap"] or self.window["truncated"]:
+            outcome, reason, code = "INCONCLUSIVE", "INSUFFICIENT_COVERAGE", 10
+        elif hit:
+            outcome, reason, code = "MATCHED", "TARGET_SEEN", 0
+        else:
+            outcome, reason, code = "NO_MATCH", "TARGET_TIMEOUT", 4
+        return dict(
+            result_version=2,
+            operation="wait",
+            source="session",
+            session_id=self.session_id,
+            selector=selector,
+            window=self.window,
+            sample=hit,
+            result=outcome,
+            reason=reason,
+            exit_code=code,
+        )
+
+    def check(self, kind, *, can_id, frame, duration, **options):
+        spec = make_rule(kind, can_id, frame, **options)
+        info = dict(
+            source="session",
+            session_id=self.session_id,
+            channel=self.state["channel"],
+            bitrate=self.state["bitrate"],
+        )
+        window = {}
+        rows = self._live_window(duration, window=window)
+        return check_rows(spec, ((f, t) for f, t, _ in rows), info, window)
 
     def _pages(self, *, seconds=None, duration=None, from_seq=None, to_seq=None):
         if self.client is None:

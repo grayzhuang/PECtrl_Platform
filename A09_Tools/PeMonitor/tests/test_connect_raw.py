@@ -4,19 +4,14 @@ import json
 import sys
 import time
 
-import numpy as np
 import pytest
 from conftest import Synthetic, until
 from pe_monitor import cli
 from pe_monitor.api import Capture, MonitorClient
 from pe_monitor.config import MonitorError
-from pe_monitor.gui.main_window import MainWindow
-from pe_monitor.gui.scope import Scope
 from pe_monitor.hardware import zlg_vci
 from pe_monitor.protocol import describe
 from pe_monitor.service.server import MANAGE
-from PySide6 import QtCore as C
-from PySide6 import QtWidgets as W
 from test_core import FakeSdk
 
 
@@ -132,6 +127,9 @@ def test_old_server(monkeypatch):
 
 
 def test_gui_raw_attach(local, qtbot, tmp_path, server):
+    from pe_monitor.gui.main_window import MainWindow
+    from PySide6 import QtCore as C
+
     before = Synthetic.opens
     config = tmp_path / "default.toml"
     config.write_text("default_bitrate = 250000")
@@ -186,6 +184,9 @@ def test_gui_raw_attach(local, qtbot, tmp_path, server):
 
 
 def test_scope_raw(qtbot):
+    import numpy as np
+    from pe_monitor.gui.scope import Scope
+
     scope = Scope()
     qtbot.addWidget(scope)
     scope.configure(describe(None))
@@ -215,6 +216,10 @@ def test_scope_raw(qtbot):
 
 
 def test_close_from_gui(local, qtbot, tmp_path, server, monkeypatch, capsys):
+    from pe_monitor.gui.main_window import MainWindow
+    from PySide6 import QtCore as C
+    from PySide6 import QtWidgets as W
+
     state = run(*CONNECT)
     sid = state["session_id"]
 

@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pe-monitor"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.12"
-dependencies = ["numpy>=1.26,<3", "PySide6>=6.7,<7", "pyqtgraph>=0.13,<1", "pywin32>=306; sys_platform == 'win32'"]
+dependencies = ["pywin32>=306; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
+gui = ["numpy>=1.26,<3", "PySide6>=6.7,<7", "pyqtgraph>=0.13,<1"]
 dbc = ["cantools>=39,<43"]
 test = ["pytest>=8", "pytest-qt>=4.4"]
 

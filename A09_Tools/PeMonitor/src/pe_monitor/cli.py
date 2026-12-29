@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .analysis import TYPES, validate_selector
 from .api import Capture, MonitorClient, collect, pages, require_raw
+from .checks import OPTIONS
 from .client import Client
 from .config import MonitorError, doctor
 
@@ -24,8 +25,18 @@ def bitrate(value, available):
     raise MonitorError(f"波特率无效，可选 bit/s {available}")
 
 
-def parser():
-    p = argparse.ArgumentParser(prog="pe-monitor", description="只读 CAN 监控与记录")
+AUTOMATION = ("capture", "check", "wait")
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise MonitorError(message)
+
+
+def parser(automation=False):
+    # 未知选项由顶层解析器报告。自动化命令的两层解析错误均交给 main 输出 JSON。
+    parser_type = Parser if automation else argparse.ArgumentParser
+    p = parser_type(prog="pe-monitor", description="只读 CAN 监控与记录")
     subs = p.add_subparsers(dest="action", required=True)
 
     def command(name, session=False):
@@ -82,6 +93,30 @@ def parser():
             r.add_argument("--to-seq", type=int)
         else:
             r.add_argument("--duration", type=float)
+    w = command("wait", True)
+    w.add_argument("--timeout", required=True)
+    w.add_argument("--signal")
+    w.add_argument("--changed", action="store_true")
+    w.add_argument("--id", type=lambda s: int(s, 0))
+    w.add_argument("--frame", choices=TYPES)
+    cap = command("capture", True)
+    cap.add_argument("--duration", required=True)
+    cap.add_argument("--timeout")
+    cap.add_argument("--output", required=True, type=Path)
+    cap.add_argument("--notes", default="")
+    cks = command("check")
+    cks.add_argument("kind", choices=OPTIONS)
+    src = cks.add_mutually_exclusive_group(required=True)
+    src.add_argument("--file", type=Path)
+    src.add_argument("--session")
+    cks.add_argument("--id", required=True, type=lambda s: int(s, 0))
+    cks.add_argument("--frame", required=True, choices=TYPES)
+    cks.add_argument("--duration")
+    for names in OPTIONS.values():
+        for name in names:
+            cks.add_argument(
+                "--" + name.replace("_", "-"), type=str if name.endswith("_ms") else int
+            )
     r = command("record", True)
     r.add_argument("op", choices=["start", "status", "stop"])
     r.add_argument("--duration", type=float)
@@ -183,11 +218,41 @@ def observe(a, c):
 
 def run(a):
     cmd = a.action
+    if cmd == "check":
+        if a.session is not None and a.duration is None:
+            raise MonitorError("在线检查须指定 --duration")
+        options = {
+            k: v for names in OPTIONS.values() for k in names if (v := getattr(a, k)) is not None
+        }
+        if a.file is not None:
+            if a.duration is not None:
+                raise MonitorError("文件检查使用整个记录")
+            with Capture.open(a.file, view="raw") as source:
+                return source.check(a.kind, can_id=a.id, frame=a.frame, **options)
+        with MonitorClient.attach(a.session, client=Client()) as source:
+            return source.check(a.kind, can_id=a.id, frame=a.frame, duration=a.duration, **options)
+    if cmd == "wait":
+        with MonitorClient.attach(a.session, client=Client()) as source:
+            return source.wait(
+                timeout=a.timeout, can_id=a.id, frame=a.frame, signal=a.signal, changed=a.changed
+            )
+    if cmd == "capture":
+        from .capture import capture_record
+
+        return capture_record(
+            Client(), a.session, a.output, a.duration, timeout=a.timeout, notes=a.notes
+        )
+
     if cmd in ("discover", "inspect", "frames"):
         return read_window(a)
     view = "raw" if getattr(a, "raw", False) else getattr(a, "profile", None)
     if cmd in ("gui", "replay"):
-        from .gui.main_window import launch
+        try:
+            from .gui.main_window import launch
+        except ModuleNotFoundError as exc:
+            if exc.name.split(".")[0] not in {"PySide6", "pyqtgraph", "numpy"}:
+                raise
+            raise MonitorError("图形功能需要安装 pe-monitor[gui]") from exc
 
         return launch(getattr(a, "file", None), getattr(a, "speed", 1), view)
     if cmd == "doctor":
@@ -281,8 +346,9 @@ def emit(value, compact):
 
 
 def main():
-    a = parser().parse_args()
+    auto = len(sys.argv) > 1 and sys.argv[1] in AUTOMATION
     try:
+        a = parser(automation=auto).parse_args()
         value = run(a)
         if value is not None:
             if a.action in ("frames", "inspect", "discover"):
@@ -305,7 +371,7 @@ def main():
                     code, reason = 0, "OBSERVED"
                 value.update(exit_code=code, reason=reason)
             emit(value, a.json or getattr(a, "jsonl", False))
-            if a.action in ("frames", "inspect", "discover", "monitor"):
+            if auto or a.action in ("frames", "inspect", "discover", "monitor"):
                 return value["exit_code"]
             if isinstance(value, dict) and (
                 value.get("record_complete") is False or value.get("state") == "Incomplete"
@@ -313,6 +379,17 @@ def main():
                 return 6
         return 0
     except KeyboardInterrupt:
+        if auto:
+            emit(
+                dict(
+                    operation=sys.argv[1],
+                    result_version=2,
+                    result="ERROR",
+                    reason="INTERRUPTED",
+                    exit_code=130,
+                ),
+                True,
+            )
         return 130
     except (
         MonitorError,
@@ -331,9 +408,24 @@ def main():
             if isinstance(exc, (ValueError, KeyError))
             else 1,
         )
+        if auto:
+            emit(
+                dict(
+                    getattr(exc, "details", {}),
+                    operation=sys.argv[1],
+                    result_version=2,
+                    result="ERROR",
+                    exit_code=code,
+                    reason=getattr(exc, "reason", "FILE_ERROR" if code == 5 else "ERROR"),
+                    error=str(exc),
+                ),
+                True,
+            )
+            return code
         print(
             json.dumps(
                 {
+                    **getattr(exc, "details", {}),
                     "code": code,
                     "error": str(exc),
                     "reason": getattr(exc, "reason", "ERROR"),

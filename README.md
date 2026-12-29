@@ -6,7 +6,7 @@
 
 调试双三相驱动时，从 [DTP 配置索引](A00_Products/DTP/README.md) 进入电机参数、控制器整定、故障保护和 CCS 本地 Ovrd。
 
-[PECtrl Monitor](A09_Tools/PeMonitor/README.md) 是独立的 Python 只读 CAN 监控工具。GUI、CLI 与 Python 只读接口共享本机采集服务。默认采集原始帧，支持可选 DBC、波特率选择、ID 与位变化统计、SQLite 记录、CSV 导出和离线波形回放。常规 C 构建不依赖该工具。
+[PECtrl Monitor](A09_Tools/PeMonitor/README.md) 是独立的只读 CAN 实验 CLI。可用 [Python 脚本](A09_Tools/PeMonitor/examples/can_smoke.py) 等待目标报文、定时记录和自动检查出现性、长度、周期及计数器。基础安装支持 RAW、速率选择、SQLite、CSV 和离线判定，GUI 和 DBC 分别可选。详见 [Agent 入口](A09_Tools/PeMonitor/Agent.md)。常规 C 构建不依赖该工具。
 
 ## 第一次运行
 

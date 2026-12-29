@@ -52,6 +52,7 @@
 | [pectrl-build](.agents/skills/pectrl-build/SKILL.md) | 检查产物、编译、PC 回归、离线链接或 RAM 构建 |
 | [pectrl-mbd-debug](.agents/skills/pectrl-mbd-debug/SKILL.md) | 分析仿真记录、同输入回放或闭环回归 |
 | [pectrl-hw-debug](.agents/skills/pectrl-hw-debug/SKILL.md) | 分析板端记录、波形及获准的在线观测 |
+| [pectrl-can-debug](.agents/skills/pectrl-can-debug/SKILL.md) | 用 PECtrl Monitor CLI 查询 CAN 记录、执行获准的采集和通信规则检查 |
 | [ccs-debug](.agents/skills/ccs-debug/SKILL.md) | 访问 CCS 工程、会话、TI 串口或 SysConfig |
 
 ## 开发任务与文档维护

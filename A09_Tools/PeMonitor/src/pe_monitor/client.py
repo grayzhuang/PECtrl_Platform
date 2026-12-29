@@ -23,9 +23,31 @@ class Client:
             "method": method,
             "params": params,
         }
-        reply = request(req, self.name)
+        from .service.server import MANAGE
+
+        management = method in MANAGE
+        context = {}
+        if management:
+            self.last_request_id = req["request_id"]
+            context = dict(
+                request_id=self.last_request_id,
+                service_id=self.service_id,
+                session_id=params.get("session"),
+            )
+        try:
+            reply = request(req, self.name)
+        except (MonitorError, KeyboardInterrupt) as exc:
+            if not management:
+                raise
+            if isinstance(exc, KeyboardInterrupt):
+                raise MonitorError(
+                    "管理操作已中断，请核对请求结果", 130, unconfirmed=True, **context
+                ) from exc
+            exc.details.update(context, unconfirmed=True)
+            exc.reason = "REQUEST_UNCONFIRMED"
+            raise
         if not reply["ok"]:
-            raise MonitorError(reply["error"], reply["code"])
+            raise MonitorError(reply["error"], reply["code"], **context)
         self.service_id = reply["service_id"]
         return reply["result"]
 

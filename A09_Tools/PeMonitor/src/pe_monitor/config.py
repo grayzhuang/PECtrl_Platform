@@ -4,18 +4,20 @@ import ctypes as c
 import importlib.util
 import os
 import struct
-import tomllib
 from pathlib import Path
+
+import tomllib
 
 ROOT = Path(os.getenv("LOCALAPPDATA", Path.home())) / "PeMonitor"
 DEMO = Path(__file__).parent / "examples" / "demo.toml"
 
 
 class MonitorError(Exception):
-    def __init__(self, message, code=2):
+    def __init__(self, message, code=2, *, reason=None, **details):
         super().__init__(message)
         self.code = code
-        self.reason = {
+        self.details = details
+        self.reason = reason or {
             2: "INVALID_ARGUMENT",
             3: "DEVICE_ERROR",
             4: "NO_DATA",
@@ -23,6 +25,8 @@ class MonitorError(Exception):
             6: "INCOMPLETE",
             7: "UNAVAILABLE",
             8: "CONFLICT",
+            10: "INSUFFICIENT_COVERAGE",
+            130: "INTERRUPTED",
         }.get(code, "ERROR")
 
 
@@ -98,6 +102,12 @@ def doctor():
         "python_bits": struct.calcsize("P") * 8,
         "missing": [d for d in deps if not importlib.util.find_spec(d)],
     }
+    missing = result["missing"]
+    result.update(
+        gui_available=not any(x in missing for x in ("PySide6", "pyqtgraph", "numpy")),
+        dbc_available="cantools" not in missing,
+        ipc_available=os.name == "nt" and "win32pipe" not in missing,
+    )
     try:
         dll = check_sdk()
         result["sdk"] = str(dll)
@@ -107,6 +117,7 @@ def doctor():
             }
     except (OSError, MonitorError, ValueError, TypeError) as exc:
         result["sdk_error"] = str(exc)
+    result["sdk_available"] = "sdk" in result and "sdk_error" not in result
     from .hardware.zlg_vci import BIT_TIMING
 
     result.update(

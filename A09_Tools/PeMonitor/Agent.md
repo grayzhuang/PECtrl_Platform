@@ -1,6 +1,6 @@
 # 用 CLI 和 Python 复查 CAN 原始报文
 
-V0.2 适用于未知协议、旧固件和已登记协议。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
+V0.3 适用于未知协议、旧固件和已登记协议。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
 
 ## 只读入口
 
@@ -52,6 +52,24 @@ def inspect_session(session_id):
 ```
 
 `attach` 只附加，退出上下文释放本地引用。在线逐帧读取结束后检查 `source.window`。文件可用 `source.integrity()` 查看已保存帧数、首末序号和首个缺口。读取原始数据不要求导入 DBC 解析器。
+
+## 可重复执行的实验
+
+按[实验说明](README.md#一次通信实验)选择入口。有原始记录直接使用 `check --file`，只观测新增数据用 `wait` 或 `check --session ... --duration ...`。仅当明确获准录制时使用 `capture` 或 [can_smoke.py](examples/can_smoke.py) 的在线分支。它会核对已建立的会话和工况，退出时保留共享连接。先等待再录制不能保证捕获首帧。
+
+```python
+from pe_monitor.api import Capture
+
+def check_record(path):
+    with Capture.open(path, view="raw") as src:
+        return src.check("length", can_id=0x140, frame="std-data", dlc=7)
+```
+
+`MonitorClient.attach(sid)` 上的 `check` 还需指定 `duration`，`wait` 使用 `timeout`，单位均为秒。可用 `src.wait(can_id=0x140, frame="std-data", timeout=5)`。返回结果字典，参数、文件或访问故障会抛出异常。缺协议可直接取字节交给独立分析脚本。不要将临时解码器上传给服务。
+
+1. 对照子命令退出码和 `reason`。检查违反为 9，先复查 `first_violation` 及其相邻原始序号。6 或 10 表示证据不足，保留已经找到的反例。等待返回 4 时区分单纯查询和实验明确要求目标必须到达。
+2. `capture` 中断或超时，查同会话 `record status`。管理请求回执不明时，核对原服务实例和 `request_id`，通过 `result` 查原请求，再比较记录号与路径。缓存过期不能说明未执行。不要盲重试或接管后来的任务。
+3. 复现实验选择新目录，固定原始文件摘要和规则，记录实际运行版本。采集区间完整与判据合格分别说明。计数器违反不等于 USB 丢帧，CAN 状态也不能替代芯片内部逐拍证据。
 
 ## 报告结果
 
