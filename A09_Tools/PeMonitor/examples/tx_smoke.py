@@ -18,7 +18,6 @@ from pe_monitor.service.server import Server
 from pe_monitor.storage.recorder import Recorder
 from pe_monitor.tx import load_action
 
-
 # 子进程先核实一次性管道名，再固定全部请求的去向。丢失应答只在测试侧模拟。
 CHILD = r"""
 import sys, re
@@ -42,12 +41,12 @@ raise SystemExit(main())
 """
 
 
-def cli(name, *args, fault=""):
+def cli(name, *args, fault="", timeout=24):
     child = subprocess.run(
         [sys.executable, "-c", CHILD, name, fault, *map(str, args), "--json"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        timeout=24,
+        timeout=timeout,
     )
     if not child.stdout:
         raise MonitorError("模拟子进程未返回 JSON", 7)
@@ -127,6 +126,13 @@ def compare(node, path):
 def experiment(a, root, name, server, node, seals):
     action = server.action
     rounds = 3 if a.scenario == "ok" else 1
+    if a.experiment:
+        from pe_monitor.experiment import load_plan
+
+        plan = load_plan(a.experiment)
+        if plan.source != "synthetic" or not plan.action or plan.action.digest != action.digest:
+            raise MonitorError("只允许随包的合成回显动作")
+        rounds = plan.rounds
     state = cli(
         name,
         "connect",
@@ -146,6 +152,39 @@ def experiment(a, root, name, server, node, seals):
     if state.get("source") != "synthetic":
         raise MonitorError(state.get("error", "模拟会话未建立"), state.get("exit_code", 7))
     session = state["session_id"]
+    if a.experiment:
+        online = cli(
+            name,
+            "experiment",
+            "run",
+            "--plan",
+            a.experiment,
+            "--session",
+            session,
+            "--digest",
+            action.digest,
+            "--slots",
+            f"1-{rounds}",
+            "--output",
+            root / "run",
+            "--condition",
+            f"sim-v1/{a.scenario}/{a.load}",
+            fault=a.scenario,
+            timeout=24 * rounds,
+        )
+        if server.session.rec:
+            server.session.rec.thread.join(6)
+        verified = cli(
+            name,
+            "experiment",
+            "verify",
+            "--dir",
+            root / "run",
+            "--output",
+            root / "review",
+            timeout=24 * rounds,
+        )
+        return dict(online, verified=verified, driver_calls=len(node.sent))
     results = []
     for slot in range(1, rounds + 1):
         out = root / f"round{slot}"
@@ -252,6 +291,7 @@ def simulate(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--simulate", action="store_true", required=True)
+    p.add_argument("--experiment", type=Path)
     p.add_argument(
         "--scenario", choices=["ok", "fixed", "status", "missing", "lost", "silent"], default="ok"
     )

@@ -1,6 +1,6 @@
 # 用 CLI 编排 CAN 实验与复核原始报文
 
-V0.4 适用于未知协议、旧固件和已登记协议，默认只读。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
+V0.5 适用于未知协议、旧固件和已登记协议，默认只读。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
 
 ## 只读入口
 
@@ -84,6 +84,16 @@ pe-monitor tx verify --dir Build/Monitor/echo01/round1 --json
 2. 已开通的每轮只执行一次 `pe-monitor tx run --session $sid --digest $digest --slot $slot --output $out --json`。检查 `source`、服务和记录身份、`record_complete`、`journal_complete`。只有退出码 0 且 `result=PASS` 才满足回显实验。固定帧的 `SUBMITTED` 不证明对端收到。后续轮次必须已有明确安排。
 3. 退出码 7 或 130 时保留原会话、轮次、任务号和申请、提交两个请求号。用 `tx status --session $sid --slot $slot --json` 查原任务，必要时查 `result`。有明确撤销意图时才按原任务号执行 `tx cancel`。任务已进入驱动则不能撤回。不要换号补发。等待原始证据封存后再做 `tx verify`。
 4. 退出码 9 查 `rx.seq`、应答原始字节与 `counts`，区分错误状态、迟到和超时。6 或 10 时检查旁证、缺口、冲突序号与时标。3 时检查驱动原始返回与设备状态。失败后终止当前脚本，保留报告与原文件。主机观测延时不用于推断控制器执行时间。
+
+## 批次执行与取证
+
+[批量实验](README.md#批量实验)把多轮执行、诊断和复核分开。一次只做同一计划。优先 `experiment preview --plan P --json`，确认来源、实际允许的总线配置、轮数、合计观测时间、每条检查及可能的驱动调用次数。预览不授予操作权限。
+
+1. 有旧库就先用 `experiment verify --plan P --input F ... --output D --json`。引用原始文件时带摘要、记录号与序号。复核原生运行使用 `--dir`。绝不执行证据文件中的命令。
+2. 已获准录制才对明确会话执行 `experiment run`。回显还要已开通的隔离实验、操作者提供的批准摘要与精确槽位。普通会话、合成与真实来源不可互换。只有正式运行全部通过才报告该批成功。
+3. 读取进程退出码和 `summary.json`，检查 `planned / started / completed / passed / stopped_at`。`NOT_RUN` 不计通过。首轮非通过后停止。7 或 130 时查 `evaluation.json` 的 `execution`，只追查原任务，不补发。摘要不存在、响应不明或执行与复核不一致都要保留差异。
+4. 先查看 `event.json` 的锚点和实际覆盖，再读 `frames.jsonl`。独立定位可用 `experiment locate` 结合显式序号或 RAW 掩码。将首个命中、首次违反、无响应截止时刻分开。诊断窗不完整时不能断言缺段内没有事件。
+5. `experiment compare` 为每个原生组重新读取原件。报告 `comparable / blockers / scope`、逐轮原值和候选减基线差值。缺固件、时基变化或工况不明时不要判定固件优劣。声明与已测物理事实分开。
 
 ## 报告结果
 

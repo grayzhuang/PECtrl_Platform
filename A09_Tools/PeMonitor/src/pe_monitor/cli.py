@@ -25,7 +25,7 @@ def bitrate(value, available):
     raise MonitorError(f"波特率无效，可选 bit/s {available}")
 
 
-AUTOMATION = ("capture", "check", "wait", "tx")
+AUTOMATION = ("capture", "check", "wait", "tx", "experiment")
 
 
 class Parser(argparse.ArgumentParser):
@@ -54,6 +54,38 @@ def parser(automation=False):
     service.add_argument("op", choices=["start", "stop", "status", "run"])
     service.add_argument("--tx-spec", type=Path)
     service.add_argument("--tx-sha256")
+    group = command("experiment")
+    group.allow_abbrev = False
+    ops = group.add_subparsers(dest="op", required=True)
+    for name in ("preview", "run", "verify", "locate", "compare"):
+        q = ops.add_parser(name, allow_abbrev=False)
+        q.add_argument("--json", action="store_true")
+        if name != "preview":
+            q.add_argument("--output", type=Path, required=True)
+        if name in ("preview", "run"):
+            q.add_argument("--plan", type=Path, required=True)
+        if name == "run":
+            q.add_argument("--session", required=True)
+            for field in ("board", "firmware", "condition", "digest", "slots"):
+                q.add_argument("--" + field)
+        elif name == "verify":
+            how = q.add_mutually_exclusive_group(required=True)
+            how.add_argument("--dir", type=Path)
+            how.add_argument("--plan", type=Path)
+            q.add_argument("--input", type=Path, action="append")
+        elif name == "locate":
+            q.add_argument("--file", type=Path, required=True)
+            anchor = q.add_mutually_exclusive_group(required=True)
+            anchor.add_argument("--seq", type=int)
+            anchor.add_argument("--id", type=lambda v: int(v, 0))
+            q.add_argument("--frame", choices=TYPES)
+            for field in ("byte", "mask", "value"):
+                q.add_argument("--" + field, type=lambda v: int(v, 0))
+            for field in ("before-ms", "after-ms"):
+                q.add_argument("--" + field, type=int, required=True)
+        elif name == "compare":
+            q.add_argument("--base", type=Path, required=True)
+            q.add_argument("--candidate", type=Path, required=True)
     tx = command("tx").add_subparsers(dest="op", required=True)
     for name in ("preview", "verify", "run", "status", "cancel"):
         q = tx.add_parser(name, allow_abbrev=False)
@@ -239,7 +271,7 @@ def observe(a, c):
     return result
 
 
-def run_tx(a):
+def run_tx(a, *, expected_service=None):
     """一次命令的申请、提交、等待和复算。设备调用始终在服务内。"""
     from .tx import load_action, verify_tx
 
@@ -260,6 +292,8 @@ def run_tx(a):
         raise MonitorError("会话不匹配", 8)
     args = dict(session=a.session, slot=a.slot)
     sid = c.service_id
+    if expected_service is not None and sid != expected_service:
+        raise MonitorError("服务实例已更换", 8)
     base.update(session_id=a.session, service_id=sid, slot=a.slot)
     if a.op in ("status", "cancel"):
         params = {"task": a.task} if a.op == "cancel" else {}
@@ -399,6 +433,10 @@ def run_tx(a):
 
 def run(a):
     cmd = a.action
+    if cmd == "experiment":
+        from .experiment import dispatch
+
+        return dispatch(a, run_tx)
     if cmd == "tx":
         return run_tx(a)
     if cmd == "check":

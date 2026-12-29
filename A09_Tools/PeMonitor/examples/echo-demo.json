@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "kind": "echo",
+  "source": "synthetic",
+  "rounds": 3,
+  "spec": "bench_echo.json",
+  "context": {
+    "before_ms": 20,
+    "after_ms": 20
+  }
+}

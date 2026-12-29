@@ -9,6 +9,21 @@ from .config import MonitorError
 from .storage.reader import Capture
 
 
+def capture_coverage(meta, duration):
+    """实际起止和登记的定时截止点都须覆盖请求区间。"""
+    start, end = meta.get("start_ns"), meta.get("end_ns")
+    deadline = meta.get("deadline_ns")
+    return (
+        type(start) is int
+        and type(end) is int
+        and type(deadline) is int
+        and type(meta.get("duration")) in (float, int)
+        and meta["duration"] == duration
+        and deadline == start + int(duration * 1e9)
+        and end >= deadline
+    )
+
+
 def verify_capture(path, task, state, duration, terminal):
     """同一封存库的提交范围、记录身份和录制区间必须同时成立。"""
     with Capture.open(path, view="raw") as source:
@@ -42,17 +57,14 @@ def verify_capture(path, task, state, duration, terminal):
         )
         if not integrity["record_complete"] or (terminal and terminal["state"] == "Incomplete"):
             return dict(info, result="INCONCLUSIVE", reason="INCOMPLETE", exit_code=6)
-        if (
-            elapsed is None
-            or meta.get("duration") != duration
-            or actual_deadline != start + int(duration * 1e9)
-            or end < actual_deadline
-        ):
+        if not capture_coverage(meta, duration):
             return dict(info, result="INCONCLUSIVE", reason="DURATION_NOT_COVERED", exit_code=10)
         return dict(info, result="CAPTURED", reason="SEALED", exit_code=0)
 
 
-def capture_record(client, session, output, duration, *, timeout=None, notes=""):
+def capture_record(
+    client, session, output, duration, *, timeout=None, notes="", expected_service=None
+):
     span = duration_ns(duration)
     seconds = span / 1e9
     budget = duration_ns(timeout) if timeout is not None else span + 15000000000
@@ -63,6 +75,8 @@ def capture_record(client, session, output, duration, *, timeout=None, notes="")
     if root.exists():
         raise MonitorError("输出目录已存在", 5)
     state = client.query("status", session=session)
+    if expected_service is not None and client.service_id != expected_service:
+        raise MonitorError("服务实例已更换", 8)
     if state["state"] != "Monitoring":
         raise MonitorError(state.get("error") or "采集会话未就绪", 3)
     task = dict(

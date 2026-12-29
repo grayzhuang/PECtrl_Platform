@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "kind": "rx",
+  "source": "synthetic",
+  "rounds": 3,
+  "bus": {
+    "index": 0,
+    "channel": 0,
+    "mode": "listen",
+    "bitrate": "500k"
+  },
+  "duration_ms": 30000,
+  "checks": [
+    {
+      "name": "seen",
+      "kind": "presence",
+      "id": 320,
+      "frame": "std-data",
+      "max_silence_ms": 100
+    },
+    {
+      "name": "length",
+      "kind": "length",
+      "id": 320,
+      "frame": "std-data",
+      "dlc": 8
+    }
+  ],
+  "context": {
+    "before_ms": 20,
+    "after_ms": 20
+  }
+}

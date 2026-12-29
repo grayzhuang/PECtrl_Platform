@@ -249,34 +249,62 @@ def finish_check(info, window, insufficient, issue):
 
 
 def check_rows(spec, rows, info, window):
-    kind, key, rule = spec
-    state = Check(kind, rule)
+    """单条入口保持原返回字段及在线窗口的收尾顺序。"""
+    result = check_many({0: spec}, rows, info, window)[0]
+    result.pop("timebase")
+    return result
+
+
+def check_many(specs, rows, info, window):
+    """同一时间轴只推进一次，每条规则单独保存相邻样本和结论。"""
+    groups = {}
+    states = {}
+    for name, (kind, key, rule) in specs.items():
+        state = Check(kind, rule)
+        state.timebase = "host" if kind == "presence" else "unknown" if kind == "period" else None
+        states[name] = state
+        groups.setdefault((key["can_id"], key["frame"]), []).append(state)
+    scanned = 0
     for f, clock in rows:
-        state.counts["scanned"] += 1
-        if f.can_id != key["can_id"] or frame_type(f) != key["frame"]:
-            continue
+        scanned += 1
         if info.get("channel") is not None and f.channel != info["channel"]:
             continue
-        state.counts["matched"] += 1
-        if classify(f, None)[0] == "malformed":
-            state.insufficient = "MALFORMED_FRAME"
-            state.metrics.setdefault("first_malformed", sample(f))
-            state.previous = None
+        targets = groups.get((f.can_id, frame_type(f)))
+        if not targets:
             continue
-        state.observe(f, clock, window)
-    state.finish(kind, window)
-    result, reason, code = finish_check(info, window, state.insufficient, state.reason)
-    return {
-        **info,
-        "result_version": 2,
-        "operation": "check." + kind,
-        "selector": dict(key, channel=info.get("channel")),
-        "rule": rule,
-        "window": window,
-        "counts": state.counts,
-        "metrics": state.metrics,
-        "first_violation": state.issue,
-        "result": result,
-        "reason": reason,
-        "exit_code": code,
-    }
+        malformed = classify(f, None)[0] == "malformed"
+        for state in targets:
+            state.counts["matched"] += 1
+            if malformed:
+                state.insufficient = "MALFORMED_FRAME"
+                state.metrics.setdefault("first_malformed", sample(f))
+                state.previous = None
+                continue
+            if "expected_ns" in state.rule:
+                if state.timebase == "unknown":
+                    state.timebase = clock.source
+                elif state.timebase != clock.source:
+                    state.timebase = "mixed"
+            state.observe(f, clock, window)
+    results = {}
+    for name, (kind, key, rule) in specs.items():
+        state = states[name]
+        state.counts["scanned"] = scanned
+        state.finish(kind, window)
+        result, reason, code = finish_check(info, window, state.insufficient, state.reason)
+        results[name] = dict(
+            info,
+            result_version=2,
+            operation="check." + kind,
+            selector=dict(key, channel=info.get("channel")),
+            rule=rule,
+            window=window,
+            counts=state.counts,
+            metrics=state.metrics,
+            first_violation=state.issue,
+            timebase=state.timebase,
+            result=result,
+            reason=reason,
+            exit_code=code,
+        )
+    return results

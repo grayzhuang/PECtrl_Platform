@@ -1,8 +1,49 @@
-# PECtrl Monitor V0.4
+# PECtrl Monitor V0.5
 
 Windows x64 本机 CAN 实验 CLI，供 AI、工位脚本和人工调试共用。默认只读，直接记录原始报文（RAW）。采集、回放和分析均可独立于 DBC 使用。[Agent 快速使用](Agent.md)给出查询和自动判定方法。[单帧实验](#单帧实验)提供完全隔离的模拟入口。
 
 服务进程独占一台适配器的一个通道，GUI 与 CLI 共享会话号、顺序号和记录任务。**正常模式会参与 CAN 应答，关闭窗口后服务仍会继续接收。** 只有显式开通的新实验会话接受单帧提交。普通会话无法在线升级，GUI 没有发送入口。
+
+## 批量实验
+
+V0.5 增加 `pe-monitor experiment`。每批用一份 JSON 重复 1～16 轮，客户端逐轮执行。设备仍归原服务，普通会话继续只读。`preview`、`locate`、`verify` 和 `compare` 完全离线。`run` 要求已经明确的活动会话和相应操作授权。原命令与 Python API 继续可用。
+
+### 无硬件演练三轮
+
+从工程根目录用基础安装执行。示例脚本使用随机命名管道和独立模拟节点，不接管默认服务。保留整个输出目录，重复实验请选择新目录。
+
+```powershell
+$demo = "A09_Tools/PeMonitor/examples"
+$plan = "$demo/echo-demo.json"
+pe-monitor experiment preview --plan $plan --json
+python "$demo/tx_smoke.py" --simulate --experiment $plan --output Build/echo-a --json
+pe-monitor experiment verify --dir Build/echo-a/run --output Build/review-a --json
+pe-monitor experiment locate --file Build/echo-a/run/round1/record/capture.sqlite --id 0x5A1 --frame std-data --before-ms 20 --after-ms 20 --output Build/response --json
+python "$demo/tx_smoke.py" --simulate --experiment $plan --output Build/echo-b --json
+pe-monitor experiment compare --base Build/echo-a/run --candidate Build/echo-b/run --output Build/diff --json
+```
+
+[示例计划](examples/echo-demo.json)只引用同目录的[回显动作](examples/bench_echo.json)。脚本只接受原合成动作和 `synthetic` 来源。每轮独立记录 2 s。预期三个槽位各调用一次，`passed=3`，脚本同时给出 `driver_calls` 和独立复算 `verified`。可另选新目录并加 `--scenario lost` 验证提交回执丢失。原执行返回 7，后续轮未执行。即使第一轮后来复算通过，也不改变原执行状态。
+
+### 在已有记录或已确认的会话上工作
+
+[RX 示例](examples/rx-demo.json)是通道 0、500 kbit/s、只听、标准数据帧 `0x140` 的合成用例。实际使用请按已确认的工况、帧定义和门限保存计划副本。`source` 区分 `synthetic` 与 `device`，不会创建数据源。`bus.bitrate` 支持整数 bit/s 或 `"500k"`、`"1M"` 等配置。与会话不同返回 8，前台不改速率。单轮时长 `duration_ms` 以毫秒计。轮间有分析时间，不能用分轮结果证明连续覆盖。
+
+- `checks` 中每项有唯一 `name`、整数 `id`、明确 `frame` 和 `kind`。`presence` 可用 `max_silence_ms`，`length` 要求 `dlc`，`period` 要求 `expected_ms / tolerance_ms` 并可指定 `min_intervals`，`counter` 要求 `byte / step / modulus`。时间用数值。规则共用同一条原始序列，独立判定，主机静默和设备时标周期分列。
+- 可选 `context.before_ms / after_ms` 用主机时间截取首个反例或回显周围的闭区间。保留同刻全部原帧。诊断窗口缩短单独报告 `context.exit_code=10`，不会把原规则结论改成成功。
+- `verify --plan P --input F1 --input F2 ...` 的输入数等于轮数。RX 输入逐个指定 V1/V2 封存库，回显指定含 `record/` 的单轮目录。旧数据不能补造原执行身份。`verify --dir D` 用本组冻结的输入重新计算，原件和旧报告不改写。
+- `locate --file F` 选 `--seq N` 或 `--id ID --frame TYPE`。可加 `--byte 4 --mask 0xFF --value 0xFF`。需同时给 `--before-ms / --after-ms`。单独定位的 4、6、10 分别表示确认未命中、记录不完整、覆盖不足。实际窗口见 `event.json` 和 `frames.jsonl`。
+- 所有写入操作用新的本机 `--output D`。组终态在 `summary.json`，每轮见 `round1/evaluation.json` 等。运行结果只在 `operation=experiment.run`、退出 0、`result=PASS` 且计划轮数全部通过时才合格。预览、定位、复核和比较的 0 各自只说明对应操作成功。
+
+仅在操作者已确认本轮录制及目标会话后执行下面的 RX 命令。`$sid` 和实验声明由调用方明确传入。
+
+```powershell
+pe-monitor experiment run --plan $rxPlan --session $sid --board $board --firmware $build --condition $condition --output $out --json
+```
+
+回显批次须满足[原有隔离实验条件](#已授权的隔离实验)，执行时还要给出 `--digest` 和完整 `--slots A-B`，如明确批准的三个槽位 `1-3`。额度和有效期由原服务决定。批次不支持固定帧、不连接、不开通、不重试、不续期。中断和回执不明时只查原任务。保持原有单次入口用于已授权的单独操作。
+
+`compare` 仅比较原生运行目录。来源、标准化计划、服务版本、时钟、工况和硬件须可比，实物需板号与固件声明。固件标识可以变化。基线须通过，候选失败可报告已完成前缀。差值为候选减基线，比较结论以原规则为准，缺少可比条件返回 10。`comparison.json` 保留原值、差异与阻断原因。
 
 ## 环境与离线使用
 
