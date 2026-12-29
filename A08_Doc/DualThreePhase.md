@@ -140,12 +140,12 @@ bool reg_ok = Cur_Ctrl_By_Ref_Step(&Mtr, &Gain, &Ref, &Fbk, Omega_Elec, &Integra
 
 [Drive_Ctrl_Active_Step](../A02_ASW/Drive_Ctrl.c#L403) 先保存上次提交的 `Old_Spd`，再由 [Drive_Fbk_Diag_Step](../A02_ASW/Drive_Ctrl.c#L103) 调用 [Motion_Fbk_Step](../A02_ASW/Motion_Fbk.c#L11) 更新本拍角度和速度。失样后的历史清理由 `Drive_Ctrl.c` 负责。
 
-[Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中有两处调用文件内的 [Spd_Reg_Step](../A02_ASW/Mtr_Ctrl.c#L127)。整机每个合格速度拍只调节一次。
+[Mtr_Ctrl.c](../A02_ASW/Mtr_Ctrl.c) 中有两处调用文件内的 [Spd_Reg_Step](../A02_ASW/Mtr_Ctrl.c#L128)。整机每个合格速度拍只调节一次。
 
 | 调用者 | 谁提供反馈、何时调用 | 对应用例 |
 |---|---|---|
-| [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L152) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
-| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L406) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
+| [Spd_Ctrl_Step](../A02_ASW/Mtr_Ctrl.c#L155) | 独立调用者提供反馈、限矩和斜坡初值。入口检查参数后执行一次调节。 | [speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[asw_limits](../A07_Tests/Unit/ASW/Test_Drive_Limits.c) |
+| [Mtr_Ctrl_Path_Step](../A02_ASW/Mtr_Ctrl.c#L409) | 整机在速度模式运行、无故障且速度环到期时直接用 `Old_Spd` 调节。首次发布时用同一反馈初始化斜坡，未到期时保持已生效的转矩。 | [motion_feedback、speed](../A07_Tests/Integration/Drive/Test_Drive_Motion.c)、[rate_update](../A07_Tests/Integration/Drive/Test_Drive_Calib.c)、[dynamic_limits](../A07_Tests/Integration/Drive/Test_Drive_Dynamic_Lim.c) |
 
 <a id="pwm-counts"></a>
 
@@ -192,18 +192,20 @@ Clarke 变换的两个分量分别乘[公共数学常量](../A03_ControlLib/Comm
 
 PC 默认编译和回归不生成或检查快照。Simulink 的 `pe_sim_host` 通过 `pe_snapshots` 将快照导出到 `Build/Simulink/Host/Win64/Parameters`，模型初始化时再与本轮导出器逐字符核对。需要单独导出时，可在 PC 工程配置后执行 `cmake --build Build/pc --config Release --target pe_snapshots`。该目标默认写入 `Build/Parameters`，可在配置时用 `PE_PARAMETER_DIR` 指定独立目录。
 
-启动时 `ASW_Param_Build` 校验电机、两桥边界、时基、增益和派生值。参数构建要求转矩系数在允许直轴区间内有限且严格大于 `Trq_Factor_Min`。固定电感模型的系数随直轴电流线性变化，绑定时核对零点和区间两端。共模直交轴电感相等时只核零点。独立库仅做转矩换算时也只核零点。正常控制拍使用已绑定的资格。编辑检查新电阻与四轴增益，收紧速度斜率检查新步长，采用已合格的草稿时不重建整组。只有整组成功才能获得运行资格。成功发布将实例、电机、活动版和派生版绑定。在下次受控发布或独占重建前，活动组只读。待机申请进入自举或运行时消费已有许可，正常同步拍和分阶段出口均不再联合校验参数。独立 `Drive_Ctrl_Step` 对外来状态与参数只配对一次，绑定不符报 `PE_F_CONFIG`，普通复位不能清除该故障。外部帧、命令、实时故障和最终请求仍按本拍检查。
+启动时 `ASW_Param_Build` 校验电机、两桥边界、时基、增益和派生值。参数构建要求转矩系数在允许直轴区间内有限且严格大于 `Trq_Factor_Min`。固定电感模型的系数随直轴电流线性变化，绑定时核对零点和区间两端。共模直交轴电感相等时只核零点。独立库仅做转矩换算时也只核零点。正常控制拍使用已绑定的资格。编辑检查掩码选中的电阻、增益、斜率及相应的离散系数，采用已合格的草稿时不重建整组。只有整组成功才能获得运行资格。成功发布将实例、电机、活动版和派生版绑定。在下次受控发布或独占重建前，活动组只读。待机申请进入自举或运行时消费已有许可，正常同步拍和分阶段出口均不再联合校验参数。独立 `Drive_Ctrl_Step` 对外来状态与参数只配对一次，绑定不符报 `PE_F_CONFIG`，普通复位不能清除该故障。外部帧、命令、实时故障和最终请求仍按本拍检查。
 
 使用 [RAM 标定接口](../A05_RTE/Drive_RTE.h) 时，先将 `Struct_Param_Calib` 清零，填写实例号、授权、递增请求号、活动基准版本以及本次操作的字段。
 
-1. 同一后台写者调用 [Param_Calib_Req](../A05_RTE/Param_Calib.c#L11) 冻结一个请求，返回 `PE_QUEUED` 后由 [Param_Calib_Idle_Step](../A05_RTE/Param_Calib.c#L46) 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 [Param_Calib_Step](../A05_RTE/Param_Calib.c#L111) 合并这两步。
-2. `PE_EDIT` 编辑相电阻和四轴比例增益，`PE_DEFAULTS` 恢复默认，`PE_DISCARD` 放弃编辑。另发 `PE_APPLY` 才能在待机且确认禁止时采用。保存到 Flash 返回 `PE_UNSUPPORTED`。
-3. 速度运行时只接受独立的 `PE_SPEED_RATE`，单位为 (r/min)/s。新值必须为正且不超过现值，电阻与比例增益字段必须为零。仅在原速度任务到期拍采用，延续斜坡和积分，不重排分频。此操作共用候选区，会替代未提交的编辑。
-4. `PE_READY` 期间继续使用旧版，快环不等待。入队时校验授权、实例、请求号与基准版。后台核准编辑或速度斜率，合格的停机草稿仅重新绑定版本。ISR 在分频前由 [Param_Calib_Apply](../A05_RTE/Drive_RTE.c#L110) 复核本拍模式、命令、采样、已知故障和采用时机。拒绝时保留活动组，整组生效后才返回 `PE_APPLIED` 并记录 `Applied_Evt`。其后发生的跳闸仍撤权，保留已生效版本。
+1. 同一后台写者调用 [Param_Calib_Req](../A05_RTE/Param_Calib.c#L11) 冻结一个请求，返回 `PE_QUEUED` 后由 [Param_Calib_Idle_Step](../A05_RTE/Param_Calib.c#L96) 在候选区校验和预计算。轮询直接读取 `Param_Calib.e_Status`。不得对空闲槽调用 `Param_Calib_Idle_Step`，不得覆盖排队或就绪的请求。单线程两拍之间可直接调用 [Param_Calib_Step](../A05_RTE/Param_Calib.c#L180) 合并这两步。
+2. 冷启动区 0、版本 1。Idle 独占另一侧，从最新活动参数继承未选值。停机编辑和恢复默认只写草稿，放弃恢复为活动值。旧接口未指定掩码时编辑电阻与四轴比例增益。另发 PE_APPLY 才在待机、禁用且输出确认禁止时采用。保存到 Flash 仍返回 PE_UNSUPPORTED。
+3. 速度源可以独立申请 PE_SPEED_RATE。新斜率必须为正且不超过当前值，禁止混入其他字段。在速度任务到期的帧入口采用，不补调。在线请求共用候选区，会取代未提交的草稿。
+4. PE_PI_TUNE 在同一次运行、来源和所有者下按控制结果迁移。调电流等待实际电流拍，涉及速度时还要处于速度模式并等到速度任务实际执行。只要相关轴输出被裁剪、相关电流调制跨度受限或速度环零限矩冻结，候选继续等待，可撤销。正常速度斜坡无需等待。速度首发前保持等待，请求不会提前授权 PWM。已知故障、退运和许可丢失优先，拒绝不覆盖正常处理结果。
+5. 单轴迁移以当拍误差 $e_k$ 和已提交积分 $I_k^+$ 计算 $I_{k,\mathrm{new}}^+=I_k^+-(K_{p,\mathrm{new}}-K_{p,\mathrm{old}})e_k$。电流用 A、积分用 V，速度用 r/min、积分用 N·m。只改 Ki 保留积分。相同误差下保留正常积分后的输出，后续误差变化允许产生新的比例响应。
+6. 在最终许可点（板端写 PWM 并处理出口 OST 后）一次提交候选、活动索引和许可版，最后回报 PE_APPLIED。第 9 拍联合迁移后第 10 拍电流首次使用新版，第 19 拍速度首次使用新版。计算版本随本拍结果，回执显示已采用的下一活动版。后续故障仍按原路径撤权并复位积分，保留活动参数。
 
 应用不得直接改写活动组、就绪候选或资格字段。快环不承担越权内存改写检测。分阶段入口和出口之间不允许其他写者。独立调用者须保证参数归属，参数组本身没有实例号。
 
-`Struct_Drive_RTE` 由 `is_Acquired` 同时表示事件与采样已有历史。旧字段 `seen_event` 已移除。所有依赖方须重建并从初态启动，不能复用旧二进制状态。实际后台与 ISR 的互斥、可见性以及最坏执行时间须在目标上验证。板端示例未接入外部标定通道。
+`Struct_Drive_RTE` 由 `is_Acquired` 同时表示事件与采样已有历史。旧字段 `seen_event` 已移除。所有依赖方须重建并从初态启动，不能复用旧二进制状态。实际后台与 ISR 的互斥、可见性以及最坏执行时间须在目标上验证。[CCS 标定](../A00_Products/DTP/README.md#ccs-参数标定)仅开放调试构建。PC 回归在两次 Sim_PWM_ISR 调用间向实例提交请求，复核两种电机的状态恢复、版本和积分。模型的 14 列输入约定保持不变，标定列仍仅用于停机改电阻。
 
 <a id="simscape-plant"></a>
 

@@ -66,6 +66,19 @@ typedef struct {
 } Struct_Drive_Param;
 
 /**
+ * @brief 由原始增益和本实例周期准备所选 PI 的实际系数。
+ *
+ * @param[in,out] Param 待发布组，Ts 和 Spd_Ts 已由配置建立，单位 s
+ * @param[in]     Axes  位 0～3 按 MD、MQ、DD、DQ 选取电流轴
+ * @param[in]     Spd   是否处理速度环
+ * @return 原值非负有限且离散量有限时为真。失败后不得发布该工作区。
+ */
+bool PI_Param_Prepare(Struct_Drive_Param *Param, uint16_t Axes, bool Spd);
+
+/** @brief 以示例产品的单拍输出余量筛查已离散化的选中轴，不代表实机稳定性认证。 */
+bool PI_Tune_Valid(const Struct_Drive_Param *Param, uint16_t Axes, bool Spd);
+
+/**
  * @brief 装配软件验证用的默认产品配置。
  *
  * 全部为 PC 合成配置。不能直接用于驱动功率级。

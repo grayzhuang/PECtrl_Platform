@@ -19,7 +19,7 @@ bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, 
 {
     if (!Replay_Fields_Valid(Samples)) return false;
     const float Volt[2] = {(float)Samples[11], (float)Samples[12]};
-    Struct_Drive_In In = PC_Frame_Build(RTE, Evt, Evt*RTE->Active.Cfg.PWM_Period, Volt, (uint16_t)Samples[13]);
+    Struct_Drive_In In = PC_Frame_Build(RTE, Evt, Evt*Param_Active_Get(RTE)->Cfg.PWM_Period, Volt, (uint16_t)Samples[13]);
     for (int I = 0; I < 6; ++I) In.Cur_Phs_Meas.X[I] = (float)Samples[I];
     In.Theta_Mech = (float)Samples[6];
     In.Drive_Cmd.Target = (float)Samples[7];
@@ -27,8 +27,8 @@ bool Replay_In_Read(Struct_Drive_RTE *RTE, uint32_t Evt, const double *Samples, 
     In.Cur_Phs_Valid_Mask = (uint16_t)Samples[9];
     if (Samples[10] != 0) {
         if (In.Drive_Cmd.is_Enb || Evt > (UINT32_MAX-2U)/2U) return false;
-        Struct_Param_Calib Param_Calib = {In.Inst,2U*Evt+1U,In.Ver,true,PE_EDIT,
-                           (float)Samples[10],RTE->Active.Cfg.Kp,0};
+        Struct_Param_Calib Param_Calib = {.Inst=In.Inst, .ID=2U*Evt+1U, .Base=In.Ver,
+            .is_Authorized=true, .e_Action=PE_EDIT, .Rs=(float)Samples[10], .Field_Mask=PE_TUNE_RS};
         if (Param_Calib_Step(RTE,Param_Calib) != PE_IDLE) return false;
         ++Param_Calib.ID;
         Param_Calib.e_Action = PE_APPLY;
@@ -54,9 +54,9 @@ void Sim_Out_Write(const Struct_Drive_RTE *RTE, const Struct_Drive_Out *Result, 
         Ctrl[11+i] = RTE->Drive.Ctrl.Cur.Integral.X[i];
     }
     Ctrl[15] = Result->Flt;
-    Ctrl[16] = RTE->Active.Ver;
+    Ctrl[16] = Result->Gate_Req.Ver ? Result->Gate_Req.Ver : Param_Active_Get(RTE)->Ver;
     Ctrl[17] = Result->e_Mode;
-    Ctrl[18] = RTE->Active.Mtr.Rs;
+    Ctrl[18] = Param_Active_Get(RTE)->Mtr.Rs;
 }
 
 /** @brief 由工程量快照构造执行窗口，仅为可回放的调度状态写出结果。 */

@@ -127,6 +127,9 @@ static void ePWM_IRQ_Init(void)
 static void Background_Step(void)
 {
     DTP_Com_Rx_Step(&Target.Com);
+#if PE_CCS_TUNE
+    F28335_Param_Tune_Step(&Target);
+#endif
     if (Target.RTE.Param_Calib.e_Status == PE_QUEUED) Param_Calib_Idle_Step(&Target.RTE);
     DTP_Com_Pack(&Target.Com);
     Struct_DTP_Tx *Tx = &Target.Com.Tx;

@@ -25,7 +25,7 @@ static int Test_Fbk_Health(void)
     Struct_Drive_Out Out={0};
     for (uint32_t k=0;k<3;++k) {
         Struct_Drive_In In=Test_Frame(&RTE,k);
-        CHECK(UT_Drive_Ctrl_Fbk_Step(&RTE.Drive,&RTE.Active,&In,&Out)==(k==2));
+        CHECK(UT_Drive_Ctrl_Fbk_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,&Out)==(k==2));
         CHECK(!Out.Flt);
     }
     for (int j=0;j<4;++j) {
@@ -38,7 +38,7 @@ static int Test_Fbk_Health(void)
             State.e_Mode=PE_ADC_CALIB;
             In.is_Offs_OK=false;
         }
-        CHECK(!UT_Drive_Ctrl_Fbk_Step(&State,&RTE.Active,&In,&Out));
+        CHECK(!UT_Drive_Ctrl_Fbk_Step(&State,Param_Active_Get(&RTE),&In,&Out));
         CHECK(Out.Flt==(j==0 ? PE_F_SENSOR : j==1 ? PE_F_BUS : 0));
         CHECK(!State.Flt_Latched);
     }
@@ -61,7 +61,7 @@ static int Test_Phs_Evidence(void)
     In.is_Offs_OK = false;
     In.Cur_Phs_Valid_Mask = 55;
     In.Cur_Phs_Meas.X[2] = Cfg.Instant;
-    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
     CHECK(RTE.Drive.Flt_Latched==PE_F_SENSOR && !Out.Gate_Req.is_Permit);
     CHECK(RTE.Drive.Bad_Phs_Mask==8 && !RTE.Drive.Over_Phs_Mask);
     for (int i=0; i<6; ++i) CHECK(RTE.Drive.Cur_Phs_Flt[i].e_Timer==PE_TIMER_IDLE);
@@ -75,7 +75,7 @@ static int Test_Phs_Evidence(void)
         In.Time.Sample_Time[1] = 100*k - (k==3 ? 11 : 10);
         In.Cur_Phs_Meas.X[2] = Cfg.Sustained;
         In.Cur_Phs_Meas.X[3] = -Cfg.Sustained;
-        CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK);
         CHECK(!RTE.Drive.Cur_Phs_Flt[2].is_Release_OK && !RTE.Drive.Cur_Phs_Flt[3].is_Release_OK);
         if (k==1) {
             for (int i=0; i<6; ++i) {
@@ -92,28 +92,28 @@ static int Test_Phs_Evidence(void)
                                 Cfg.Sustained,nextafterf(Cfg.Instant,0),Cfg.Instant};
         for (int N=0;N<6;++N) {
             Struct_Drive_State State;
-            CHECK(Drive_Ctrl_Init(&State,1,&RTE.Active)==PE_OK);
+            CHECK(Drive_Ctrl_Init(&State,1,Param_Active_Get(&RTE))==PE_OK);
             State.e_Mode=PE_STANDBY;
             for (uint32_t k=0;k<3;++k) {
                 In=Test_Frame(&RTE,k);
                 In.Cur_Phs_Meas.X[i]=Values[N];
-                CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
+                CHECK(Drive_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK);
                 const bool is_Trip=N==5 || (N>=3 && k==2);
                 CHECK(State.Over_Phs_Mask==(is_Trip ? Bit : 0) && State.Cur_Phs_Flt[i].is_Confirm==is_Trip);
                 CHECK(State.Cur_Phs_Flt[i].is_Release_OK==(N==0 && k==2));
             }
         }
         Struct_Drive_State Missing;
-        CHECK(Drive_Ctrl_Init(&Missing,1,&RTE.Active)==PE_OK);
+        CHECK(Drive_Ctrl_Init(&Missing,1,Param_Active_Get(&RTE))==PE_OK);
         In=Test_Frame(&RTE,0);
         In.Cur_Phs_Valid_Mask^=Bit;
-        CHECK(Drive_Ctrl_Step(&Missing,&RTE.Active,&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
+        CHECK(Drive_Ctrl_Step(&Missing,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK && Out.Flt==PE_F_SENSOR);
         CHECK(Missing.Bad_Phs_Mask==Bit && !Missing.Cur_Phs_Flt[i].is_Release_OK);
     }
     /* 环绕计时后稳定健康，再经历回差、失效、瞬时动作和恢复。 */
     Struct_Flt_Confirm Ref[10]={0};
     Struct_Drive_State State;
-    CHECK(Drive_Ctrl_Init(&State,1,&RTE.Active)==PE_OK);
+    CHECK(Drive_Ctrl_Init(&State,1,Param_Active_Get(&RTE))==PE_OK);
     State.e_Mode=PE_STANDBY;
     for (uint32_t k=0; k<30; ++k) {
         In=Test_Frame(&RTE,k);
@@ -125,7 +125,7 @@ static int Test_Phs_Evidence(void)
         if (k>=10 && k<13) In.Cur_Phs_Meas.X[3]=-Cfg.Sustained;
         if (k==13) In.Dc_Bus_Volt_Meas[0]=25;
         if (k==14) In.Dc_Bus_Volt_Meas[1]=60;
-        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK);
         for (int i=0;i<10;++i) {
             const bool is_Phs=i<6;
             const int j=is_Phs ? i/3 : (i-6)/2;
@@ -205,12 +205,12 @@ int Test_Elec(void)
     Struct_Drive_Out Generated = {0};
     Generated.Motion.is_Spd_Ready=true;
     Struct_Drive_State Unit=RTE.Drive;
-    Mtr_Ctrl_Step(&Unit,&RTE.Active,&Good,false,0,&Generated);
+    Mtr_Ctrl_Step(&Unit,Param_Active_Get(&RTE),&Good,false,0,&Generated);
     CHECK(Generated.is_Cur_Ctrl_Called && Generated.Gate_Req.is_Valid && Generated.Cur_Cmd.is_Valid && !Generated.Flt);
     Struct_Drive_RTE Normal=RTE;
     CHECK(Test_Step(&Normal,Good,&Out)==PE_OK && !Out.Flt && Out.is_Cur_Ctrl_Called && Out.Gate_Req.is_Permit);
     CHECK(Out.Cur_Cmd.is_Valid && Out.Cur_Cmd.Inst==Good.Inst && Out.Cur_Cmd.Evt==Good.Evt);
-    CHECK(Out.Cur_Cmd.Ver==Good.Ver && Good.Ver==RTE.Active.Ver);
+    CHECK(Out.Cur_Cmd.Ver==Good.Ver && Good.Ver==Param_Active_Get(&RTE)->Ver);
     CHECK(Generated.Cur_Cmd.Inst==Good.Inst && Generated.Cur_Cmd.Ver==Good.Ver);
     CHECK(Generated.Cur_Cmd.Evt==Good.Evt && Generated.Gate_Req.is_Permit && Out.Gate_Req.is_Valid);
     for (int j=0;j<PE_AXES;++j) {
@@ -249,7 +249,7 @@ int Test_Elec(void)
             if (j==3) In_V.Trip_Bridge_Mask=1;
         }
         const uint32_t Expected[]={PE_F_SENSOR,PE_F_BUS,PE_F_BUS,PE_F_BUS|PE_F_TRIP};
-        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In_V,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&State,Param_Active_Get(&RTE),&In_V,false,&Out)==PE_OK);
         CHECK(Out.Flt==Expected[j] && State.First_Cause==Expected[j]);
         CHECK(!Out.is_Cur_Ctrl_Called && !Out.Gate_Req.is_Valid);
     }
@@ -257,20 +257,20 @@ int Test_Elec(void)
     Unit=RTE.Drive;
     Good.Dc_Bus_Volt_Valid_Mask=7;
     Struct_Spd_State Independent=Unit.Ctrl.Spd;
-    CHECK(Cur_Cmd_Step(&RTE.Active,&Good,Generated.Motion,&Independent,&Generated.Cur_Cmd));
+    CHECK(Cur_Cmd_Step(Param_Active_Get(&RTE),&Good,Generated.Motion,&Independent,&Generated.Cur_Cmd));
     CHECK(!Generated.Flt && Generated.Cur_Cmd.is_Valid && Generated.Cur_Cmd.Evt==Good.Evt);
-    Mtr_Ctrl_Step(&Unit,&RTE.Active,&Good,false,0,&Generated);
+    Mtr_Ctrl_Step(&Unit,Param_Active_Get(&RTE),&Good,false,0,&Generated);
     CHECK(Generated.Flt==PE_F_BUS && !Generated.Gate_Req.is_Valid && !Generated.Cur_Cmd.is_Valid);
     Good=Test_Frame(&RTE,4);
     Unit=RTE.Drive;
     Unit.Motion=(Struct_Motion_State){0};
-    CHECK(Drive_Ctrl_Step(&Unit,&RTE.Active,&Good,false,&Out)==PE_OK && !Out.Flt);
+    CHECK(Drive_Ctrl_Step(&Unit,Param_Active_Get(&RTE),&Good,false,&Out)==PE_OK && !Out.Flt);
     CHECK(Out.e_Mode==PE_RUN && !Out.Cur_Cmd.is_Valid && !Out.Gate_Req.is_Permit && !Unit.Ctrl.Cur.is_Fbk_Pre_Valid);
     Unit=RTE.Drive;
     Unit.Motion=(Struct_Motion_State){0};
     Unit.Ctrl.is_Cur_Cmd_Published=false;
     Unit.e_Src=Good.Drive_Cmd.e_Src=PE_SPEED;
-    CHECK(Drive_Ctrl_Step(&Unit,&RTE.Active,&Good,false,&Out)==PE_OK && !Out.Flt && Out.is_Waiting);
+    CHECK(Drive_Ctrl_Step(&Unit,Param_Active_Get(&RTE),&Good,false,&Out)==PE_OK && !Out.Flt && Out.is_Waiting);
     CHECK(!Out.Gate_Req.is_Valid && !Unit.Ctrl.Cur.is_Fbk_Pre_Valid);
     Struct_Drive_Cfg Cfg = Product_Cfg_Default();
     Cfg.Kp.X[1] = NAN;
@@ -303,10 +303,14 @@ int Test_Elec(void)
         }
         Struct_Axes Old=RTE_A.Drive.Ctrl.Cur.Integral;
         for (int j=0;j<4;++j) CHECK(Old.X[j]!=0);
+        Struct_Param_Calib Req={.Inst=1,.ID=1,.Base=1,.is_Authorized=true,.e_Action=PE_PI_TUNE,
+                                .Field_Mask=0x20,.Ki={{0,900}}};
+        CHECK(Param_Calib_Step(&RTE_A,Req)==PE_READY);
         for (uint32_t k=5;k<=6;++k) {
             CHECK(Test_Step(&RTE_A,Test_Frame(&RTE_A,k),&Out)==PE_OK && !Out.Flt && Out.is_Cur_Ctrl_Called);
             CHECK(Out.Gate_Req.is_Valid && Out.is_Ctrl_Limited && Out.PWM_Mod.Span_Lim_Mask==Mask);
             CHECK(!memcmp(&Old,&RTE_A.Drive.Ctrl.Cur.Integral,sizeof Old));
+            CHECK(RTE_A.Param_Calib.Reason==PE_TUNE_WAIT_LIMIT && Param_Active_Get(&RTE_A)->Ver==1);
             CHECK(NEAR(Out.Cur_Reg.Integral_Cand.X[1],Old.X[1]+0.2));
             for (int j=0;j<2;++j) CHECK((Out.PWM_Mod.Scale[j]<1)==!!(Mask&(1U<<j)));
         }
@@ -314,6 +318,7 @@ int Test_Elec(void)
         In_V.Drive_Cmd.Target=0.3f;
         CHECK(Test_Step(&RTE_A,In_V,&Out)==PE_OK && !Out.Flt && Out.Gate_Req.is_Valid && !Out.PWM_Mod.Span_Lim_Mask);
         CHECK(NEAR(RTE_A.Drive.Ctrl.Cur.Integral.X[1],Old.X[1]+0.05));
+        CHECK(RTE_A.Param_Calib.Applied_Evt==7 && Param_Active_Get(&RTE_A)->Ver==2);
         CHECK(!memcmp(&Out.Cur_Reg.Integral_Cand,&RTE_A.Drive.Ctrl.Cur.Integral,sizeof Old));
     }
     return 0;

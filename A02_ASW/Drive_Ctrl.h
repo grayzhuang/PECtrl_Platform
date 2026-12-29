@@ -87,6 +87,7 @@ typedef struct {
     float Spd_Fbk; /* 速度环实调时使用的拍初反馈，r/min */
     uint32_t Flt;
     bool is_Spd_Ctrl_Called, is_Cur_Ctrl_Called;
+    bool is_Spd_PI_Limited; /* 仅实调拍有效，表示零限矩或 PI 输出裁剪，不含给定斜坡。 */
     bool is_Waiting; /* 等待启动准入或首个有效的速度环输出 */
     bool is_Ctrl_Limited; /* 汇总速度环、给定降额或撤注入、电流 PI 和调制跨度限制 */
 } Struct_Drive_Out;

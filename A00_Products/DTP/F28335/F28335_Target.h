@@ -51,12 +51,41 @@ typedef struct {
     bool is_History; /* 可用 Last_Good 检查下一次步进，异常后清除。 */
 } Struct_RDC_Diag;
 
+/* 仅调试构建及其寄存器替身接入 RAM 编辑区。所有读取 Target 的编译单元须一致。 */
+#ifndef PE_CCS_TUNE
+#define PE_CCS_TUNE 0
+#endif
+#if PE_CCS_TUNE
+typedef struct {
+    Struct_Axes Cur_Kp, Cur_Ki; /* MD、MQ、DD、DQ，V/A 和 V/(A·s) */
+    float Spd_Kp, Spd_Ki, Spd_Rate, Rs; /* N·m/(r/min)、每秒积分、(r/min)/s、Ω */
+} Struct_Param_Tune_Value;
+typedef struct {
+    Struct_Param_Tune_Value Edit;
+    uint32_t Base_Ver, Req_ID;
+    uint16_t Field_Mask, Action;
+    uint16_t Submit; /* 最后写 1，待软件清零。2 只撤销尚未采用的在线 PI。 */
+} Struct_Param_Tune_Req;
+typedef struct {
+    uint32_t Req_ID, Active_Ver, Applied_Evt;
+    Enum_Param_Calib_Status Status;
+    Enum_Tune_Reason Reason;
+} Struct_Param_Tune_Ack;
+typedef struct {
+    Struct_Param_Tune_Req Req;
+    Struct_Param_Tune_Ack Ack;
+} Struct_Param_Tune;
+#endif
+
 typedef struct {
     Struct_Drive_RTE RTE;
     Struct_Drive_Out Out;
     Struct_Drive_In In;
     Struct_DTP_Com Com;
     volatile Struct_Drive_Cmd_Ovrd Drive_Cmd_Ovrd;
+#if PE_CCS_TUNE
+    volatile Struct_Param_Tune Param_Tune;
+#endif
     uint32_t Nominal_Time, Samples; /* 名义控制时刻（μs）和实际取到 ADC 帧的次数。 */
     uint32_t ADC_Misses, SPI_Err;
     Struct_ADC_Zero Zero;
@@ -71,6 +100,17 @@ typedef struct {
     volatile Enum_Status e_Status;
     volatile uint32_t Entries, Completed, Reentries; /* 入口总数（含重入）、返回 PE_OK 的次数和重入拒绝次数。 */
 } Struct_F28335_Target;
+
+#if PE_CCS_TUNE
+/**
+ * @brief 后台接收 CCS 编辑区的最后提交标志，按请求号异步返回结果。
+ *
+ * @param[in,out] Target 初始化成功的调试目标
+ * @pre 单个编辑者，Submit 非零期间不得改写载荷。只允许请求撤销在线 PI。
+ * @post 发布完整终态回执后才清零 Submit。未提交时不读取编辑载荷。
+ */
+void F28335_Param_Tune_Step(Struct_F28335_Target *Target);
+#endif
 
 /**
  * @brief 创建独立的采集、通信与调度实例。
@@ -168,13 +208,13 @@ Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struc
                                        const Struct_Drive_Cmd *Drive_Cmd);
 #endif
 /**
- * @brief 复核出口跳闸并决定是否采用校零候选。
+ * @brief 先复核出口跳闸，再按运行状态提交在线 PI 或校零候选。
  *
  * @param[in,out]  Target         本实例的板级采集、通信与控制上下文
  * @param[in]      Trip_Phs_Mask  出口重新读取的 OST 掩码，低六位依次为 ABCUVW
  *
- * @pre 每个 IO 调度事件在输出处理后调用一次，传入本次出口重新读取的六相跳闸掩码。
- * @post 新跳闸撤销软件许可。校零候选仅在状态、禁止命令及跳闸条件全部合格时生效，下一拍使用。
+ * @pre 每个工程量或原码调度事件在输出处理后调用一次，传入本次出口重新读取的六相跳闸掩码。
+ * @post 新跳闸撤权并拒绝在途就绪候选。合格运行拍迁移 PI，当前请求保留计算版。校零须处于校零态且输出禁止。
  * @warning 此处处理软件状态，硬件锁存和强制禁止由板级路径独立处理。
  */
 void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask);

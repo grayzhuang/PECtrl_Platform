@@ -126,7 +126,6 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
         !(Cfg->Theta_Mech_Step_Max > 0 && PE_MOTION_WINDOW*Cfg->Theta_Mech_Step_Max < PE_PI_F) ||
             !Positive_Valid(Cfg->Spd_Prot_Fil_Tau) ||
         !Positive_Valid(Cfg->Spd_Rate) || !Positive_Valid(Cfg->Spd_Max) || !Positive_Valid(Cfg->Cur_PI_Volt_Max) ||
-        !isfinite(Cfg->Spd_Kp) || Cfg->Spd_Kp < 0 || !isfinite(Cfg->Spd_Ki) || Cfg->Spd_Ki < 0 ||
         !isfinite(Cfg->Trq_Rate) || Cfg->Trq_Rate < 0 ||
         !(Cfg->Release > 0 && Cfg->Release < Cfg->Sustained && Cfg->Sustained < Cfg->Instant) ||
         !isfinite(Cfg->Instant) || !Positive_Valid(Cfg->Common_Flt.Dc_Bus_Under_Volt) ||
@@ -158,7 +157,7 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
     Param.Sample_Time_Offs = (Sample <= Cfg->Pred_Time ? (float)Sample : -(float)Half)*1e-6f;
     Param.Center_Time_Offs = (float)(Cfg->PWM_Period + Half)*1e-6f;
     Param.Spd_Ts = Param.Ts*Cfg->Spd_Div;
-    Param.Spd_Ki_Ts = Cfg->Spd_Ki*Param.Spd_Ts;
+    if (!PI_Param_Prepare(&Param, 15U, true)) return false;
     Param.Spd_Inc = Cfg->Spd_Rate*Param.Spd_Ts;
     Param.Trq_Inc = Cfg->Trq_Rate*Param.Ts;
     /* 100 µs 下为 1 ms 滑窗，两级各 0.0471。慢采样时系数最多为 1。 */
@@ -171,17 +170,47 @@ bool ASW_Param_Build(const Struct_Drive_Cfg *Cfg, uint32_t Ver, Struct_Drive_Par
     Param.Spd_Prot_Fil_Coff = Cfg->Spd_Prot_Fil_Tau <= Param.Ts*SPEED_FILTER_INV_LIMIT
               ? 1.0f : 1.0f - expf(-Param.Ts/Cfg->Spd_Prot_Fil_Tau);
     if (!Positive_Valid(Param.Spd_Prot_Fil_Coff) ||
-        !isfinite(Param.Spd_Ki_Ts) || !Positive_Valid(Param.Spd_Inc) ||
+        !Positive_Valid(Param.Spd_Inc) ||
         (Cfg->Trq_Rate > 0 && !Positive_Valid(Param.Trq_Inc))) return false;
     Param.Gain.is_Decouple = Cfg->is_Decouple;
-    Param.Gain.Kp = Cfg->Kp;
     for (int i = 0; i < PE_AXES; ++i) {
-        Param.Gain.Ki_Ts.X[i] = Cfg->Ki.X[i]*Param.Ts;
         Param.Gain.Volt[i] = (Struct_Range){-Cfg->Cur_PI_Volt_Max, Cfg->Cur_PI_Volt_Max};
-        if (!isfinite(Cfg->Kp.X[i]) || Cfg->Kp.X[i] < 0 ||
-            !isfinite(Param.Gain.Ki_Ts.X[i]) || Cfg->Ki.X[i] < 0) return false;
     }
     Param.Derived_Ver = Ver;
     *Out = Param;
+    return true;
+}
+
+/** @brief 初始化和标定共用连续增益检查，积分增益只乘一次对应环的周期。 */
+bool PI_Param_Prepare(Struct_Drive_Param *Param, uint16_t Axes, bool Spd)
+{
+    const Struct_Drive_Cfg *Cfg = &Param->Cfg;
+    for (unsigned i = 0; i < PE_AXES; ++i) {
+        if (!(Axes & (1U << i))) continue;
+        const float Inc = Cfg->Ki.X[i] * Param->Ts;
+        if (!isfinite(Cfg->Kp.X[i]) || Cfg->Kp.X[i] < 0 || !isfinite(Inc) || Cfg->Ki.X[i] < 0)
+            return false;
+        Param->Gain.Kp.X[i] = Cfg->Kp.X[i];
+        Param->Gain.Ki_Ts.X[i] = Inc;
+    }
+    if (Spd) {
+        const float Inc = Cfg->Spd_Ki * Param->Spd_Ts;
+        if (!isfinite(Cfg->Spd_Kp) || Cfg->Spd_Kp < 0 || !isfinite(Inc) || Cfg->Spd_Ki < 0)
+            return false;
+        Param->Spd_Ki_Ts = Inc;
+    }
+    return true;
+}
+
+/** @brief 以桥峰值电流和标称速度一步 10 r/min 为参考误差，限制比例项与一次积分之和。 */
+bool PI_Tune_Valid(const Struct_Drive_Param *Param, uint16_t Axes, bool Spd)
+{
+    const Struct_Range Limit = Param->Cfg.Cur_Cmd_Cfg.Trq_Lim;
+    if (Spd && (Param->Cfg.Spd_Kp + Param->Spd_Ki_Ts)*10.0f > fminf(Limit.High, -Limit.Low))
+        return false;
+    for (unsigned i = 0; i < PE_AXES; ++i) {
+        if ((Axes & (1U << i)) && (Param->Gain.Kp.X[i] + Param->Gain.Ki_Ts.X[i]) *
+            Param->Base.Cur_Peak_Max > Param->Cfg.Cur_PI_Volt_Max) return false;
+    }
     return true;
 }

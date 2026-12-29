@@ -344,16 +344,16 @@ static int Handoff(void)
         /* 已执行 2 271 拍，下一拍为相位 1。保持 8 拍后才到速度相位 9。 */
         CHECK(A.T.RTE.Cnt==1);
         for(unsigned p=1;p<9;++p) {
-            CHECK(Tick(&A)==PE_OK && !A.T.Out.is_Spd_Ctrl_Called && A.T.RTE.Active.Ver==1);
+            CHECK(Tick(&A)==PE_OK && !A.T.Out.is_Spd_Ctrl_Called && Param_Active_Get(&A.T.RTE)->Ver==1);
             CHECK(A.T.RTE.Param_Calib.e_Status==PE_READY);
         }
         B=A;
-        CHECK(Tick(&A)==PE_OK && A.T.RTE.Param_Calib.e_Status==PE_APPLIED && A.T.RTE.Active.Ver==2);
+        CHECK(Tick(&A)==PE_OK && A.T.RTE.Param_Calib.e_Status==PE_APPLIED && Param_Active_Get(&A.T.RTE)->Ver==2);
         if (!Local) {
             B.Raw.IRQ_Time=B.T.Com.Last_us+200000U;
             B.Raw.Trip_Phs_Mask=1;
             CHECK(F28335_Target_IO_Step(&B.T,&B.Raw)==PE_OK);
-            CHECK(B.T.RTE.Param_Calib.e_Status==PE_DENIED && B.T.RTE.Active.Ver==1);
+            CHECK(B.T.RTE.Param_Calib.e_Status==PE_DENIED && Param_Active_Get(&B.T.RTE)->Ver==1);
             F28335_Target_Finish(&B.T,8);
             CHECK(B.T.Out.Flt==(PE_F_TRIP|PE_F_LINK) && B.T.RTE.Drive.Trip_Bridge_Mask==3);
             CHECK(B.T.Out.e_Mode==PE_FAILURE && B.T.RTE.PWM.is_Inhibit_Cmd && A.T.Out.e_Mode==PE_RUN);

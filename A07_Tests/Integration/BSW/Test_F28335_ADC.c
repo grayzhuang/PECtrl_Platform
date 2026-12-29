@@ -292,7 +292,7 @@ int Test_ADC_Switch(void)
     CHECK(F28335_ADC_Cfg_Apply(&Target,&Req,1,Now,true,true)==PE_REJECTED);
     Target.RTE.PWM.is_Inhibit_Cmd = true;
     CHECK(F28335_ADC_Cfg_Apply(&Target,&Req,1,Now,false,true)==PE_REJECTED);
-    const uint32_t Ctrl_Ver=Target.RTE.Active.Ver;
+    const uint32_t Ctrl_Ver=Param_Active_Get(&Target.RTE)->Ver;
     CHECK(F28335_ADC_Cfg_Apply(&Target,&Req,2,Now,true,true)==PE_REJECTED);
     Struct_F28335_Target Running=Target;
     Running.RTE.Drive.e_Mode=PE_RUN;
@@ -308,7 +308,7 @@ int Test_ADC_Switch(void)
     Target.RDC.Failed=2;
     const uint32_t Entries=Target.Entries, Samples=Target.Samples;
     const uint32_t Control_Calls=Target.RTE.Calls;
-    const Struct_Drive_Param Before=Target.RTE.Active;
+    const Struct_Drive_Param Before=(*Param_Active_Get(&Target.RTE));
     CHECK(Control_Calls && Target.RTE.Drive.Motion.is_Pos_Seen);
     CHECK(F28335_ADC_Cfg_Apply(&Target,&Req,1,Now,true,true)==PE_OK);
     CHECK(!Target.RTE.Cnt && !Target.RTE.is_Spd_Due && Target.RTE.Start_Time==Now && Target.RTE.Drive.ADC_Ver==2);
@@ -318,14 +318,14 @@ int Test_ADC_Switch(void)
     CHECK(Target.ADC.is_Recorded && Target.ADC.First.Evt==9 && Target.ADC.First_Data.Raw[3]==4095);
     CHECK(!Target.Zero.is_Ready && !Target.Zero.Cnt && !Target.RTE.is_Acquired && !Target.In.is_Present);
     CHECK(Target.RTE.Drive.e_Mode==PE_SLEEP && Target.RTE.PWM.is_Inhibit_Cmd && Target.ADC.Active.Ver==2);
-    CHECK(Target.RTE.Active.Ver==Ctrl_Ver && Target.RTE.Drive.Param.Ver==Ctrl_Ver);
+    CHECK(Param_Active_Get(&Target.RTE)->Ver==Ctrl_Ver && Target.RTE.Drive.Param.Ver==Ctrl_Ver);
     CHECK(Target.RTE.Calls==Control_Calls && !Target.RTE.Drive.Motion.is_Pos_Seen);
-    CHECK(Drive_Ctrl_Param_Matches(&Target.RTE.Drive,&Target.RTE.Active));
-    CHECK(Target.RTE.Active.Cfg.e_Mtr==Before.Cfg.e_Mtr && Target.RTE.Active.Mtr.Np==Before.Mtr.Np);
-    CHECK(Target.RTE.Active.Omega_Elec_Scale==Before.Omega_Elec_Scale &&
-          Target.RTE.Active.Mtr.Rs==Before.Mtr.Rs && Target.RTE.Active.Mtr.Psif==Before.Mtr.Psif);
+    CHECK(Drive_Ctrl_Param_Matches(&Target.RTE.Drive,Param_Active_Get(&Target.RTE)));
+    CHECK(Param_Active_Get(&Target.RTE)->Cfg.e_Mtr==Before.Cfg.e_Mtr && Param_Active_Get(&Target.RTE)->Mtr.Np==Before.Mtr.Np);
+    CHECK(Param_Active_Get(&Target.RTE)->Omega_Elec_Scale==Before.Omega_Elec_Scale &&
+          Param_Active_Get(&Target.RTE)->Mtr.Rs==Before.Mtr.Rs && Param_Active_Get(&Target.RTE)->Mtr.Psif==Before.Mtr.Psif);
     for (int i=0;i<PE_AXES;++i)
-        CHECK(Target.RTE.Active.Mtr.Inductance.X[i]==Before.Mtr.Inductance.X[i]);
+        CHECK(Param_Active_Get(&Target.RTE)->Mtr.Inductance.X[i]==Before.Mtr.Inductance.X[i]);
     CHECK(!Target.Out.Gate_Req.is_Valid && Target.RTE.PWM.is_Inhibit_Cmd);
     for (int j=0;j<8;++j) CHECK(Target.Zero.Offs[j]==1.65f);
     const uint32_t Calls=Target.RTE.Calls;
@@ -360,8 +360,8 @@ int Test_ADC_Switch(void)
     CHECK(ADC_Prepare(&Req,UINT32_MAX-1U,&Shared.ADC.Active));
     Shared.RTE.Drive.ADC_Ver=Shared.ADC.Active.Ver;
     CHECK(F28335_ADC_Cfg_Apply(&Shared,&Req,UINT32_MAX-1U,0,true,true)==PE_OK);
-    CHECK(Shared.RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_02 && Shared.RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02);
-    CHECK(Shared.RTE.Active.Mtr.Np==5 && fabs(Shared.RTE.Active.Omega_Elec_Scale-0.52359877560)<1e-7);
+    CHECK(Param_Active_Get(&Shared.RTE)->Cfg.e_Mtr==MTR_DTPPMSM_02 && Shared.RTE.Drive.Param.e_Mtr==MTR_DTPPMSM_02);
+    CHECK(Param_Active_Get(&Shared.RTE)->Mtr.Np==5 && fabs(Param_Active_Get(&Shared.RTE)->Omega_Elec_Scale-0.52359877560)<1e-7);
     CHECK(F28335_ADC_Cfg_Apply(&Shared,&Req,UINT32_MAX,0,true,true)==PE_REJECTED);
     CHECK(Shared.RTE.Drive.ADC_Ver==UINT32_MAX && Shared.ADC.Active.Ver==UINT32_MAX);
     return 0;
@@ -458,7 +458,7 @@ int Test_ADC_Concurrent(void)
         CHECK(F28335_Target_IO_Step(&Trial,&Raw_X)==PE_OK);
         F28335_Target_Finish(&Trial,0);
         CHECK(Trial.RTE.Param_Calib.e_Status==(k?PE_DENIED:PE_APPLIED));
-        CHECK(Trial.RTE.Active.Ver==(k?1U:2U) && Trial.RTE.PWM.is_Inhibit_Cmd);
+        CHECK(Param_Active_Get(&Trial.RTE)->Ver==(k?1U:2U) && Trial.RTE.PWM.is_Inhibit_Cmd);
         if (!k) CHECK(Trial.RTE.Param_Calib.Applied_Evt==Trial.In.Evt && !Trial.Out.Flt);
     }
     Target=Start;
@@ -503,7 +503,7 @@ int Test_ADC_Concurrent(void)
         Good.ADC.Time=Good.Time.Sample_Time[0];
         Good.ADC.Recovery_Mask=k ? 255U : 247U;
         Out=(Struct_Drive_Out){0};
-        CHECK(Drive_Ctrl_Step(&Target.RTE.Drive,&Target.RTE.Active,&Good,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&Target.RTE.Drive,Param_Active_Get(&Target.RTE),&Good,false,&Out)==PE_OK);
         CHECK(!Out.Gate_Req.is_Permit && Out.e_Mode==PE_FAILURE);
         CHECK(Target.RTE.Drive.ADC_Sample==Good.Sample && Target.RTE.Drive.Motion.Time==Good.Time.Pos_Time);
         CHECK(Target.RTE.Drive.Cur_Phs_Flt[3].is_Release_OK==(k==3));
@@ -522,7 +522,7 @@ int Test_ADC_Concurrent(void)
             ++In.Evt; ++In.ADC.Evt;
         }
         if (j!=6) Target.RTE.Drive.is_ADC_Seen=false;
-        CHECK(Drive_Ctrl_Step(&Target.RTE.Drive,&Target.RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&Target.RTE.Drive,Param_Active_Get(&Target.RTE),&In,false,&Out)==PE_OK);
         CHECK((Out.Flt&(PE_F_FRAME|PE_F_SENSOR))==(PE_F_FRAME|PE_F_SENSOR));
         CHECK(Out.e_Mode==PE_FAILURE && !Out.Gate_Req.is_Valid && !Target.RTE.Drive.Cur_Phs_Flt[0].is_Release_OK);
     }
@@ -557,7 +557,7 @@ int Test_ADC_Concurrent(void)
         if (k==1) In.Time.Sample_Time[1]++;
         if (k==2) In.ADC.Reason=PE_ADC_REFERENCE;
         Out=(Struct_Drive_Out){0};
-        CHECK(Drive_Ctrl_Step(&Copy,&Start.RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&Copy,Param_Active_Get(&Start.RTE),&In,false,&Out)==PE_OK);
         CHECK(!Out.Gate_Req.is_Permit && Copy.Flt_Latched==Out.Flt);
         CHECK(Out.Flt&PE_F_SENSOR);
         if (k<2) CHECK((Out.Flt&PE_F_FRAME) && Copy.ADC_Sample==Start.RTE.Drive.ADC_Sample);

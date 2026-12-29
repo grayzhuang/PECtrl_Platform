@@ -29,6 +29,8 @@ def parse(root, files, profile):
     args = ["clang", "-x", "c", "-std=c99", "-fsyntax-only", "-Xclang", "-ast-dump=json",
             "-IA07_Tests/Mock/F28335", "-IA03_ControlLib", '-DPE_PARAM_SOURCE="host"',
             f"-DPE_UNIT_TEST={unit}", f"-DPE_INTEGRATION_TEST={integration}"]
+    if profile == "board-mock" or integration:
+        args.append("-DPE_CCS_TUNE=1")
     if virtual:
         args.append("-DPE_VIRTUAL_IO=1")
     headers = [p for p in files if p.endswith(".h")]
@@ -146,13 +148,15 @@ def collect(nodes, files, *, baseline=False):
 def leaves(records, typ, prefix=""):
     """展开真实维数。指针指向的对象由持有者说明，绝不自动解引用。"""
     name = typ.split("[")[0].strip()
+    # CCS 编辑区整体为 volatile，按底层记录展开，叶子类型和指针仍保留限定符。
+    record = re.sub(r"^(?:(?:const|volatile)\s+)+", "", name)
     dims = [range(int(x)) for x in re.findall(r"\[(\d+)\]", typ)]
     if typ.count("[") != len(dims):
         raise ValueError(f"{prefix} 的数组界未确定")
     for indices in product(*dims):
         current = prefix + "".join(f"[{index}]" for index in indices)
-        if name in records:
-            for key, child in records[name]:
+        if record in records:
+            for key, child in records[record]:
                 yield from leaves(records, child, f"{current}.{key}" if current else key)
         else:
             yield current, name

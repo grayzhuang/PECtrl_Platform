@@ -53,6 +53,12 @@ class StateAuditTest(unittest.TestCase):
             self.assertEqual(audit.header(records).count(f"Ctrl.Dly[{i}] != 0"), 2)
         self.assertEqual(info["write"], self.base["write"])
 
+    def test_volatile_tuning_record(self):
+        records = {"Tune": [("Submit", "uint16_t"), ("Axis", "float[2]")]}
+        self.assertEqual(list(audit.leaves(records, "volatile Tune")),
+                         [("Submit", "uint16_t"), ("Axis[0]", "float"), ("Axis[1]", "float")])
+        self.assertEqual(list(audit.leaves(records, "volatile Tune *")), [("", "volatile Tune *")])
+
     def test_feedback_without_contract(self):
         records, info = self.mutate("A02_ASW/Drive_Ctrl.h", b"Struct_Motion_State Motion;",
                                     b"Struct_Motion_State Motion; float Tracked_Spd;")

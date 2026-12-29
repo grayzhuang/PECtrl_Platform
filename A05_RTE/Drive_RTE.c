@@ -25,8 +25,8 @@ Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cf
     static const Struct_Drive_RTE Initial = {.is_Init = false};
     *RTE = Initial;
     RTE->PWM.is_Inhibit_Cmd = true;
-    if (!Inst || !Clk || !ASW_Param_Build(&Local_Cfg, 1, &RTE->Active) ||
-        !PWM_Cmp_Lim_Prepare(RTE->Active.Cfg.Bridge, Top, &RTE->PWM.Lim)) goto Invalid;
+    if (!Inst || !Clk || !ASW_Param_Build(&Local_Cfg, 1, &RTE->Param_Bank.Param[0]) ||
+        !PWM_Cmp_Lim_Prepare(RTE->Param_Bank.Param[0].Cfg.Bridge, Top, &RTE->PWM.Lim)) goto Invalid;
     if (is_Interior) {
         /* 初始化时与驱动允许的计数取交集，快环直接使用本实例的上下界。 */
         Struct_PWM_Lim *Cmp_Lim = &RTE->PWM.Lim;
@@ -36,9 +36,9 @@ Enum_Status Drive_RTE_PWM_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cf
             if (Cmp_Lim->Low[j] > Cmp_Lim->High[j]) goto Invalid;
         }
     }
-    Drive_State_Init(&RTE->Drive, Inst, &RTE->Active);
+    Drive_State_Init(&RTE->Drive, Inst, Param_Active_Get(RTE));
     RTE->PWM.Top = Top;
-    RTE->Param_Calib.Pending = RTE->Active;
+    RTE->Param_Bank.Param[1] = RTE->Param_Bank.Param[0];
     RTE->Start_Time = Now;
     RTE->Clk = Clk;
     RTE->is_Init = true;
@@ -52,7 +52,7 @@ Invalid:
 void Drive_RTE_Rebind(Struct_Drive_RTE *RTE, uint32_t Now)
 {
     const uint32_t Cause = RTE->Drive.First_Cause, Evt = RTE->Drive.First_Evt;
-    Drive_State_Init(&RTE->Drive, RTE->Drive.Inst, &RTE->Active);
+    Drive_State_Init(&RTE->Drive, RTE->Drive.Inst, Param_Active_Get(RTE));
     RTE->Drive.First_Cause = Cause;
     RTE->Drive.First_Evt = Evt;
     RTE->is_Acquired = RTE->is_Spd_Due = false;
@@ -86,6 +86,10 @@ static bool Fbk_Frame_Valid(const Struct_Drive_State *State, const Struct_Drive_
 void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Cause, uint32_t Evt)
 {
     if (!RTE || !Out) return;
+    if (RTE->Param_Calib.e_Status == PE_READY) {
+        RTE->Param_Calib.Reason = PE_TUNE_FAULT;
+        RTE->Param_Calib.e_Status = PE_DENIED;
+    }
     RTE->PWM.is_Inhibit_Cmd = true;
     RTE->Drive.Drive_Cmd_Edge.is_Low_Rst = false;
     /* 撤权接口只有事件号，沿用原时标。入口早退和出口跳闸都在本次返回前复位。 */
@@ -93,6 +97,49 @@ void Drive_RTE_Inhibit(Struct_Drive_RTE *RTE, Struct_Drive_Out *Out, uint32_t Ca
     Out->Flt |= RTE->Drive.Flt_Latched;
     Out->e_Mode = PE_FAILURE;
     Out->is_Waiting = false;
+}
+
+/** @brief 控制中断独占换版，先提交活动区和使用许可，最后发布采用事件的回执。 */
+static void Param_Publish(Struct_Drive_RTE *RTE, uint32_t Evt)
+{
+    const uint16_t Next = RTE->Param_Bank.Active_Idx ^ 1U;
+    RTE->Drive.Param.Ver = RTE->Param_Bank.Param[Next].Ver;
+    RTE->Param_Bank.Active_Idx = Next;
+    RTE->Param_Calib.Applied_Evt = Evt;
+    RTE->Param_Calib.Reason = PE_TUNE_OK;
+    RTE->Param_Calib.e_Status = PE_APPLIED;
+}
+
+/** @brief 正常控制结果和最终许可已确定，等待不推进任务，拒绝不回写历史积分。 */
+void Param_Calib_PI_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_Out *Out)
+{
+    Struct_Param_Calib_State *Cal = &RTE->Param_Calib;
+    if (Cal->e_Status != PE_READY || Cal->Req.e_Action != PE_PI_TUNE) return;
+    const uint16_t Mask = Cal->Req.Field_Mask;
+    const uint16_t Axes = (Mask | (Mask >> 4)) & PE_TUNE_CUR_KP;
+    const bool Spd = (Mask & PE_TUNE_SPD) != 0;
+    if (Out->Flt || RTE->Drive.Flt_Latched) Cal->Reason = PE_TUNE_FAULT;
+    else if (Cal->Cancel) Cal->Reason = PE_TUNE_CANCELLED;
+    /* 速度首发前有正常的等待拍，此时尚无电流调节和 PWM 许可。 */
+    else if (RTE->Drive.e_Mode != PE_RUN) Cal->Reason = PE_TUNE_STOPPED;
+    else if (Out->is_Waiting) {
+        Cal->Reason = PE_TUNE_WAIT_SPD;
+        return;
+    } else if (RTE->PWM.is_Inhibit_Cmd || !Out->is_Cur_Ctrl_Called) Cal->Reason = PE_TUNE_STOPPED;
+    else if (Spd && !Out->is_Spd_Ctrl_Called) {
+        Cal->Reason = PE_TUNE_WAIT_SPD;
+        return;
+    } else if ((Axes && (Out->PWM_Mod.Span_Lim_Mask || (Out->Cur_Reg.PI_Lim_Mask & Axes))) ||
+               (Spd && Out->is_Spd_PI_Limited)) {
+        Cal->Reason = PE_TUNE_WAIT_LIMIT;
+        return;
+    } else if (!PI_State_Migrate(&RTE->Drive.Ctrl, Out, &Cal->Delta_Kp, Cal->Delta_Spd_Kp)) {
+        Cal->Reason = PE_TUNE_MIGRATE_FAIL;
+    } else {
+        Param_Publish(RTE, RTE->Evt);
+        return;
+    }
+    Cal->e_Status = PE_DENIED;
 }
 
 /**
@@ -111,34 +158,36 @@ static void Param_Calib_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_In *In, 
                               bool is_Board)
 {
     Struct_Param_Calib_State *Param_Calib_State = &RTE->Param_Calib;
-    const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
+    const Struct_Drive_Cfg *Cfg = &Param_Active_Get(RTE)->Cfg;
     const Struct_Drive_Cmd *Drive_Cmd = &In->Drive_Cmd;
-    const Struct_Common_Flt_Cfg *Flt_Cfg = &Param_Calib_State->Pending.Cfg.Common_Flt;
+    const Struct_Common_Flt_Cfg *Flt_Cfg = &Cfg->Common_Flt;
     const bool is_Online = Param_Calib_State->Req.e_Action == PE_SPEED_RATE;
-    /* READY 只由停机采用和在线斜率发布。服务及入口跳闸已在 faults 中。 */
+    const bool is_PI = Param_Calib_State->Req.e_Action == PE_PI_TUNE;
+    /* 标定不改保护和时基。服务及入口跳闸已在 Flt 中。 */
     if (Flt || RTE->Drive.Flt_Latched || !Drive_Cmd->is_Valid || !Drive_Cmd->Owner ||
         (!is_Board && In->Now - Drive_Cmd->Time >= Cfg->Cmd_Time)) goto denied;
-    if (is_Online) {
-        if (RTE->Drive.e_Mode != PE_RUN || RTE->Drive.e_Src != PE_SPEED || Drive_Cmd->e_Src != PE_SPEED ||
+    if (is_Online || is_PI) {
+        if (RTE->Drive.e_Mode != PE_RUN || RTE->Drive.Entered_Time != Param_Calib_State->Run_Time ||
+            RTE->Drive.Owner != Param_Calib_State->Owner || RTE->Drive.e_Src != Param_Calib_State->e_Src ||
+            Drive_Cmd->e_Src != RTE->Drive.e_Src ||
             Drive_Cmd->Owner != RTE->Drive.Owner || !Drive_Cmd->is_Enb || Drive_Cmd->is_Rst ||
             (!is_Board && (!isfinite(Drive_Cmd->Target) || !In_Range(0, Drive_Cmd->Trq_Lim)))) goto denied;
     } else if (RTE->Drive.e_Mode != PE_STANDBY || !In->is_PWM_Inhibited || Drive_Cmd->is_Enb) goto denied;
     if (RTE->is_Acquired && !Fbk_Frame_Valid(&RTE->Drive, In)) goto denied;
     for (int i = 0; i < 6; ++i)
         if (fabsf(In->Cur_Phs_Meas.X[i]) >= Cfg->Release) goto denied;
-    /* 只核对候选版的采用条件，不推进活动版的母线保护计时。 */
+    /* 只比较母线阈值，不推进保护计时。 */
     for (int j = 0; j < 2; ++j)
         if (In->Dc_Bus_Volt_Meas[j] <= Flt_Cfg->Dc_Bus_Under_Volt ||
             In->Dc_Bus_Volt_Meas[j] >= Flt_Cfg->Dc_Bus_Over_Volt) goto denied;
     /* 只在速度任务本来就要执行时采用新斜率。沿用拍初斜坡和积分，不补调。 */
     if (is_Online && RTE->Cnt != Cfg->Spd_Phase) return;
-    RTE->Active = Param_Calib_State->Pending;
-    RTE->Drive.Param.Ver = RTE->Active.Ver;
-    *Ver = RTE->Active.Ver;
-    Param_Calib_State->Applied_Evt = In->Evt;
-    Param_Calib_State->e_Status = PE_APPLIED;
+    if (is_PI) return; /* 当拍误差和出口跳闸尚不可用。 */
+    Param_Publish(RTE, In->Evt);
+    *Ver = RTE->Drive.Param.Ver;
     return;
 denied:
+    Param_Calib_State->Reason = Flt || RTE->Drive.Flt_Latched ? PE_TUNE_FAULT : PE_TUNE_STOPPED;
     Param_Calib_State->e_Status = PE_DENIED;
 }
 
@@ -174,13 +223,14 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
                                         const Struct_Window_State *Window, Struct_Drive_Out *Out,
                                         Struct_Frame_Stamp *Stamp, Enum_Mtr_Path e_Path)
 {
-    const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
+    const Struct_Drive_Param *Active = Param_Active_Get(RTE);
+    const Struct_Drive_Cfg *Cfg = &Active->Cfg;
     uint32_t Flt = In->Trip_Bridge_Mask ? PE_F_TRIP : 0;
     const bool is_Board = e_Path == PE_PATH_ACTIVE && In->e_Cmd_Input != PE_INPUT_OTHER;
     if (is_Board && In->e_Cmd_Input == PE_INPUT_CAN && In->is_Heartbeat_Lost && !Cfg->Common_Flt.is_F16_Masked)
         Flt |= PE_F_LINK;
     if (e_Path == PE_PATH_FRAME) {
-        if (In->Inst != RTE->Drive.Inst || In->Ver != RTE->Active.Ver)
+        if (In->Inst != RTE->Drive.Inst || In->Ver != Active->Ver)
             Flt |= PE_F_FRAME;
         if (!In->is_Service_Released) Flt |= PE_F_SERVICE;
     }
@@ -191,6 +241,7 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
         Out->Gate_Req = Empty_Out.Gate_Req;
         Out->Cur_Cmd.is_Valid = false;
         Out->Spd_Fbk = 0;
+        Out->is_Spd_PI_Limited = false;
         Out->is_Spd_Ctrl_Called = Out->is_Cur_Ctrl_Called = Out->is_Waiting = Out->is_Ctrl_Limited = false;
     } else {
         *Out = Empty_Out;
@@ -200,7 +251,6 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
     Flt |= Window->Flt;
     if (is_Duplicate) {
         if (Flt) {
-            if (RTE->Param_Calib.e_Status == PE_READY) RTE->Param_Calib.e_Status = PE_DENIED;
             Drive_RTE_Inhibit(RTE, Out, Flt, In->Evt);
         }
         return PE_DUPLICATE;
@@ -271,7 +321,10 @@ static Enum_Status Frame_Admission_Step(Struct_Drive_RTE *RTE, const Struct_Driv
     RTE->Sample = In->Sample;
     RTE->Evt = In->Evt;
     Stamp->Ver = In->Ver;
-    if (RTE->Param_Calib.e_Status == PE_READY) Param_Calib_Apply(RTE, In, Flt, &Stamp->Ver, is_Board);
+    if (RTE->Param_Calib.e_Status == PE_READY) {
+        Param_Calib_Apply(RTE, In, Flt, &Stamp->Ver, is_Board);
+        Cfg = &Param_Active_Get(RTE)->Cfg;
+    }
     RTE->is_Acquired = true;
     Stamp->is_Rst_Authorized = !Flt && In->is_Rst_Authorized;
     RTE->Drive.Flt_Latched |= Flt;
@@ -316,11 +369,9 @@ Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
 }
 
 /** @brief 沿用准入阶段的默认禁止，仅在六通道齐备且请求获准时量化 PWM。 */
-Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
-                             const Struct_Window_State *Window, Struct_Drive_Out *Out,
-                             Enum_Status e_Status)
+static Enum_Status PWM_Prepare_Finish(Struct_Drive_RTE *RTE, const Struct_Window_State *Window,
+                                      Struct_Drive_Out *Out, Enum_Status e_Status)
 {
-    (void)Prepared;
     if (e_Status != PE_OK) return e_Status;
     if (!Out->Flt && Out->Gate_Req.is_Permit && Window->PWM_Available_Mask == 63) {
         if (Out->Gate_Req.e_Gate == PE_GATE_PWM) {
@@ -353,7 +404,7 @@ static Enum_Status RTE_Adjusted_Step(Struct_Drive_RTE *RTE, const Struct_Drive_I
 {
     Struct_Drive_In Adjusted_In;
     Frame_Prepare(&Adjusted_In, In, Stamp);
-    return Drive_Ctrl_Active_Step(&RTE->Drive, &RTE->Active, &Adjusted_In, RTE->is_Spd_Due, Out, e_Path);
+    return Drive_Ctrl_Active_Step(&RTE->Drive, Param_Active_Get(RTE), &Adjusted_In, RTE->is_Spd_Due, Out, e_Path);
 }
 
 /** @brief 直接借用原快照，只有版本或复位授权改变时才构造本拍副本。 */
@@ -365,8 +416,8 @@ Enum_Status RTE_Path_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
     if (e_Ready != PE_OK) return e_Ready;
     const Enum_Status e_Status = Stamp.Ver != In->Ver || Stamp.is_Rst_Authorized != In->is_Rst_Authorized ?
         RTE_Adjusted_Step(RTE, In, Out, &Stamp, e_Path) :
-        Drive_Ctrl_Active_Step(&RTE->Drive, &RTE->Active, In, RTE->is_Spd_Due, Out, e_Path);
-    return Drive_RTE_Finish(RTE, In, Window, Out, e_Status);
+        Drive_Ctrl_Active_Step(&RTE->Drive, Param_Active_Get(RTE), In, RTE->is_Spd_Due, Out, e_Path);
+    return PWM_Prepare_Finish(RTE, Window, Out, e_Status);
 }
 
 /** @brief 检查外部快照入口的实例与指针，按 PE_PATH_FRAME 调用共用调度。 */
@@ -378,5 +429,18 @@ Enum_Status Drive_RTE_Step(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
         if (RTE && RTE->is_Init) RTE->PWM.is_Inhibit_Cmd = true;
         return PE_INVALID;
     }
-    return RTE_Path_Step(RTE, In, Window, Out, PE_PATH_FRAME);
+    const Enum_Status Result = RTE_Path_Step(RTE, In, Window, Out, PE_PATH_FRAME);
+    if (Result == PE_OK) Param_Calib_PI_Apply(RTE, Out);
+    return Result;
+}
+
+/** @brief 独立分阶段入口以软件许可为最终出口。板级路径另等出口 OST 复核。 */
+Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
+                             const Struct_Window_State *Window, Struct_Drive_Out *Out,
+                             Enum_Status e_Status)
+{
+    (void)Prepared;
+    const Enum_Status Result = PWM_Prepare_Finish(RTE, Window, Out, e_Status);
+    if (Result == PE_OK) Param_Calib_PI_Apply(RTE, Out);
+    return Result;
 }

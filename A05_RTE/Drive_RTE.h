@@ -10,10 +10,28 @@
 #include "Drive_Ctrl.h"
 #include "BSW_Service.h"
 
-typedef enum { PE_EDIT, PE_DEFAULTS, PE_DISCARD, PE_APPLY, PE_SAVE, PE_SPEED_RATE } Enum_Param_Calib_Action;
+typedef enum { PE_EDIT, PE_DEFAULTS, PE_DISCARD, PE_APPLY, PE_SAVE, PE_SPEED_RATE, PE_PI_TUNE } Enum_Param_Calib_Action;
 /* 后台发布 QUEUED，处理后返回 IDLE（草稿完成）、UNSUPPORTED（不支持保存）或 READY。
- * READY 由帧准入采用后置 APPLIED。后台拒绝或准入撤销时置 DENIED。 */
+ * READY 由帧准入或在线 PI 出口采用后置 APPLIED。后台拒绝或准入撤销时置 DENIED。 */
 typedef enum { PE_IDLE, PE_READY, PE_APPLIED, PE_DENIED, PE_UNSUPPORTED, PE_QUEUED } Enum_Param_Calib_Status;
+/* 低两组各四位依次对应 MD、MQ、DD、DQ。 */
+enum {
+    PE_TUNE_CUR_KP = 0x000fU, PE_TUNE_CUR_KI = 0x00f0U, PE_TUNE_CUR = 0x00ffU,
+    PE_TUNE_SPD_KP = 0x0100U, PE_TUNE_SPD_KI = 0x0200U, PE_TUNE_SPD = 0x0300U,
+    PE_TUNE_PI = 0x03ffU, PE_TUNE_SPD_RATE = 0x0400U, PE_TUNE_RS = 0x0800U,
+    PE_TUNE_ALL = 0x0fffU
+};
+typedef enum {
+    PE_TUNE_OK, PE_TUNE_BUSY, PE_TUNE_BAD_VER, PE_TUNE_BAD_FIELD, PE_TUNE_BAD_VALUE,
+    PE_TUNE_BAD_MODE, PE_TUNE_WAIT_SPD, PE_TUNE_WAIT_LIMIT, PE_TUNE_STOPPED, PE_TUNE_FAULT,
+    PE_TUNE_MIGRATE_FAIL, PE_TUNE_CANCELLED, PE_TUNE_BAD_ID
+} Enum_Tune_Reason;
+
+typedef struct {
+    Struct_Drive_Param Param[2];
+    volatile uint16_t Active_Idx; /* 仅 ISR 翻转。拷贝实例时不保存区内地址。 */
+} Struct_Param_Bank;
+
 typedef struct {
     uint32_t Inst, ID, Base; /* 目标实例、请求号与编辑所依据的活动版本。 */
     bool is_Authorized;
@@ -21,12 +39,21 @@ typedef struct {
     float Rs; /* 定子电阻，Ω。 */
     Struct_Axes Kp; /* 共差模四轴电流环比例增益，V/A。 */
     float Spd_Rate; /* PE_SPEED_RATE 只允许收紧转速给定斜率，(r/min)/s */
+    uint16_t Field_Mask; /* 旧 EDIT 和 DEFAULTS 的零掩码选择电阻及四轴 Kp。 */
+    Struct_Axes Ki; /* 连续积分增益，V/(A·s) */
+    float Spd_Kp, Spd_Ki; /* N·m/(r/min)、N·m/((r/min)·s) */
 } Struct_Param_Calib;
 typedef struct {
     uint32_t ID, Base, Applied_Evt; /* Applied_Evt 记录实际采用拍，不能用它判定当前请求是否已经生效。 */
     volatile Enum_Param_Calib_Status e_Status;
     Struct_Param_Calib Req; /* 从入队至回执不可改写 */
-    Struct_Drive_Param Pending; /* 后台构建的草稿，发布 READY 后冻结到准入作出决定。 */
+    volatile Enum_Tune_Reason Reason;
+    volatile uint16_t Cancel; /* 后台请求，只有 ISR 可以撤销已就绪的在线 PI。 */
+    uint32_t Run_Time; /* 请求所对应的 RUN 入态时刻，μs */
+    uint16_t Owner;
+    Enum_Drive_Cmd_Src e_Src;
+    Struct_Axes Delta_Kp; /* V/A，未选的轴为零 */
+    float Delta_Spd_Kp; /* N·m/(r/min) */
 } Struct_Param_Calib_State;
 typedef struct {
     uint32_t Load_ID, Clk; /* 必须与本拍请求的装载编号和时钟域配对。 */
@@ -34,7 +61,7 @@ typedef struct {
     uint32_t Flt;          /* 入口已有的板级或采集错误 */
 } Struct_Window_State;
 typedef struct {
-    Struct_Drive_Param Active; /* 初始化选定机型，后续由帧准入整组采用已核准的标定参数。 */
+    Struct_Param_Bank Param_Bank;
     Struct_Param_Calib_State Param_Calib;
     Struct_Drive_State Drive;
     Struct_PWM PWM;
@@ -43,6 +70,16 @@ typedef struct {
     uint16_t Cnt;
     bool is_Init, is_Acquired, is_Spd_Due; /* is_Acquired 后 Evt 与 Sample 才有历史值 */
 } Struct_Drive_RTE;
+
+/**
+ * @brief 取得本实例活动参数。仅在本次同步读段内借用，采用或重建后重新取址。
+ * @param[in] RTE 已初始化的控制实例
+ * @return 当前活动组的只读地址，不得随实例序列化。
+ */
+static inline const Struct_Drive_Param *Param_Active_Get(const Struct_Drive_RTE *RTE)
+{
+    return &RTE->Param_Bank.Param[RTE->Param_Bank.Active_Idx];
+}
 
 /**
  * @brief 建立整机调度实例，使用通用 PWM 计数范围。
@@ -81,7 +118,7 @@ Enum_Status Drive_RTE_Init(Struct_Drive_RTE *RTE, const Struct_Drive_Cfg *Cfg, u
  * @retval PE_INVALID    实例未初始化或缺少必要的调用参数。
  *
  * @pre 实例已初始化，输入、状态和输出互不重叠。返回前不得修改 In 和 Window。
- * @post 版本切换与复位授权调整只作用于本拍内部视图，不回写输入快照。
+ * @post 入口切版及复位授权仅改内部视图。PI 在出口为后续调用换版，保留当拍计算版，不回写输入。
  * @note 每次调用对应一个外部事件，时标与间隔以 μs 计。重复事件不推进采样和分频。
  *       无入口故障时清空本次 Out，保持积分、原软件禁止命令和比较计数。
  *       若重复事件带入口故障，仍撤权并将就绪的标定候选置为 PE_DENIED。
@@ -128,7 +165,7 @@ Enum_Status Drive_RTE_Begin(Struct_Drive_RTE *RTE, const Struct_Drive_In *In,
  *
  * @pre 分阶段调用时，使用本次成功准入的实例、窗口和 ASW 输出，仅收尾一次。
  * @post 应用层失败时直接返回。普通 PWM 仅在无故障、请求获准且六通道齐备时解除软件禁止。
- * @note 本函数更新内存中的比较值，板级写入与出口跳闸复核由目标入口完成。
+ * @note 本函数以软件许可为 PI 迁移的最终判据。板端另在 F28335_Target_Finish 复核出口跳闸后交接。
  * @see Drive_RTE_Begin
  */
 Enum_Status Drive_RTE_Finish(Struct_Drive_RTE *RTE, const Struct_Drive_In *Prepared,
@@ -173,12 +210,12 @@ Enum_Param_Calib_Status Param_Calib_Req(Struct_Drive_RTE *RTE, Struct_Param_Cali
  * @param[in,out]  RTE  当前实例的调度、参数与控制状态
  *
  * @retval PE_IDLE         已编辑、恢复默认值或丢弃草稿。
- * @retval PE_READY        候选已就绪，等待帧准入。
+ * @retval PE_READY        候选已就绪，按动作等待帧准入或控制出口。
  * @retval PE_DENIED       动作、参数或当前状态不满足要求。
  * @retval PE_UNSUPPORTED  不支持持久化保存。
  *
  * @pre 仅由同一后台写者在 PE_QUEUED 时调用，轮询时直接读取 Param_Calib.e_Status。
- * @post 不改写活动版。PE_READY 后保持候选只读，由控制调度在帧准入时决定是否采用。
+ * @post 不改写活动版。PE_READY 后保持候选只读，停机和斜率在准入采用，在线 PI 在合格出口提交。
  */
 Enum_Param_Calib_Status Param_Calib_Idle_Step(Struct_Drive_RTE *RTE);
 

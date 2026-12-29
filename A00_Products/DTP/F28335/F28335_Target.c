@@ -27,6 +27,9 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     Target->is_Busy = false;
     Target->Entries = Target->Completed = Target->Reentries = 0;
     Target->TBPRD = 0;
+#if PE_CCS_TUNE
+    Target->Param_Tune = (Struct_Param_Tune){0};
+#endif
     Target->Out = (Struct_Drive_Out){0};
     Target->e_Status = PE_INVALID;
     Target->In = (Struct_Drive_In){0};
@@ -52,6 +55,14 @@ Enum_Status F28335_Target_Init(Struct_F28335_Target *Target, const Struct_Drive_
     if (!Board.Startup_Timeout) Board.Startup_Timeout = PE_STARTUP_LIMIT_US;
     const uint16_t Top = (uint16_t)(Board.PWM_Period * PE_SYSCLK_MHZ / 2UL);
     if (Drive_RTE_PWM_Init(&Target->RTE, &Board, 1, 0, 1, Top, true) != PE_OK) return PE_INVALID;
+#if PE_CCS_TUNE
+    const Struct_Drive_Param *Active = Param_Active_Get(&Target->RTE);
+    Target->Param_Tune.Req.Edit = (Struct_Param_Tune_Value){
+        Active->Cfg.Kp, Active->Cfg.Ki, Active->Cfg.Spd_Kp, Active->Cfg.Spd_Ki,
+        Active->Cfg.Spd_Rate, Active->Mtr.Rs
+    };
+    Target->Param_Tune.Req.Base_Ver = Target->Param_Tune.Ack.Active_Ver = Active->Ver;
+#endif
     Target->TBPRD = Top;
     Target->e_Status = PE_WAIT;
     return PE_OK;
@@ -223,7 +234,7 @@ static uint32_t RDC_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *
             if (Raw->RDC_Flt & (1U << i)) ++RDC_Diag->Device_Cnt[i];
     } else if (RDC_Diag->is_History) {
         RDC_Diag->Delta = RDC_Code_Delta(Code, RDC_Diag->Last_Good);
-        if (fabsf((float)RDC_Diag->Delta * (PE_TAU_F / 4096.0f)) > Target->RTE.Active.Cfg.Theta_Mech_Step_Max)
+        if (fabsf((float)RDC_Diag->Delta * (PE_TAU_F / 4096.0f)) > Param_Active_Get(&Target->RTE)->Cfg.Theta_Mech_Step_Max)
             RDC_Diag->Flt |= PE_RDC_JUMP;
     }
     if (RDC_Diag->Flt) {
@@ -274,7 +285,7 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
                                              State->e_Mode != PE_SLEEP);
     In->is_Offs_OK = Zero->is_Ready && In->is_Self_Test_OK;
     if (Zero->is_Ready || State->e_Mode != PE_ADC_CALIB) return 0;
-    if (Age >= Target->RTE.Active.Cfg.Startup_Timeout) Zero->Reason |= PE_ZERO_EXPIRED;
+    if (Age >= Param_Active_Get(&Target->RTE)->Cfg.Startup_Timeout) Zero->Reason |= PE_ZERO_EXPIRED;
     if (!is_Safe || Zero->is_Pending) Zero->Reason |= PE_ZERO_INTERRUPTED;
     if (!is_Done || Flt) {
         Zero->Bad_Ch_Mask = (uint16_t)(0xffU & ~(In->Cur_Phs_Valid_Mask | (Target->Dc_Cur_Valid_Mask << 6)));
@@ -323,7 +334,7 @@ static uint32_t ADC_Zero_Step(Struct_F28335_Target *Target, uint32_t Flt)
 static uint32_t F28335_Sample_Step(Struct_F28335_Target *Target, const Struct_F28335_Raw *Raw,
                                    uint32_t Evt, const Struct_Drive_Cmd *Simulation)
 {
-    const Struct_Drive_Cfg *Cfg = &Target->RTE.Active.Cfg;
+    const Struct_Drive_Cfg *Cfg = &Param_Active_Get(&Target->RTE)->Cfg;
     const uint32_t Period = Cfg->PWM_Period;
     /* 首拍定基，后续按载波名义周期推进。 */
     if (Target->is_Clk_Started) {
@@ -401,7 +412,7 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
     Struct_Window_State Window = {.Load_ID = Evt + 1U, .Clk = Target->RTE.Clk, .PWM_Available_Mask = 63};
     if (Raw) {
         Target->In.Inst = Target->RTE.Drive.Inst;
-        Target->In.Ver = Target->RTE.Active.Ver;
+        Target->In.Ver = Param_Active_Get(&Target->RTE)->Ver;
         Target->In.Evt = Evt;
         Window.Flt = F28335_Sample_Step(Target, Raw, Evt, Simulation);
     } else {
@@ -412,7 +423,7 @@ static Enum_Status F28335_Target_Step(Struct_F28335_Target *Target, uint32_t Now
             static const Struct_Drive_In Missing = {.is_Service_Released = true};
             Target->In = Missing;
             Target->In.Inst = Target->RTE.Drive.Inst;
-            Target->In.Ver = Target->RTE.Active.Ver;
+            Target->In.Ver = Param_Active_Get(&Target->RTE)->Ver;
         }
         Target->In.Evt = Evt;
         Target->In.Now = Now;
@@ -447,12 +458,13 @@ Enum_Status F28335_Target_Virtual_Step(Struct_F28335_Target *Target, const Struc
 }
 #endif
 
-/** @brief 先累积相别并处理跳闸，再按本拍状态决定提交或作废零偏候选。 */
+/** @brief 先累积相别并处理跳闸，再在本拍出口处理在线 PI 和校零候选。 */
 void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
 {
     Target->Trip_Phs_Mask |= Trip_Phs_Mask;
     if (Target->Trip_Phs_Mask) Target->RTE.Drive.Trip_Bridge_Mask |= Trip_Phs_To_Bridge_Mask(Target->Trip_Phs_Mask);
     if (Trip_Phs_Mask) Drive_RTE_Inhibit(&Target->RTE, &Target->Out, PE_F_TRIP, Target->In.Evt);
+    if (Target->e_Status == PE_OK) Param_Calib_PI_Apply(&Target->RTE, &Target->Out);
     Struct_ADC_Zero *Zero = &Target->Zero;
     if (!Zero->is_Ready && Target->Out.Flt && Zero->Cnt)
         Zero->Reason |= PE_ZERO_INTERRUPTED;
@@ -472,3 +484,67 @@ void F28335_Target_Finish(Struct_F28335_Target *Target, uint16_t Trip_Phs_Mask)
         }
     }
 }
+
+#if PE_CCS_TUNE
+/** @brief 从编辑区只取所选字段，外部不能指定实例权限或直接改写正式标定状态。 */
+static Struct_Param_Calib Tune_Request(const volatile Struct_Param_Tune_Req *Req, uint32_t Inst)
+{
+    const uint16_t Mask = Req->Field_Mask;
+    Struct_Param_Calib Request = {.Inst=Inst, .ID=Req->Req_ID, .Base=Req->Base_Ver,
+        .is_Authorized=true, .e_Action=(Enum_Param_Calib_Action)Req->Action, .Field_Mask=Mask};
+    for (unsigned i=0; i<PE_AXES; ++i) {
+        if (Mask & (1U << i)) Request.Kp.X[i] = Req->Edit.Cur_Kp.X[i];
+        if (Mask & (16U << i)) Request.Ki.X[i] = Req->Edit.Cur_Ki.X[i];
+    }
+    if (Mask & PE_TUNE_SPD_KP) Request.Spd_Kp = Req->Edit.Spd_Kp;
+    if (Mask & PE_TUNE_SPD_KI) Request.Spd_Ki = Req->Edit.Spd_Ki;
+    if (Mask & PE_TUNE_SPD_RATE) Request.Spd_Rate = Req->Edit.Spd_Rate;
+    if (Mask & PE_TUNE_RS) Request.Rs = Req->Edit.Rs;
+    return Request;
+}
+
+/** @brief 只在首次提交时冻结载荷。等待阶段仅读状态，撤销与提交的先后由 ISR 裁决。 */
+void F28335_Param_Tune_Step(Struct_F28335_Target *Target)
+{
+    volatile Struct_Param_Tune *Tune = &Target->Param_Tune;
+    const uint16_t Submit = Tune->Req.Submit;
+    if (!Submit) return;
+    Struct_Drive_RTE *RTE = &Target->RTE;
+    Struct_Param_Calib_State *Cal = &RTE->Param_Calib;
+    volatile Struct_Param_Tune_Ack *Ack = &Tune->Ack;
+    Enum_Param_Calib_Status Status;
+    Enum_Tune_Reason Reason;
+    if (Ack->Status == PE_QUEUED || Ack->Status == PE_READY) {
+        if (Submit == 2 && Cal->Req.e_Action == PE_PI_TUNE) Cal->Cancel = 1;
+        Status = Cal->e_Status;
+        Reason = Cal->Reason;
+    } else {
+        const Struct_Param_Calib Request = Tune_Request(&Tune->Req, RTE->Drive.Inst);
+        Ack->Req_ID = Request.ID;
+        const bool Edit = Request.e_Action == PE_EDIT || Request.e_Action == PE_DEFAULTS;
+        const bool Rate = Request.e_Action == PE_SPEED_RATE;
+        /* 撤销可能晚于终态回执。仅同号 PI 可重读，由请求入口配对动作和基准，禁止撤销发起新请求。 */
+        const bool Late_Cancel = Submit == 2 && Request.e_Action == PE_PI_TUNE && Request.ID == Cal->ID;
+        Status = PE_DENIED;
+        if ((Submit != 1 && !Late_Cancel) || (Edit && !Request.Field_Mask) ||
+            (Rate && Request.Field_Mask != PE_TUNE_SPD_RATE) ||
+            (!Edit && !Rate && Request.e_Action != PE_PI_TUNE && Request.Field_Mask))
+            Reason = PE_TUNE_BAD_FIELD;
+        else {
+            Status = Param_Calib_Req(RTE, Request);
+            /* 正常请求复用正式入口判断。仅未受理时区分原因，不覆盖在途请求的回执。 */
+            if (Request.ID && Request.ID == Cal->ID && Request.Base == Cal->Base &&
+                Request.e_Action == Cal->Req.e_Action) Reason = Cal->Reason;
+            else if (Request.ID <= Cal->ID) Reason = PE_TUNE_BAD_ID;
+            else if (Cal->e_Status == PE_QUEUED || Cal->e_Status == PE_READY) Reason = PE_TUNE_BUSY;
+            else if (Request.Base != Param_Active_Get(RTE)->Ver) Reason = PE_TUNE_BAD_VER;
+            else Reason = PE_TUNE_BAD_MODE;
+        }
+    }
+    Ack->Reason = Reason;
+    Ack->Active_Ver = Param_Active_Get(RTE)->Ver;
+    Ack->Applied_Evt = Status == PE_APPLIED ? Cal->Applied_Evt : 0;
+    Ack->Status = Status;
+    if (Status != PE_READY && Status != PE_QUEUED) Tune->Req.Submit = 0;
+}
+#endif

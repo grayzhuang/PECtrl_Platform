@@ -35,7 +35,7 @@ static int Test_Clk_Lim(void)
     CHECK(F28335_Target_Init(NULL,&Cfg)==PE_INVALID);
     CHECK(F28335_Target_Init(&Target,NULL)==PE_INVALID && Target.RTE.PWM.is_Inhibit_Cmd);
     Cfg=Product_Cfg_Default(); Cfg.Startup_Timeout=180000;
-    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Target.RTE.Active.Cfg.Startup_Timeout==180000);
+    CHECK(F28335_Target_Init(&Target,&Cfg)==PE_OK && Param_Active_Get(&Target.RTE)->Cfg.Startup_Timeout==180000);
     CHECK(F28335_Target_PWM_Step(NULL,0,NULL)==PE_INVALID);
     CHECK(F28335_Target_IO_Step(&Target,NULL)==PE_INVALID);
     return 0;

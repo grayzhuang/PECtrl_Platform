@@ -30,7 +30,7 @@ void Sim_PWM_ISR(const double Samples[14], double Mtr_ID, const double Opt[12],
             Target.RTE.is_Init = false;
         }
     } else {
-        *is_OK = Target.RTE.Active.Cfg.e_Mtr == e_Mtr_ID;
+        *is_OK = Param_Active_Get(&Target.RTE)->Cfg.e_Mtr == e_Mtr_ID;
     }
     if (*is_OK) *is_OK = PC_PWM_ISR(&Target, &ISR_Opt, Samples, Ctrl, Diag, Evt);
     if (!*is_OK) {

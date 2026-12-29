@@ -11,11 +11,12 @@ Struct_Drive_In PC_Frame_Build(const Struct_Drive_RTE *RTE, uint32_t Evt, uint32
                                const float Dc_Bus_Volt_Meas[2], uint16_t Dc_Bus_Volt_Valid_Mask)
 {
     Struct_Drive_In In = {0};
-    const Struct_Drive_Cfg *Cfg = &RTE->Active.Cfg;
+    const Struct_Drive_Param *Active = Param_Active_Get(RTE);
+    const Struct_Drive_Cfg *Cfg = &Active->Cfg;
     In.Inst = RTE->Drive.Inst;
     In.Sample = In.Evt = Evt;
     In.Now = Now;
-    In.Ver = RTE->Active.Ver;
+    In.Ver = Active->Ver;
     In.Time.Pos_Time = Now;
     In.Time.Sample_Time[0] = In.Time.Sample_Time[1] = Now;
     In.Time.Load_Time = Now + Cfg->PWM_Period/2U;

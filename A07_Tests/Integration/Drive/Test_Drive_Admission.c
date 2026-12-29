@@ -89,7 +89,7 @@ static int Test_Fbk_Edges(void)
     Struct_Drive_Out Out;
     CHECK(!Test_Startup(&RTE,&Out,1));
     Struct_Drive_State Missing={.Param={.is_Valid=true}};
-    CHECK(!Drive_Ctrl_Param_Matches(&Missing,&RTE.Active));
+    CHECK(!Drive_Ctrl_Param_Matches(&Missing,Param_Active_Get(&RTE)));
     Struct_Drive_In Good=Test_Frame(&RTE,4);
     CHECK(Drive_Ctrl_Step(&RTE.Drive,NULL,&Good,false,&Out)==PE_INVALID);
     const uint32_t Cause[]={PE_F_FRAME|PE_F_BUS|PE_F_SENSOR,PE_F_SERVICE,PE_F_FRAME|PE_F_BUS|PE_F_SENSOR|PE_F_MOTION,
@@ -104,7 +104,7 @@ static int Test_Fbk_Edges(void)
         if (j==4) In.Cur_Phs_Valid_Mask=127;
         if (j==5) In.Cur_Phs_Meas.X[3]=INFINITY;
         if (j==6) In.Theta_Mech=0.099f;
-        CHECK(Drive_Ctrl_Step(&State,&RTE.Active,&In,false,&Out)==PE_OK);
+        CHECK(Drive_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK);
         CHECK(!Out.Gate_Req.is_Permit && State.Flt_Latched==Cause[j]);
         CHECK(Out.Flt==Cause[j]);
         if (j==5) CHECK(State.Bad_Phs_Mask==8);
@@ -116,7 +116,7 @@ static int Test_Fbk_Edges(void)
         Struct_Drive_In In=Test_Frame(&RTE,k);
         In.is_Offs_OK=k==3;
         In.Drive_Cmd.is_Enb=false;
-        CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK && !Out.Flt);
+        CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK && !Out.Flt);
         CHECK(Out.e_Mode==(k==0 ? PE_INIT : k<3 ? PE_ADC_CALIB : PE_STANDBY));
     }
     /* 绑定原始采集版本后，运行、预充及待机都不能再接受未校零的反馈。 */
@@ -130,7 +130,7 @@ static int Test_Fbk_Edges(void)
             In.Drive_Cmd.is_Enb=j!=2 && k>=3;
             In.ADC=(Struct_ADC_Quality){.Inst=1,.Ver=1,.Evt=k,.Sample=k,.Time=In.Now,
                 .Received_Mask=255,.Recovery_Mask=255,.is_Offs_Ready=k<4};
-            CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,&Out)==PE_OK);
+            CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,false,&Out)==PE_OK);
             if (k==3) CHECK(Out.e_Mode==e_Mode[j] && !Out.Flt);
         }
         CHECK(Out.Flt==PE_F_CONFIG && !Out.Gate_Req.is_Valid);
@@ -228,7 +228,7 @@ int Test_Reg_Rst(void)
         CHECK(RTE.PWM.is_Inhibit_Cmd && !Out.Gate_Req.is_Permit && !Out.Cur_Cmd.is_Valid && Out.Flt==PE_F_FRAME);
         CHECK(RTE.Drive.e_Mode==PE_FAILURE && RTE.Drive.First_Evt==10 && Test_Stopped(&RTE.Drive));
         CHECK(RTE.Drive.Motion.Time==Run.Drive.Motion.Time && RTE.Drive.Motion.Spd_Ctrl_Fil_2.is_Valid);
-        CHECK(Drive_Ctrl_Param_Matches(&RTE.Drive,&RTE.Active));
+        CHECK(Drive_Ctrl_Param_Matches(&RTE.Drive,Param_Active_Get(&RTE)));
         Drive_RTE_Inhibit(&RTE,&Out,PE_F_TRIP,11);
         CHECK(Out.Flt==(PE_F_FRAME|PE_F_TRIP) && RTE.Drive.First_Cause==PE_F_FRAME);
         CHECK(RTE.Drive.First_Evt==10 && Test_Stopped(&RTE.Drive));

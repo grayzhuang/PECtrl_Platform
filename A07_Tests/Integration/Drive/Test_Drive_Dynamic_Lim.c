@@ -20,7 +20,7 @@ static int Test_Drive_Cmd_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
 {
     const Struct_Range Unit={-1,1}, Bad={1,2};
     Struct_Drive_In In=Test_Frame(RTE,4);
-    const Struct_Drive_Param *Param=&RTE->Active;
+    const Struct_Drive_Param *Param=Param_Active_Get(RTE);
     Struct_Spd_State Spd={0};
     float Trq=5;
     CHECK(!Spd_Ctrl_Step(NULL,Param,&In,Unit,0) && !Spd_Ctrl_Step(&Spd,NULL,&In,Unit,0));
@@ -71,7 +71,7 @@ static int Test_Drive_Cmd_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
 static int Test_Mtr_Lim(const Struct_Drive_RTE *RTE, Struct_Motion Motion)
 {
     Struct_Drive_Out Out;
-    const Struct_Drive_Param *Param_P=&RTE->Active;
+    const Struct_Drive_Param *Param_P=Param_Active_Get(RTE);
     /* 独立整拍尊重调用者的 40 r/min 起点，反馈 20 仅供 PI 计算。 */
     Struct_Drive_State Standalone=RTE->Drive;
     Standalone.Ctrl=(Struct_Mtr_Ctrl_State){.Spd={.Spd_Ramp=40}};
@@ -136,7 +136,7 @@ int Test_Dynamic_Lim(void)
         if (i==4) In.Drive_Cmd.Trq_Lim.High=INFINITY;
         if (i==5) In.Drive_Cmd.Target=NAN;
         if (i==6) In.Drive_Cmd.Trq_Lim=(Struct_Range){1,-1};
-        if (i==7) In.Dc_Bus_Volt_Meas[1]=RTE_B.Active.Cfg.Common_Flt.Dc_Bus_Under_Volt;
+        if (i==7) In.Dc_Bus_Volt_Meas[1]=Param_Active_Get(&RTE_B)->Cfg.Common_Flt.Dc_Bus_Under_Volt;
         CHECK(Test_Step(&RTE_B,In,&Out)==PE_OK);
         if (i<3) {
             CHECK(!Out.Flt && Out.Cur_Cmd.is_Valid && Out.Cur_Cmd.Point.is_Derated && Out.is_Ctrl_Limited);
@@ -148,7 +148,7 @@ int Test_Dynamic_Lim(void)
         }
     }
     /* 同一已绑定参数组。切换电压和原电压边界两侧的转速均不改变基波指令。 */
-    Struct_Drive_Param Param=RTE.Active;
+    Struct_Drive_Param Param=(*Param_Active_Get(&RTE));
     Struct_Motion Motion={.is_Spd_Ready=true};
     Struct_Spd_State Src={0};
     Struct_Cur_Cmd Given={0};
@@ -176,7 +176,7 @@ int Test_Dynamic_Lim(void)
     Struct_Drive_Cfg Ramp_Cfg=Product_Cfg_Default();
     Ramp_Cfg.Trq_Rate=10000;
     Struct_Drive_Param Ramp;
-    CHECK(ASW_Param_Build(&Ramp_Cfg,RTE.Active.Ver,&Ramp));
+    CHECK(ASW_Param_Build(&Ramp_Cfg,Param_Active_Get(&RTE)->Ver,&Ramp));
     Struct_Drive_In Req=Test_Frame(&RTE,4);
     Struct_Drive_State Running=RTE.Drive;
     Running.Ctrl.Spd.Trq_Ramp=0;
@@ -253,7 +253,7 @@ int Test_Dynamic_Lim(void)
     }
     Struct_Spd_State Spd = {.Integral=0.5f};
     Struct_Drive_In In = Test_Frame(&RTE,4);
-    CHECK(Spd_Ctrl_Step(&Spd,&RTE.Active,&In,(Struct_Range){0,0},0));
+    CHECK(Spd_Ctrl_Step(&Spd,Param_Active_Get(&RTE),&In,(Struct_Range){0,0},0));
     CHECK(Spd.Trq_Cmd==0 && Spd.is_Limited && Spd.Integral==0.5f);
     return 0;
 }

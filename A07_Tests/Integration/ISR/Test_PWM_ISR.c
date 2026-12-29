@@ -72,6 +72,14 @@ static int Test_Raw_Startup(void)
         if (k==2201) CHECK(Still.Out.e_Mode==PE_STANDBY);
         if (k==2202) CHECK(Frame.Evt[PE_EVT_DRIVE_ENABLE] && Still.Out.e_Mode==PE_RUN && Still.RTE.PWM.is_Inhibit_Cmd);
     }
+    /* 完成原码启动后，在两个中断之间只改积分增益，正式出口必须保持当拍计算版。 */
+    Struct_Param_Calib Req={.Inst=1,.ID=1,.Base=1,.is_Authorized=true,.e_Action=PE_PI_TUNE,
+                            .Field_Mask=0x20,.Ki={{0,750}}};
+    CHECK(Param_Calib_Step(&Still.RTE,Req)==PE_READY);
+    CHECK(PC_PWM_ISR(&Still,&Opt,Fixed,Frame.Out,Frame.Diag,Frame.Evt) && !Still.Out.Flt);
+    CHECK(Still.RTE.Param_Calib.Applied_Evt==2204 && Frame.Evt[PE_EVT_VERSION]==1 && Frame.Out[16]==1);
+    CHECK(NEAR(Param_Active_Get(&Still.RTE)->Gain.Ki_Ts.X[PE_MQ],0.075));
+    CHECK(PC_PWM_ISR(&Still,&Opt,Fixed,Frame.Out,Frame.Diag,Frame.Evt) && Frame.Out[16]==2);
     /* 相邻原码的超速边界。首个真实间隔在 INIT 内，控制速度尚未越限。 */
     const int Codes[]={20,-20,21,-21};
     for (unsigned i=0;i<sizeof Codes/sizeof Codes[0];++i) {
@@ -156,7 +164,7 @@ static int Test_Raw_Startup(void)
             if (IT_Cur.is_Transformed) {
                 Struct_Phs_Ang Ang_A;
                 CHECK(IT_Cur.is_Same_Sample && IT_Cur.is_Same_Center);
-                CHECK(Phs_Ang_Step(&Dirty.RTE.Active,&Dirty.In.Time,Dirty.Out.Motion,&Ang_A));
+                CHECK(Phs_Ang_Step(Param_Active_Get(&Dirty.RTE),&Dirty.In.Time,Dirty.Out.Motion,&Ang_A));
                 CHECK(IT_Cur.Theta_Sample==Ang_A.Theta_Sample[0] && IT_Cur.Theta_Center==Ang_A.Theta_Center[0]);
             }
 #endif
@@ -400,7 +408,7 @@ static int Test_Host_In(void)
     CHECK(Prior.is_OK && Prior.Evt[PE_EVT_EVENT]==2 && Prior.Evt[PE_EVT_ASW_CALLS]==3);
     Sim_PWM_ISR(U,2,Opt_ID,Initial,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
     memcpy(&Target,Frame.State,sizeof Target);
-    CHECK(Frame.is_OK && Frame.Evt[PE_EVT_EVENT]==0 && Target.RTE.Active.Cfg.e_Mtr==MTR_DTPPMSM_02);
+    CHECK(Frame.is_OK && Frame.Evt[PE_EVT_EVENT]==0 && Param_Active_Get(&Target.RTE)->Cfg.e_Mtr==MTR_DTPPMSM_02);
     const double Bad[12]={0,1,-1,1,-1,-1,-1,-1,1,1,4,0};
     Sim_PWM_ISR(U,1,Bad,Initial,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
     CHECK(!Frame.is_OK);
@@ -424,7 +432,7 @@ static int Test_Host_In(void)
     U[10]=0.3;
     CHECK(Drive_Replay_Step(&RTE,3,U,Frame.Out) && Frame.Out[16]==2 && NEAR(Frame.Out[18],0.3));
     U[8]=1;
-    CHECK(!Drive_Replay_Step(&RTE,4,U,Frame.Out) && RTE.Active.Ver==2);
+    CHECK(!Drive_Replay_Step(&RTE,4,U,Frame.Out) && Param_Active_Get(&RTE)->Ver==2);
     CHECK(!Test_Host_Edges());
     CHECK(!Test_Host_Limits());
     Sim_PWM_ISR(U,3,Bad,Initial,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
@@ -433,11 +441,51 @@ static int Test_Host_In(void)
     U[8]=0;
     CHECK(!Drive_Replay_Step(&RTE,2147483647U,U,Frame.Out) && !RTE.Param_Calib.ID);
     CHECK(!Drive_Replay_Step(&RTE,0,U,Frame.Out) &&
-          RTE.Param_Calib.e_Status==PE_IDLE && RTE.Param_Calib.ID==1 && RTE.Active.Ver==1);
+          RTE.Param_Calib.e_Status==PE_IDLE && RTE.Param_Calib.ID==1 && Param_Active_Get(&RTE)->Ver==1);
     U[10]=-1;
     CHECK(!Drive_Replay_Step(&RTE,1,U,Frame.Out) && RTE.Param_Calib.e_Status==PE_DENIED);
     U[10]=0;
     CHECK(Drive_Replay_Step(&RTE,2,U,Frame.Out) && !Drive_Replay_Step(&RTE,2,U,Frame.Out) && RTE.Calls==1);
+    return 0;
+}
+
+/**
+ * @brief 在 C Caller 的两次调用间注入一次正式请求，逐拍核对两种电机的状态副本、计算版和活动版。
+ *
+ * 先停机标定 Rs，再在 MQ 误差从 2 A 变为 1 A 前换增益，验证比例响应与连续积分分离。
+ */
+static int Test_Sim_Tune(void)
+{
+    const double Opt[12]={0,0,-1};
+    for (int id=1;id<=2;++id) {
+        uint8_t History[PE_ISR_STATE]={0};
+        Struct_Test_Frame Frame;
+        Struct_F28335_Target Target;
+        for (uint32_t k=0;k<=6;++k) {
+            const double In[14]={0,0,0,0,0,0,0,k==6 ? 0.6 : 1.2,k>=4,63,k==3 ? 0.35 : 0,48,48,3};
+            if (k==5) {
+                Struct_Param_Calib Req={.Inst=1,.ID=9,.Base=2,.is_Authorized=true,.e_Action=PE_PI_TUNE,
+                    .Field_Mask=PE_TUNE_CUR,.Kp={{1.1f,1.2f,2.1f,2.2f}},.Ki={{500,600,700,800}}};
+                CHECK(Param_Calib_Step(&Target.RTE,Req)==PE_READY);
+                memcpy(History,&Target,sizeof Target);
+            }
+            Sim_PWM_ISR(In,id,Opt,History,Frame.Out,Frame.Diag,Frame.Evt,Frame.State,&Frame.is_OK);
+            CHECK(Frame.is_OK && !Frame.Evt[PE_EVT_FAULTS]);
+            memcpy(History,Frame.State,sizeof History);
+            memcpy(&Target,History,sizeof Target);
+            CHECK(Frame.Out[16]==(k<3 ? 1 : k<=5 ? 2 : 3) && Frame.Evt[PE_EVT_VERSION]==Frame.Out[16]);
+            if (k>=3) CHECK(NEAR(Frame.Out[18],0.35));
+            if (k<5) continue;
+            const Struct_Drive_Param *Param=Param_Active_Get(&Target.RTE);
+            CHECK(Param->Ver==3 && Param->Derived_Ver==3 && Param->Cfg.e_Mtr==(Enum_Mtr_ID)id);
+            CHECK(Target.RTE.Param_Calib.Applied_Evt==5 && Target.RTE.Param_Bank.Active_Idx==0);
+            for (int i=0;i<4;++i) CHECK(NEAR(Param->Gain.Ki_Ts.X[i],0.05+0.01*i));
+            if (id==1) {
+                CHECK(NEAR(Frame.Diag[PE_DIAG_U_PI_PRE_SAT_MD+PE_MQ],k==5 ? 2 : 1));
+                CHECK(NEAR(Frame.Out[11+PE_MQ],k==5 ? -0.2 : -0.14));
+            }
+        }
+    }
     return 0;
 }
 
@@ -451,6 +499,7 @@ int Test_Case_Step(const char *Case_Name)
     if (!strcmp(Case_Name, "raw")) return Test_Raw_Startup();
     if (!strcmp(Case_Name, "host")) return Test_Host_In();
     if (strcmp(Case_Name, "pwm_isr") != 0) return 2;
+    CHECK(!Test_Sim_Tune());
     float Last[2][4]={{0}};
     uint8_t History[2][PE_ISR_STATE] = {{0}};
     Struct_F28335_Target Ref[2];

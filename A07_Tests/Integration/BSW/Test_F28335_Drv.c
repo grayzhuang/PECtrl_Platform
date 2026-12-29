@@ -537,7 +537,7 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
     CHECK(EPwm1Regs.ETPS.bit.INTPRD==ET_1ST && PieCtrlRegs.PIEIER3.bit.INTx1);
     CHECK(Target->Entries==1 && !Target->Completed && !Target->Samples);
     CHECK((GpioCtrlRegs.GPAMUX1.all&0xffffffUL)==0x555555UL);
-    CHECK(Target->RTE.Active.Cfg.is_Bootstrap && Target->RTE.Active.Cfg.Charge_Time==200000U);
+    CHECK(Param_Active_Get(&Target->RTE)->Cfg.is_Bootstrap && Param_Active_Get(&Target->RTE)->Cfg.Charge_Time==200000U);
     const uint32_t Initial_Time=Target->In.Now;
     Background();
     CHECK(*Idle==1 && Target->Entries==1);
@@ -555,9 +555,21 @@ int IT_Board_Valid(Struct_F28335_Target *Target, const volatile uint32_t *Idle, 
     CHECK(EPwm1Regs.ETCLR.bit.INT && PieCtrlRegs.PIEACK.all==PIEACK_GROUP3);
     for (int i=0;i<6;++i) CHECK(Phs[i]->AQCSFRC.all==5 && !Phs[i]->CMPA.half.CMPA);
     Background();
-    CHECK(Target->RTE.Param_Calib.e_Status==PE_IDLE && *Idle==2 && Target->RTE.Param_Calib.Pending.Mtr.Rs==0.3f);
+    CHECK(Target->RTE.Param_Calib.e_Status==PE_IDLE && *Idle==2 && Target->RTE.Param_Bank.Param[Target->RTE.Param_Bank.Active_Idx ^ 1U].Mtr.Rs==0.3f);
     Background();
-    CHECK(*Idle==3 && Target->RTE.Active.Ver==1 && Target->RTE.Active.Mtr.Rs==0.1f);
+    CHECK(*Idle==3 && Param_Active_Get(&Target->RTE)->Ver==1 && Param_Active_Get(&Target->RTE)->Mtr.Rs==0.1f);
+#if PE_CCS_TUNE
+    volatile Struct_Param_Tune *Tune=&Target->Param_Tune;
+    Tune->Req.Req_ID=2;
+    Tune->Req.Action=PE_DISCARD;
+    Tune->Req.Field_Mask=0;
+    Tune->Req.Submit=1;
+    Background();
+    CHECK(Tune->Ack.Status==PE_QUEUED && Target->RTE.Param_Calib.e_Status==PE_IDLE);
+    Background();
+    CHECK(!Tune->Req.Submit && Tune->Ack.Status==PE_IDLE && Tune->Ack.Req_ID==2);
+    CHECK(Target->RTE.Param_Bank.Param[1].Mtr.Rs==0.1f && Tune->Ack.Active_Ver==1);
+#endif
     Test_Setup_Sample();
     EPwm1Regs.ETCLR.bit.INT=0;
     PieCtrlRegs.PIEACK.all=0;

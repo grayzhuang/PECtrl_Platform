@@ -251,15 +251,15 @@ int Test_Spd(void)
     Struct_Drive_In In = Test_Frame(&RTE,0);
     Struct_Spd_State State = {0};
     In.Drive_Cmd.Target = 120;
-    CHECK(Spd_Ctrl_Step(&State,&RTE.Active,&In,Cfg.Cur_Cmd_Cfg.Trq_Lim,100) && NEAR(State.Trq_Cmd,1));
+    CHECK(Spd_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,Cfg.Cur_Cmd_Cfg.Trq_Lim,100) && NEAR(State.Trq_Cmd,1));
     CHECK(NEAR(State.Integral,0.02) && State.Spd_Ramp==120);
-    CHECK(Spd_Ctrl_Step(&State,&RTE.Active,&In,(Struct_Range){0,0},100));
+    CHECK(Spd_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,(Struct_Range){0,0},100));
     CHECK(State.Trq_Cmd==0 && State.is_Limited && NEAR(State.Integral,0.02));
-    CHECK(!Spd_Ctrl_Step(&State,&RTE.Active,&In,Cfg.Cur_Cmd_Cfg.Trq_Lim,NAN) && State.Spd_Ramp==120);
+    CHECK(!Spd_Ctrl_Step(&State,Param_Active_Get(&RTE),&In,Cfg.Cur_Cmd_Cfg.Trq_Lim,NAN) && State.Spd_Ramp==120);
     State.Trq_Ramp = 6;
     float Trq;
-    CHECK(Trq_Cmd_Step(&State,&RTE.Active,Cfg.Cur_Cmd_Cfg.Trq_Lim,6,&Trq) && Trq==3);
-    CHECK(!Trq_Cmd_Step(&State,&RTE.Active,(Struct_Range){1,3},2,&Trq));
+    CHECK(Trq_Cmd_Step(&State,Param_Active_Get(&RTE),Cfg.Cur_Cmd_Cfg.Trq_Lim,6,&Trq) && Trq==3);
+    CHECK(!Trq_Cmd_Step(&State,Param_Active_Get(&RTE),(Struct_Range){1,3},2,&Trq));
     for (uint32_t k=0; k<=20; ++k) {
         In = Test_Frame(&RTE,k); In.Drive_Cmd.e_Src = PE_SPEED; In.Drive_Cmd.Target = 10;
         CHECK(Test_Step(&RTE,In,&Out)==PE_OK && !Out.Flt);

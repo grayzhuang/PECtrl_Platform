@@ -52,7 +52,7 @@ static void Raw_Sample_Step(const Struct_F28335_Target *Target, const Struct_ISR
                             const double *Samples, uint32_t Evt, Struct_F28335_Raw *Raw)
 {
     /* 模型零时刻对应第一过零中断，初始锁存值来自静止、无流的前一峰值。 */
-    Raw->IRQ_Time = (Evt+1U)*Target->RTE.Active.Cfg.PWM_Period;
+    Raw->IRQ_Time = (Evt+1U)*Param_Active_Get(&Target->RTE)->Cfg.PWM_Period;
     Raw->is_PWM_Inhibited = Target->RTE.PWM.is_Inhibit_Cmd && Target->Out.Gate_Req.e_Gate != PE_GATE_BOOT;
     Raw->e_Pos_Status = PE_RDC_TIMEOUT;
     if (isfinite(Samples[6]) && Evt != Opt->RDC_Timeout_At) {
@@ -142,7 +142,7 @@ static void ISR_Obs_Step(const Struct_F28335_Target *Target, const Struct_F28335
     Evt[PE_EVT_INSTANCE] = In->Inst;
     Evt[PE_EVT_EVENT] = In->Evt;
     Evt[PE_EVT_SAMPLE] = In->Sample;
-    Evt[PE_EVT_VERSION] = RTE->Active.Ver;
+    Evt[PE_EVT_VERSION] = Out->Gate_Req.Ver ? Out->Gate_Req.Ver : Param_Active_Get(RTE)->Ver;
     Evt[PE_EVT_MODE] = Out->e_Mode;
     Evt[PE_EVT_FAULTS] = Out->Flt;
     Evt[PE_EVT_SPEED_DUE] = Target->e_Status == PE_OK && RTE->is_Spd_Due;
@@ -249,7 +249,7 @@ bool PC_PWM_ISR(Struct_F28335_Target *Target, const Struct_ISR_Opt *Opt,
         Struct_Drive_In In;
         if (!Replay_In_Read(&Target->RTE,k,Samples,&In)) return false;
         if (Opt->is_Board_Timing) {
-            const uint32_t Period = Target->RTE.Active.Cfg.PWM_Period;
+            const uint32_t Period = Param_Active_Get(&Target->RTE)->Cfg.PWM_Period;
             In.Time.Sample_Time[0] = In.Time.Sample_Time[1] = In.Now - Period/2U;
             In.Time.Load_Time = In.Now + Period;
             In.Time.Center_Time[0] = In.Time.Center_Time[1] = In.Time.Load_Time + Period/2U;

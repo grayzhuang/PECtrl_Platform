@@ -9,6 +9,19 @@
 
 #include "Drive_Ctrl.h"
 
+/**
+ * @brief 以当拍误差迁移实际已提交积分，全部候选有限后才写入控制状态。
+ *
+ * @param[in,out] Ctrl        本拍正常提交后的积分状态，只有控制出口可写
+ * @param[in]     Out         本拍控制结果，速度反馈为拍初值
+ * @param[in]     Delta_Kp    电流比例增益差，V/A，未调整轴为零
+ * @param[in]     Delta_Spd   速度比例增益差，N·m/(r/min)，未调整为零
+ * @return 迁移成功为真，失败不改变任何轴。
+ * @pre 调度已排除限幅、退运与故障。涉及速度时必须处于速度实调拍。
+ */
+bool PI_State_Migrate(Struct_Mtr_Ctrl_State *Ctrl, const Struct_Drive_Out *Out,
+                      const Struct_Axes *Delta_Kp, float Delta_Spd);
+
 #if PE_UNIT_TEST
 typedef struct { uint32_t Inst, Evt; bool is_Start, is_Rst; } Struct_UT_Cmd_Edge;
 extern Struct_UT_Cmd_Edge UT_Cmd_Edge;

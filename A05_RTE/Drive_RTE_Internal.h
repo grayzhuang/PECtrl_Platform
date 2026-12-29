@@ -10,6 +10,23 @@
 #include "Drive_RTE.h"
 #include "Drive_Ctrl_Internal.h"
 
+/** @brief 以同一快照的索引取得另一侧，限后台独占构建及 ISR 就绪读取。 */
+static inline Struct_Drive_Param *Param_Pending_Get(Struct_Drive_RTE *RTE, uint16_t Idx)
+{
+    return &RTE->Param_Bank.Param[Idx ^ 1U];
+}
+
+/**
+ * @brief 在最终许可点处理本次运行的在线 PI 请求。
+ *
+ * @param[in,out] RTE 本实例。就绪候选冻结，只有此出口可提交在线 PI。
+ * @param[in]     Out 同拍控制结果，已包含本入口可见的最终故障
+ *
+ * @pre 仅对正常完成的控制拍调用一次。板端在出口 OST 处理后调用。
+ * @post 限幅和未到期保持，退运与故障拒绝，迁移成功后发布新活动版。
+ */
+void Param_Calib_PI_Apply(Struct_Drive_RTE *RTE, const Struct_Drive_Out *Out);
+
 /**
  * @brief 在已初始化的目标上执行一次整拍调度。
  *

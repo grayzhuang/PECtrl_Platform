@@ -158,9 +158,9 @@ int Test_Timing(void)
     ++Window.Clk;
     CHECK(Drive_RTE_Step(&Copy,&In,&Window,&Out)==PE_REJECTED && !Out.Flt && Copy.Calls==4);
     /* 作用中心超出外推域时，不能用无效角度继续调制。 */
-    In.Time.Center_Time[1] = In.Now + Copy.Active.Cfg.Pred_Time + 1;
+    In.Time.Center_Time[1] = In.Now + Param_Active_Get(&Copy)->Cfg.Pred_Time + 1;
     CHECK(Test_Step(&Copy,In,&Out)==PE_OK && !Out.Flt && !Out.Gate_Req.is_Valid && Copy.PWM.is_Inhibit_Cmd);
-    CHECK(!Test_Phs_Ang_Pred(&Started.Active));
+    CHECK(!Test_Phs_Ang_Pred(Param_Active_Get(&Started)));
     /* 采样、作用中心分别同刻或错开，和独立角数组变换交叉核对。 */
     for (int j=0; j<4; ++j) {
         Struct_Drive_RTE Trial=Started;
@@ -176,7 +176,7 @@ int Test_Timing(void)
         IT_Cur.Inst=0;
 #endif
         CHECK(Test_Step(&Trial,In_V,&Out)==PE_OK && Out.Gate_Req.is_Valid && !Out.Flt);
-        CHECK(Phs_Ang_Step(&Trial.Active,&In_V.Time,Out.Motion,&Ang_A));
+        CHECK(Phs_Ang_Step(Param_Active_Get(&Trial),&In_V.Time,Out.Motion,&Ang_A));
         Struct_Axes Expected;
         Struct_Phs Phs;
         Struct_Mod Mod;

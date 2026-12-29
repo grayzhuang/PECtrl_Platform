@@ -118,6 +118,7 @@ static inline Struct_Scalar Ramp_By_Inc_Step(float Req, Struct_Range Range, floa
  * @param[in]      In       本拍整机输入快照
  * @param[in]      Trq_Lim  本拍含零的有效转矩区间，N·m
  * @param[in]      Old_Spd  拍初速度反馈，r/min
+ * @param[out]     Limited  零限矩或 PI 裁剪，独立调用不需要时传 NULL
  *
  * @retval true   已提交速度斜坡、转矩给定和本拍时标。
  * @retval false  斜坡或 PI 计算失败，不提交速度斜坡和时标。
@@ -125,7 +126,7 @@ static inline Struct_Scalar Ramp_By_Inc_Step(float Req, Struct_Range Range, floa
  * @note 转矩上下限同时为零时输出零转矩，不更新 PI 积分。
  */
 static bool Spd_Reg_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param,
-                         const Struct_Drive_In *In, Struct_Range Trq_Lim, float Old_Spd)
+                         const Struct_Drive_In *In, Struct_Range Trq_Lim, float Old_Spd, bool *Limited)
 {
     const Struct_Drive_Cfg *Cfg = &Param->Cfg;
     float Next = State->Spd_Ramp;
@@ -135,10 +136,12 @@ static bool Spd_Reg_Step(Struct_Spd_State *State, const Struct_Drive_Param *Para
     if (Trq_Lim.Low == Trq_Lim.High) {
         State->Trq_Cmd = 0;
         State->is_Limited = true;
+        if (Limited) *Limited = true;
     } else {
         float Raw;
         if (!PI_Axis_Step(Ramp.Value - Old_Spd, Cfg->Spd_Kp, Param->Spd_Ki_Ts, Trq_Lim.Low,
                           Trq_Lim.High, State->Integral, &State->Trq_Cmd, &State->Integral, &Raw)) return false;
+        if (Limited) *Limited = State->Trq_Cmd != Raw;
         State->is_Limited = Ramp.is_Limited || State->Trq_Cmd != Raw;
     }
     State->Spd_Ramp = Next;
@@ -153,7 +156,7 @@ bool Spd_Ctrl_Step(Struct_Spd_State *State, const Struct_Drive_Param *Param, con
                    Struct_Range Trq_Lim, float Old_Spd)
 {
     return State && Param && In && In_Range(0, Trq_Lim) && isfinite(Old_Spd) &&
-           isfinite(In->Drive_Cmd.Target) && Spd_Reg_Step(State, Param, In, Trq_Lim, Old_Spd);
+           isfinite(In->Drive_Cmd.Target) && Spd_Reg_Step(State, Param, In, Trq_Lim, Old_Spd, NULL);
 }
 
 /** @brief 复用预计算转矩步长，斜坡结果有效后才写出本拍目标。 */
@@ -414,7 +417,7 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
     Struct_Range Trq_Lim;
     const Struct_Range *Trq_Lim_Shared = NULL;
     if (e_Path == PE_PATH_ACTIVE) {
-        /* acquire 同源限矩，允许的在线切版只修改速度斜率。 */
+        /* acquire 同源限矩，在线 PI 与速度斜率均不改变转矩限幅。 */
         Trq_Lim_Shared = &Param->Cfg.Cur_Cmd_Cfg.Trq_Lim;
     } else if (State->e_Mode == PE_RUN && !Out->Flt &&
         (e_Path != PE_PATH_UNIT || (State->e_Src == PE_SPEED && is_Spd_Due &&
@@ -433,7 +436,8 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
                     Out->Spd_Fbk = Old_Spd;
                     /* 整拍首发与 PI 共用拍初反馈。独立入口沿用调用者提供的初值。 */
                     if (!State->Ctrl.is_Cur_Cmd_Published && e_Path != PE_PATH_UNIT) State->Ctrl.Spd.Spd_Ramp = Old_Spd;
-                    if (!Trq_Lim_Shared || !Spd_Reg_Step(&State->Ctrl.Spd, Param, In, *Trq_Lim_Shared, Old_Spd)) {
+                    if (!Trq_Lim_Shared || !Spd_Reg_Step(&State->Ctrl.Spd, Param, In, *Trq_Lim_Shared,
+                                                           Old_Spd, &Out->is_Spd_PI_Limited)) {
                         /* 到期未更新，后续保持拍不得复用上一次的转矩。 */
                         State->Ctrl.Spd = Stopped.Spd;
                         e_Gate = PE_GATE_OFF;
@@ -489,4 +493,25 @@ void Mtr_Ctrl_Path_Step(Struct_Drive_State *State, const Struct_Drive_Param *Par
         if (e_Path == PE_PATH_UNIT) Mtr_Ctrl_Rst(&State->Ctrl);
         else if (State->e_Mode == PE_RUN && !Out->Flt) State->Ctrl.Cur = Stopped.Cur;
     }
+}
+
+/** @brief 保留本拍正常积分。比例增益不变时不读该环的误差，不重算 PI。 */
+bool PI_State_Migrate(Struct_Mtr_Ctrl_State *Ctrl, const Struct_Drive_Out *Out,
+                      const Struct_Axes *Delta_Kp, float Delta_Spd)
+{
+    Struct_Axes Next = Ctrl->Cur.Integral;
+    for (unsigned i = 0; i < PE_AXES; ++i) {
+        if (Delta_Kp->X[i] == 0) continue;
+        const float Err = Out->Cur_Cmd.Point.Cur.X[i] - Out->Cur_Fbk.X[i];
+        Next.X[i] -= Delta_Kp->X[i] * Err;
+        if (!isfinite(Next.X[i])) return false;
+    }
+    if (Delta_Spd != 0) {
+        const float Err = Ctrl->Spd.Spd_Ramp - Out->Spd_Fbk;
+        const float Spd = Ctrl->Spd.Integral - Delta_Spd * Err;
+        if (!isfinite(Spd)) return false;
+        Ctrl->Spd.Integral = Spd;
+    }
+    Ctrl->Cur.Integral = Next;
+    return true;
 }

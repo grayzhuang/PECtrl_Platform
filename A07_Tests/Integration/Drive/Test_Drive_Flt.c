@@ -131,7 +131,7 @@ int Test_PWM_Permission(void)
     Struct_Drive_In In=Test_Frame(&RTE,4), Prepared;
     Struct_Window_State Window_W=PC_Window_Build(&In);
     CHECK(Drive_RTE_Begin(&RTE,&In,&Window_W,&Out,&Prepared)==PE_OK);
-    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&Prepared,RTE.is_Spd_Due,&Out)==PE_OK);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&Prepared,RTE.is_Spd_Due,&Out)==PE_OK);
     CHECK(Out.Gate_Req.e_Gate==PE_GATE_PWM && Out.Gate_Req.is_Valid && Out.Gate_Req.is_Permit);
     const uint16_t Expected[6]={5000,5361,4639,5313,5313,4688};
     for (int i=0; i<27; ++i) {
@@ -162,7 +162,7 @@ int Test_PWM_Permission(void)
         else Req_A.Duty.X[i-21]=NAN;
         uint16_t Cnt[6];
         memcpy(Cnt,Old,sizeof Old);
-        CHECK(PWM_Cmp_Step(&Req_A,RTE.Active.Cfg.Bridge,10000,Cnt)==(i>=9 && i<21));
+        CHECK(PWM_Cmp_Step(&Req_A,Param_Active_Get(&RTE)->Cfg.Bridge,10000,Cnt)==(i>=9 && i<21));
         if (i>=9 && i<21) {
             for (int k=0; k<6; ++k)
                 CHECK(Cnt[k]==(k==(i-9)%6 ? (i<15 ? 1000 : 9000) : 5000));
@@ -170,9 +170,9 @@ int Test_PWM_Permission(void)
     }
     CHECK(Drive_RTE_Finish(&RTE,&Prepared,&Window_W,&Out,PE_OK)==PE_OK && !RTE.PWM.is_Inhibit_Cmd);
     CHECK(!memcmp(RTE.PWM.Cmp,Expected,sizeof Expected));
-    CHECK(Drive_Ctrl_Step(NULL,&RTE.Active,&In,false,&Out)==PE_INVALID && !Out.Gate_Req.is_Valid);
-    CHECK(Drive_Ctrl_Step(&RTE.Drive,&RTE.Active,&In,false,NULL)==PE_INVALID);
+    CHECK(Drive_Ctrl_Step(NULL,Param_Active_Get(&RTE),&In,false,&Out)==PE_INVALID && !Out.Gate_Req.is_Valid);
+    CHECK(Drive_Ctrl_Step(&RTE.Drive,Param_Active_Get(&RTE),&In,false,NULL)==PE_INVALID);
     CHECK(!Cur_Cmd_Step(NULL,&In,Out.Motion,&RTE.Drive.Ctrl.Spd,&Out.Cur_Cmd) && !Out.Cur_Cmd.is_Valid);
-    CHECK(!Cur_Cmd_Step(&RTE.Active,&In,Out.Motion,&RTE.Drive.Ctrl.Spd,NULL));
+    CHECK(!Cur_Cmd_Step(Param_Active_Get(&RTE),&In,Out.Motion,&RTE.Drive.Ctrl.Spd,NULL));
     return 0;
 }
