@@ -204,7 +204,9 @@ CLI、[Python 只读接口](../A09_Tools/PeMonitor/src/pe_monitor/api.py)和可�
 
 实验判据只在客户端执行。`wait` 和在线 `check` 从接收侧已编号边界开始，按处理进度消费后续帧。等待超时不证明设备故障。[`capture`](../A09_Tools/PeMonitor/src/pe_monitor/capture.py) 使用现有录制任务，按记录号核对封存文件和实际时长。[逐帧检查](../A09_Tools/PeMonitor/src/pe_monitor/checks.py) 将主机接收静默与设备时标周期分开。脚本对同一份封存文件给出结果，未覆盖的区间和不可比较的样本不得当作合格。
 
-[批量实验](../A09_Tools/PeMonitor/src/pe_monitor/experiment.py)由前台固定计划、服务及会话身份，每轮只申请一次原有录制或已开通的回显任务。跨轮无锁，轮前复核，失败即停。单份 RX 原件只推进一次规则时间轴，各规则和各轮状态独立。服务协议、驱动、数据库和 GUI 无需升级。前台从原库按主机时标[定位事件](../A09_Tools/PeMonitor/src/pe_monitor/events.py)，分开保存执行事实、复算与诊断窗口。两组[对比](../A09_Tools/PeMonitor/src/pe_monitor/comparison.py)复算两侧原件后再核对可比条件，不以回显主机延时推断板内控制拍。
+[批量实验](../A09_Tools/PeMonitor/src/pe_monitor/experiment.py)由前台固定计划、服务及会话身份，每轮只申请一次原有录制或已开通的回显任务。跨轮无锁，轮前复核，失败即停。单份 RX 原件只推进一次规则时间轴，各规则和各轮状态独立。旧服务可继续普通采集。前台从原库按主机时标[定位事件](../A09_Tools/PeMonitor/src/pe_monitor/events.py)，分开保存执行事实、复算与诊断窗口。两组[对比](../A09_Tools/PeMonitor/src/pe_monitor/comparison.py)复算两侧原件后再核对可比条件，不以回显主机延时推断板内控制拍。
+
+对有静默上限的 RX 计划，[区间诊断](../A09_Tools/PeMonitor/src/pe_monitor/rx_diagnosis.py)在同一遍扫描中合并相同主机区间，保留各目标真实序号及对应设备时间证据。显式请求 `rx_trace` 时要求服务具备 `rx_trace_v1`，且会话未开通发送。只有接收线程在原有调用两侧计时并更新[本轮固定缓冲区](../A09_Tools/PeMonitor/src/pe_monitor/storage/rx_trace.py)。停止时先冻结，再通知原写线程。原库关闭后按记录身份、序号范围和原库摘要封存旁证，结束前保持录制互斥。帧表和设备驱动不变。高分辨率计时仅用于解释调用间隔，不参与原有主机静默及设备周期判定。
 
 新会话以原始报文为默认视图。速率由服务在打开时选定，单次值优先于本机配置，缺省 1 Mbit/s。可选协议只参与解释。原始帧先分发至记录和处理两条队列，处理或客户端历史的缺口与文件丢失分开报告。V2 允许空协议快照，V1 保持只读。时标回退、时间来源切换或序号缺口会分段，先识别原始序列的间断，再过滤 ID。关闭失败保留错误会话。
 

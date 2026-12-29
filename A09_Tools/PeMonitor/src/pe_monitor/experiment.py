@@ -87,6 +87,7 @@ class Plan:
     specs: dict
     context: dict | None
     action: object | None
+    rx_trace: bool = False
 
 
 def load_plan(path, *, frozen=False):
@@ -100,6 +101,10 @@ def load_plan(path, *, frozen=False):
         ["bus", "checks", "duration_ms"] if rx else ["spec"]
     )
     context = None
+    if rx and "rx_trace" in obj:
+        keys.append("rx_trace")
+        if type(obj["rx_trace"]) is not bool:
+            raise MonitorError("rx_trace 仅允许布尔值")
     if "context" in obj:
         keys.append("context")
         _keys(obj["context"], "before_ms", "after_ms")
@@ -167,11 +172,22 @@ def load_plan(path, *, frozen=False):
             index=action.index, channel=action.channel, bitrate=action.bitrate, mode="normal"
         )
         span = RECORD
-    return Plan(raw, obj["kind"], obj["source"], rounds, bus, span, specs, context, action)
+    return Plan(
+        raw,
+        obj["kind"],
+        obj["source"],
+        rounds,
+        bus,
+        span,
+        specs,
+        context,
+        action,
+        obj.get("rx_trace", False),
+    )
 
 
 def preview_plan(plan):
-    return dict(
+    result = dict(
         kind=plan.kind,
         source=plan.source,
         rounds=plan.rounds,
@@ -188,6 +204,14 @@ def preview_plan(plan):
         max_calls=plan.rounds if plan.action else 0,
         requires=["session", "digest", "slots", "tx_v1"] if plan.action else ["session", "capture"],
     )
+    if plan.rx_trace:
+        from .storage.rx_trace import CAPACITY, ROW
+
+        result["requires"].append("rx_trace_v1")
+        result.update(
+            rx_trace=True, trace_capacity=CAPACITY, trace_buffer_bytes=CAPACITY * ROW.size
+        )
+    return result
 
 
 def slots_for(a, plan):
@@ -280,9 +304,10 @@ def validate_bus(plan, meta):
         raise MonitorError("来源或配置不匹配", 8, expected=expect, actual=actual)
 
 
-def evaluate_rx(db, plan):
-    from .capture import capture_coverage
+def evaluate_rx(db, plan, dest, source_sha256, *, expected=None, online=None):
+    from .capture import capture_coverage, record_queue_lost
     from .checks import check_many
+    from .rx_diagnosis import RxDiagnosis, read_trace
 
     m = db.info
     integrity = db.integrity()
@@ -294,15 +319,51 @@ def evaluate_rx(db, plan):
         first_seq=integrity["record_first_seq"],
         through_seq=integrity["record_last_seq"],
     )
+    trace = None
+    if plan.rx_trace:
+        known = (expected or online or {}).get("trace")
+        if not isinstance(known, dict):
+            known = {}
+        trace = read_trace(db.path.parent, m, source_sha256, known.get("sha256"))
+        if online and known.get("status") == "WRITE_ERROR":
+            trace.info = known
     started = time.perf_counter_ns()
-    checks = check_many(plan.specs, db.timed(from_seq=1), info, window)
+    with RxDiagnosis(plan.specs, window, dest, integrity["record_complete"], trace) as observer:
+        checks = check_many(
+            plan.specs,
+            db.timed(from_seq=1),
+            info,
+            window,
+            diagnosis=observer if observer.enabled else None,
+        )
+        diagnosis = observer.finish(checks)
     scan_ns = time.perf_counter_ns() - started
     result = select_result(checks.values())
+    if trace:
+        diagnosis["trace_status"] = trace.info["status"]
     if not integrity["record_complete"]:
         result = outcome(6, "INCOMPLETE")
+    elif trace and trace.info["status"] == "WRITE_ERROR":
+        result = outcome(5, "RX_TRACE_WRITE_ERROR")
+    elif trace and trace.info["status"] == "INVALID":
+        result = outcome(6, "RX_TRACE_INVALID")
     elif not capture_coverage(m, plan.duration / 1e9):
         result = outcome(10, "DURATION_NOT_COVERED")
-    return dict(result, checks=checks, rule_scan_ns=scan_ns)
+    elif diagnosis["status"] == "UNAVAILABLE" and not result["exit_code"]:
+        result = outcome(10, diagnosis["reason"])
+    elif trace and trace.info["status"] == "TRUNCATED" and result["exit_code"] != 9:
+        result = outcome(10, "RX_TRACE_TRUNCATED")
+    if trace:
+        result["trace"] = trace.info
+    # 当前原库只持久化本轮录制队列，不能用会话累计或处理缺口事件数代替逐轮计数。
+    return dict(
+        result,
+        checks=checks,
+        rule_scan_ns=scan_ns,
+        rx_diagnosis=diagnosis,
+        record_queue_lost=record_queue_lost(m),
+        process_queue_lost=None,
+    )
 
 
 def evaluate(plan, src, dest, *, online=None, expected=None):
@@ -346,7 +407,9 @@ def evaluate(plan, src, dest, *, online=None, expected=None):
                         raise MonitorError("原件与登记不符", 6, reason="EVIDENCE_MISMATCH", field=k)
         validate_bus(plan, meta)
         if not action:
-            result = evaluate_rx(db, plan)
+            result = evaluate_rx(
+                db, plan, dest, actual["source_sha256"], expected=expected, online=online
+            )
         result.update(actual)
         if type(actual["start_ns"]) is int and type(actual["end_ns"]) is int:
             result["elapsed_ns"] = actual["end_ns"] - actual["start_ns"]
@@ -370,6 +433,10 @@ def bind_session(client, plan, session, service, slot, needed):
     if state.get("state") != "Monitoring" or state.get("error"):
         raise MonitorError(state.get("error") or "设备未就绪", 3)
     validate_bus(plan, state)
+    if plan.rx_trace and (
+        hello.get("capabilities", {}).get("rx_trace_v1") is not True or state.get("tx") is not None
+    ):
+        raise MonitorError("本会话不支持只读接收计时", 8, reason="RX_TRACE_UNAVAILABLE")
     if (state.get("record") or {}).get("state") in ("Starting", "Recording", "Finalizing"):
         raise MonitorError("已有录制任务", 8)
     if slot is not None:
@@ -425,6 +492,8 @@ def summarize(root, op, plan, rows, stop=None, first=None, **info):
 
 
 def save_round(root, n, data):
+    from .rx_diagnosis import brief
+
     directory = root / f"round{n}"
     directory.mkdir(exist_ok=True)
     path = directory / "evaluation.json"
@@ -451,6 +520,7 @@ def save_round(root, n, data):
     )
     return dict(
         {k: data[k] for k in keys if k in data},
+        **({"rx_diagnosis": brief(data["rx_diagnosis"])} if "rx_diagnosis" in data else {}),
         round=n,
         file=path.relative_to(root).as_posix(),
         evaluation_sha256=digest(path),
@@ -470,7 +540,12 @@ def run_round(client, plan, session, service, slot, directory, run_tx):
         else:
             directory.mkdir()
             reply = capture_record(
-                client, session, directory / "record", plan.duration / 1e9, expected_service=service
+                client,
+                session,
+                directory / "record",
+                plan.duration / 1e9,
+                expected_service=service,
+                **({"rx_trace": True} if plan.rx_trace else {}),
             )
             src = directory / "record/capture.sqlite"
     except ERRORS as exc:
@@ -519,6 +594,9 @@ def run_round(client, plan, session, service, slot, directory, run_tx):
         data.update(
             outcome(reply["exit_code"], reply["reason"]), pending=bool(facts.get("unconfirmed"))
         )
+    if not plan.action and "record_queue_lost" not in data:
+        # 原件不完整时不会进入规则扫描，沿用本轮封存核对取得的证据。
+        data.update(record_queue_lost=reply.get("record_queue_lost"), process_queue_lost=None)
     return data
 
 
@@ -719,6 +797,33 @@ def verify_experiment(directory, output, plan_file=None, inputs=None, *, details
                     for k in ("exit_code", "result", "reason", "record_id", "round")
                 ):
                     differences.append(f"round{n}.index")
+                if plan.rx_trace and old.get("trace") != data.get("trace"):
+                    differences.append(f"round{n}.trace")
+                if not plan.action and (
+                    "rx_diagnosis" in old
+                    or (execution and "rx_diagnosis" in summary["rounds"][n - 1])
+                ):
+                    from .rx_diagnosis import brief
+
+                    detail = data.get("rx_diagnosis", {})
+                    gaps = rd / "rx-gaps.jsonl"
+                    try:
+                        changed = detail.get("sha256") and (
+                            not gaps.is_file()
+                            or gaps.resolve().parent != rd.resolve()
+                            or digest(gaps) != detail["sha256"]
+                        )
+                    except OSError:
+                        changed = True
+                    if (
+                        old.get("rx_diagnosis") != detail
+                        or changed
+                        or (
+                            execution
+                            and summary["rounds"][n - 1].get("rx_diagnosis") != brief(detail)
+                        )
+                    ):
+                        differences.append(f"round{n}.rx_diagnosis")
                 if plan.action:
                     single = read_report(rd / "result.json")
                     if (

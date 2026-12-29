@@ -32,6 +32,17 @@ def compare_metrics(base, candidate):
                     right["metrics"].get(k),
                 )
         add(name, "first_violation", "frame", left["first_violation"], right["first_violation"])
+    diag = base.get("rx_diagnosis", {})
+    other = candidate.get("rx_diagnosis", {})
+    if diag.get("status") == other.get("status") == "COMPLETE":
+        add("record", "host_gap_intervals", "count", diag["intervals"], other["intervals"])
+        add(
+            "record",
+            "longest_gap_ns",
+            "ns",
+            (diag["longest"] or {}).get("gap_ns"),
+            (other["longest"] or {}).get("gap_ns"),
+        )
     if "tx" in base:
         add("echo", "reason", "status", base["reason"], candidate["reason"])
         add(
@@ -61,7 +72,7 @@ def compare_runs(a):
                 block(scope + key, x.get(key), y.get(key))
 
     x, y = base["definition"], other["definition"]
-    same(x, y, ("kind", "source", "bus", "rounds", "duration_ns", "checks", "action"))
+    same(x, y, ("kind", "source", "bus", "rounds", "duration_ns", "checks", "action", "rx_trace"))
     d1, d2 = base.get("declared"), other.get("declared")
     if not isinstance(d1, dict) or not isinstance(d2, dict):
         block("declared", d1, d2)
@@ -92,6 +103,11 @@ def compare_runs(a):
         prefix = f"round{n}."
         same(old, new, ("service_version",), prefix, True)
         same(old, new, ("model", "tick_ns"), prefix)
+        if x.get("rx_trace") or y.get("rx_trace"):
+            t1, t2 = old.get("trace", {}), new.get("trace", {})
+            if t1.get("status") != "COMPLETE" or t2.get("status") != "COMPLETE":
+                block(prefix + "trace", t1.get("status"), t2.get("status"))
+            same(t1, t2, ("version", "clock", "python"), prefix + "trace.", True)
         if left and right:
             for key in ("model", "tick_ns", "service_version"):
                 if old.get(key) != left[0].get(key) or new.get(key) != right[0].get(key):

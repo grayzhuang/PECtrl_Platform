@@ -85,7 +85,7 @@ class Server:
                 "tx.cancel": {"slot", "task"},
                 "tx.status": {"slot"},
                 "request.status": {"id"},
-                "record.start": {"output", "duration", "origin", "notes"},
+                "record.start": {"output", "duration", "origin", "notes", "rx_trace"},
                 "record.stop": {"record_id"},
                 "recent": {
                     "after_seq",
@@ -257,6 +257,11 @@ class Server:
             self.session = None
             return s.status()
         if method == "record.start":
+            trace = p.get("rx_trace", False)
+            if type(trace) is not bool:
+                raise MonitorError("rx_trace 仅允许布尔值")
+            if trace and s.grant is not None:
+                raise MonitorError("接收计时只允许普通只读会话", 8)
             path = Path(p["output"])
             if not path.is_absolute() or path.drive.startswith("\\\\"):
                 raise MonitorError("需要本机绝对路径")
@@ -279,6 +284,7 @@ class Server:
                 "session": s.id if s else None,
                 "capabilities": {
                     "tx_v1": True,
+                    "rx_trace_v1": True,
                     "raw": True,
                     "bitrates": list(BIT_TIMING),
                     "default_bitrate": rate if type(rate) is int and rate in BIT_TIMING else None,

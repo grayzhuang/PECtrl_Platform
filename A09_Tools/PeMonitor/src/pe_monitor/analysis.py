@@ -28,10 +28,17 @@ class Timeline:
         self.clock = self.source = None
 
     def advance(self, f):
-        device = bool(self.tick and f.valid)
+        # 旧库可能只保留有效位。缺少计数时不能拿主机间隔判设备周期。
+        device = bool(self.tick and f.valid and type(f.timestamp) is int)
         ns = f.timestamp * self.tick if device else f.ns
         source = "device" if device else "host"
-        if self.seq and (self.seq + 1 != f.seq or self.source != source or ns < self.clock):
+        if self.seq and (
+            self.seq + 1 != f.seq
+            or self.source != source
+            or type(ns) is not int
+            or type(self.clock) is not int
+            or ns < self.clock
+        ):
             self.segment += 1
         self.seq, self.clock, self.source = f.seq, ns, source
 

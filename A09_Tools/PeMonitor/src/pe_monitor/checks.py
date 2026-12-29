@@ -148,14 +148,16 @@ class Check:
                 start_ns=left,
                 end_ns=right,
             )
+            return left, right, previous_seq, f.seq if f else None
 
     def presence(self, f, clock, window):
         if "max_silence_ns" in self.rule:
             prev = self.previous
-            self.silence(
+            violation = self.silence(
                 prev.ns if prev else window.get("start_ns"), f.ns, f, prev.seq if prev else None
             )
             self.previous = f
+            return violation
 
     def length(self, f, clock, window):
         dist = self.metrics.setdefault("dlc", {})
@@ -164,6 +166,7 @@ class Check:
             self.violate("DLC_MISMATCH", f)
 
     def period(self, f, clock, window):
+        within = None
         if clock.source != "device" or type(clock.tick) is not int or clock.tick <= 0:
             self.insufficient = "DEVICE_TIME_UNAVAILABLE"
             self.previous = None
@@ -177,9 +180,11 @@ class Check:
                 self.counts["intervals"] += 1
                 self.metrics["min_ns"] = min(dt, self.metrics.get("min_ns", dt))
                 self.metrics["max_ns"] = max(dt, self.metrics.get("max_ns", dt))
-                if abs(dt - self.rule["expected_ns"]) > self.rule["tolerance_ns"]:
+                within = abs(dt - self.rule["expected_ns"]) <= self.rule["tolerance_ns"]
+                if not within:
                     self.violate("PERIOD_OUT_OF_RANGE", f, previous_seq=prev.seq, interval_ns=dt)
         self.previous = f, clock.segment, clock.clock
+        return within
 
     def counter(self, f, clock, window):
         i = self.rule["byte"]
@@ -227,7 +232,9 @@ class Check:
             else:
                 self.insufficient = "NO_SAMPLES"
         elif kind == "presence" and self.previous:
-            self.silence(self.previous.ns, window.get("end_ns"), previous_seq=self.previous.seq)
+            return self.silence(
+                self.previous.ns, window.get("end_ns"), previous_seq=self.previous.seq
+            )
         elif kind == "period" and self.counts["intervals"] < self.rule["min_intervals"]:
             self.insufficient = self.insufficient or "TOO_FEW_INTERVALS"
         elif kind == "counter" and not self.counts["intervals"] and not self.issue:
@@ -255,7 +262,7 @@ def check_rows(spec, rows, info, window):
     return result
 
 
-def check_many(specs, rows, info, window):
+def check_many(specs, rows, info, window, *, diagnosis=None):
     """同一时间轴只推进一次，每条规则单独保存相邻样本和结论。"""
     groups = {}
     states = {}
@@ -263,17 +270,20 @@ def check_many(specs, rows, info, window):
         state = Check(kind, rule)
         state.timebase = "host" if kind == "presence" else "unknown" if kind == "period" else None
         states[name] = state
-        groups.setdefault((key["can_id"], key["frame"]), []).append(state)
+        groups.setdefault((key["can_id"], key["frame"]), []).append((name, state))
     scanned = 0
     for f, clock in rows:
         scanned += 1
+        if diagnosis is not None:
+            diagnosis.observe_frame(f)
         if info.get("channel") is not None and f.channel != info["channel"]:
             continue
         targets = groups.get((f.can_id, frame_type(f)))
         if not targets:
             continue
         malformed = classify(f, None)[0] == "malformed"
-        for state in targets:
+        facts = {} if diagnosis is not None else None
+        for name, state in targets:
             state.counts["matched"] += 1
             if malformed:
                 state.insufficient = "MALFORMED_FRAME"
@@ -285,12 +295,18 @@ def check_many(specs, rows, info, window):
                     state.timebase = clock.source
                 elif state.timebase != clock.source:
                     state.timebase = "mixed"
-            state.observe(f, clock, window)
+            observed = state.observe(f, clock, window)
+            if facts is not None and observed is not None:
+                facts[name] = observed
+        if diagnosis is not None:
+            diagnosis.observe_target(f, clock, targets, facts, malformed)
     results = {}
     for name, (kind, key, rule) in specs.items():
         state = states[name]
         state.counts["scanned"] = scanned
-        state.finish(kind, window)
+        tail = state.finish(kind, window)
+        if diagnosis is not None and tail:
+            diagnosis.add_hit(name, tail)
         result, reason, code = finish_check(info, window, state.insufficient, state.reason)
         results[name] = dict(
             info,

@@ -1,6 +1,6 @@
 # 用 CLI 编排 CAN 实验与复核原始报文
 
-V0.5 适用于未知协议、旧固件和已登记协议，默认只读。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
+V0.6 适用于未知协议、旧固件和已登记协议，默认只读。先留原始证据，再根据固件、协议版本和采样条件解释。本文中的 ID 来自合成示例。[安装与示例文件生成](README.md#环境与离线使用)。
 
 ## 只读入口
 
@@ -94,6 +94,13 @@ pe-monitor tx verify --dir Build/Monitor/echo01/round1 --json
 3. 读取进程退出码和 `summary.json`，检查 `planned / started / completed / passed / stopped_at`。`NOT_RUN` 不计通过。首轮非通过后停止。7 或 130 时查 `evaluation.json` 的 `execution`，只追查原任务，不补发。摘要不存在、响应不明或执行与复核不一致都要保留差异。
 4. 先查看 `event.json` 的锚点和实际覆盖，再读 `frames.jsonl`。独立定位可用 `experiment locate` 结合显式序号或 RAW 掩码。将首个命中、首次违反、无响应截止时刻分开。诊断窗不完整时不能断言缺段内没有事件。
 5. `experiment compare` 为每个原生组重新读取原件。报告 `comparable / blockers / scope`、逐轮原值和候选减基线差值。缺固件、时基变化或工况不明时不要判定固件优劣。声明与已测物理事实分开。
+
+### 接收间隔超限
+
+1. 先保留原执行及 `NOT_RUN`。对原目录离线 `verify`，核对 `differences`、原件摘要、序号和实际覆盖。只读旧库不需要升级服务。没有完整证据时保留未知值。
+2. 对 `rx_diagnosis.status=COMPLETE` 的轮次分别报 `violations`、`intervals`，按 `first.line / longest.line` 取[区间文件](README.md#复核主机接收间隔)的对应行。用 `hits` 的原序号定位目标。首尾只有一端。设备判定按相同序号对的 `periods` 读取，不能用一对合格替代全轮周期检查。
+3. 先核开区间内是否还有其他报文。右端同刻帧可能来自多次调用。只有 `receive_timing` 有值才分解返回间隔，保留计时状态和范围。调用经过时间不能直接定位到 USB、调度器或固件。
+4. 后续明确需要测量且已获录制授权时，在普通 RX 计划中选择 `rx_trace` 并预览。不得为了补计时自动更换服务、重跑批次或改阈值。未开启时继续报告可核对的原帧事实。
 
 ## 报告结果
 

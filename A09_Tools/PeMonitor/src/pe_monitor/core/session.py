@@ -60,14 +60,24 @@ class Session:
             r.thread.is_alive() or (r.tx is not None and r.tx.stage != "FINALIZING")
         )
 
-    def start_record(self, output, duration=None, origin="CLI", notes="", *, tx=None):
+    def start_record(
+        self, output, duration=None, origin="CLI", notes="", *, tx=None, rx_trace=False
+    ):
         if self.state != "Monitoring" or self.record_active():
             raise MonitorError("当前不可开始新记录", 8)
         if duration is not None and not 0 < duration < 1e8:
             raise MonitorError("记录时长无效")
-        rec = Recorder(
-            output, self.profile, dict(self.info, origin=origin, notes=notes), duration, tx=tx
-        )
+        try:
+            rec = Recorder(
+                output,
+                self.profile,
+                dict(self.info, origin=origin, notes=notes),
+                duration,
+                tx=tx,
+                rx_trace=rx_trace,
+            )
+        except MemoryError as exc:
+            raise MonitorError("无法为录制分配内存", 5) from exc
         rec.thread.start()
         if not rec.ready.wait(5):
             rec.finish(self.received, "建库超时")
@@ -125,7 +135,12 @@ class Session:
                 if attempt:
                     r.tx.invoke(self, *attempt)
                     continue
+                trace = r.trace if r and r.state == "Recording" else None
+                if trace:
+                    enter = time.perf_counter_ns()
                 batch = self.source.receive(self.received + 1)
+                if trace:
+                    trace.observe(enter, time.perf_counter_ns(), batch)
                 if batch:
                     self.received += len(batch)
                     if r and r.state == "Recording" and not r.queue.put(batch):

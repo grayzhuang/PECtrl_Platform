@@ -24,6 +24,13 @@ def capture_coverage(meta, duration):
     )
 
 
+def record_queue_lost(meta):
+    """只投影本轮原库的已知丢帧数，缺失和无效值不作零处理。"""
+    queue = meta.get("queue")
+    lost = queue.get("lost") if isinstance(queue, dict) else None
+    return lost if type(lost) is int and lost >= 0 else None
+
+
 def verify_capture(path, task, state, duration, terminal):
     """同一封存库的提交范围、记录身份和录制区间必须同时成立。"""
     with Capture.open(path, view="raw") as source:
@@ -44,6 +51,7 @@ def verify_capture(path, task, state, duration, terminal):
             task,
             **integrity,
             record_state=meta.get("state"),
+            record_queue_lost=record_queue_lost(meta),
             channel=state["channel"],
             bitrate=state["bitrate"],
             start_ns=start,
@@ -63,7 +71,15 @@ def verify_capture(path, task, state, duration, terminal):
 
 
 def capture_record(
-    client, session, output, duration, *, timeout=None, notes="", expected_service=None
+    client,
+    session,
+    output,
+    duration,
+    *,
+    timeout=None,
+    notes="",
+    expected_service=None,
+    rx_trace=False,
 ):
     span = duration_ns(duration)
     seconds = span / 1e9
@@ -97,6 +113,7 @@ def capture_record(
             duration=seconds,
             origin="CLI",
             notes=notes,
+            **({"rx_trace": True} if rx_trace else {}),
         )
         task.update(record_id=rec["record_id"], request_id=client.last_request_id)
         if Path(rec["output"]) != root:
@@ -138,9 +155,12 @@ def capture_record(
                 status.get("error") or "接收中断",
                 3,
                 record_complete=checked["record_complete"],
+                record_queue_lost=checked["record_queue_lost"],
                 record_state=checked["record_state"],
                 source_sha256=checked["source_sha256"],
             )
+        if rx_trace and rec and rec.get("trace"):
+            checked["trace"] = rec["trace"]
         return checked
     except MonitorError as exc:
         exc.details = {**task, **exc.details}

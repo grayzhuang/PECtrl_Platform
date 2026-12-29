@@ -49,7 +49,7 @@ class BatchQueue:
 
 
 class Recorder:
-    def __init__(self, output, profile, info, duration=None, *, tx=None):
+    def __init__(self, output, profile, info, duration=None, *, tx=None, rx_trace=False):
         self.tx = tx
         self.path = Path(output).resolve()
         self.info = dict(
@@ -81,6 +81,12 @@ class Recorder:
         self.export_error = None
         self.diagnostics = []
         self.error = None
+        self.trace = self.trace_result = None
+        if rx_trace:
+            from .rx_trace import RxTrace
+
+            self.trace = RxTrace()
+            self.info["rx_trace"] = True
         if tx:
             self.intent_ready = False
             self.tx_hash = hashlib.sha256()
@@ -108,9 +114,12 @@ class Recorder:
             "file_bytes": self.file_bytes,
             "deadline_ns": self.deadline,
             "metadata_error": self.export_error,
+            **({"trace": self.trace_result} if self.trace_result else {}),
         }
 
     def begin(self, seq, ns):
+        if self.trace:
+            self.trace.begin(time.perf_counter_ns())
         self.start_seq, self.start_ns = seq, ns
         self.deadline = ns + int(self.duration * 1e9) if self.duration else None
         self.state = "Recording"
@@ -119,6 +128,8 @@ class Recorder:
         if self.stop.is_set():
             return
         self.end_seq, self.end_ns = last, time.monotonic_ns()
+        if self.trace and self.start_ns is not None:
+            self.trace.freeze(time.perf_counter_ns())
         self.error = self.error or reason
         if self.state != "Incomplete":
             self.state = "Finalizing"
@@ -222,6 +233,18 @@ class Recorder:
             )
             db.execute("UPDATE session SET metadata=?", (json.dumps(result),))
             db.commit()
+            if self.trace and not self.error:
+                # 先关闭原库再计算摘要。旁证写失败不撤销原始记录的封存事实。
+                db.close()
+                db = None
+                try:
+                    with (self.path / "capture.sqlite").open("rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    self.trace_result = self.trace.write(self.path, result, digest)
+                except (OSError, ValueError, TypeError, OverflowError) as exc:
+                    self.trace_result = dict(status="WRITE_ERROR", error=str(exc))
+                result["trace"] = self.trace_result
+                self.trace = None
             self.state = final
             if self.tx:
                 db.close()

@@ -1,4 +1,4 @@
-# PECtrl Monitor V0.5
+# PECtrl Monitor V0.6
 
 Windows x64 本机 CAN 实验 CLI，供 AI、工位脚本和人工调试共用。默认只读，直接记录原始报文（RAW）。采集、回放和分析均可独立于 DBC 使用。[Agent 快速使用](Agent.md)给出查询和自动判定方法。[单帧实验](#单帧实验)提供完全隔离的模拟入口。
 
@@ -6,7 +6,7 @@ Windows x64 本机 CAN 实验 CLI，供 AI、工位脚本和人工调试共用�
 
 ## 批量实验
 
-V0.5 增加 `pe-monitor experiment`。每批用一份 JSON 重复 1～16 轮，客户端逐轮执行。设备仍归原服务，普通会话继续只读。`preview`、`locate`、`verify` 和 `compare` 完全离线。`run` 要求已经明确的活动会话和相应操作授权。原命令与 Python API 继续可用。
+`pe-monitor experiment` 每批用一份 JSON 重复 1～16 轮，客户端逐轮执行。设备仍归原服务，普通会话继续只读。`preview`、`locate`、`verify` 和 `compare` 完全离线。`run` 要求已经明确的活动会话和相应操作授权。V0.6 可直接[复核主机接收间隔](#复核主机接收间隔)，也能在下一轮主动记录接收函数耗时。
 
 ### 无硬件演练三轮
 
@@ -44,6 +44,34 @@ pe-monitor experiment run --plan $rxPlan --session $sid --board $board --firmwar
 回显批次须满足[原有隔离实验条件](#已授权的隔离实验)，执行时还要给出 `--digest` 和完整 `--slots A-B`，如明确批准的三个槽位 `1-3`。额度和有效期由原服务决定。批次不支持固定帧、不连接、不开通、不重试、不续期。中断和回执不明时只查原任务。保持原有单次入口用于已授权的单独操作。
 
 `compare` 仅比较原生运行目录。来源、标准化计划、服务版本、时钟、工况和硬件须可比，实物需板号与固件声明。固件标识可以变化。基线须通过，候选失败可报告已完成前缀。差值为候选减基线，比较结论以原规则为准，缺少可比条件返回 10。`comparison.json` 保留原值、差异与阻断原因。
+
+### 复核主机接收间隔
+
+已有 RX 批次时先执行 `pe-monitor experiment verify --dir $run --output $review --json`。用新的输出目录，保留原计划与原件。只要有一条 `presence.max_silence_ms`，就能在旧记录上定位超限。超限返回 9，原批次停在失败轮，复核不会接入服务或补采。
+
+下面的[合成源](tests/batch_load.py)在普通 Windows 登录会话创建随机管道，每 10 ms 产生两个不同 ID 的帧。设备计数按固定周期递增，主机按实际到达时间判定。只需基础安装，退出 9 时也应保留结果。输出目录每次另选。
+
+```powershell
+python A09_Tools/PeMonitor/tests/batch_load.py --rate 200 --seconds 30 --rounds 1 --trace --output Build/rx-timing
+pe-monitor experiment preview --plan Build/rx-timing/load.json --json
+pe-monitor experiment verify --dir Build/rx-timing/run --output Build/rx-review --json
+$round = (Get-Content Build/rx-review/summary.json -Raw | ConvertFrom-Json).rounds[0]
+$round.rx_diagnosis
+Get-Content Build/rx-review/round1/rx-gaps.jsonl | ForEach-Object { $_ | ConvertFrom-Json }
+```
+
+| 证据 | 怎么读 |
+|---|---|
+| `rounds[i].rx_diagnosis` | `violations` 是超过主机上限的规则命中次数。相同边界类型及左右时刻只计一个 `intervals`。`first` 按最早截止时刻选，`longest` 按时长选。`line` 从 1 开始。扫描 `COMPLETE` 与检查是否通过分别判断 |
+| `roundN/rx-gaps.jsonl` | 每行一段。`LEADING / BETWEEN / TRAILING` 分别表示首段、相邻目标、尾段。`hits` 给出各规则的实际序号、限制、截止时刻与同一对帧的设备间隔。`OTHER_TRAFFIC` 表示开区间内有其他原帧。`NO_INTERVENING_FRAME` 只说明本机记录在这段内没有原帧 |
+| `roundN/evaluation.json` | 逐条看 `checks`、原库完整性和摘要。原库记录的本轮录制队列丢失帧数为 `record_queue_lost`，缺值为 `null`。现有库没有本轮处理队列丢失计数，`process_queue_lost` 为 `null`。整轮目标缺席见 `TARGET_ABSENT`。未设置静默上限为 `NOT_REQUESTED`，原件或主机时标不可信为 `UNAVAILABLE`。这两类不生成区间文件，空文件表示已扫描且无超限 |
+| `roundN/record/rx-trace.jsonl` | 仅显式开启计时时写入。每个非空返回一行，另有头尾。用序号与原库配对。`right_same_host_frames` 包含所有同刻帧，可能跨多次接收。单次返回帧数看 `receive_timing.return_frames` |
+
+只在普通 RX 计划顶层加入 `"rx_trace": true` 才开启计时。预览列出能力 `rx_trace_v1`、最大非空返回次数 65536 和固定数据区 3.5 MiB。默认关闭，旧服务可继续普通采集。要求计时时若服务缺少能力或会话已开通发送，录制前返回 8。客户端不会更换服务。回显计划不接受该字段。
+
+主机静默、设备周期和高分辨率调用耗时分别计算。首次违反的 `event.json` 可能位于无帧的窗口，按 `hits[].previous_seq / seq` 重新 `locate` 查看真实两端。接收计时只在相邻非空返回可配对时给出。`receive_ns`、`empty_total_ns` 和 `outside_ns` 分别是右端非空调用耗时、中间空调用累计耗时和其余时间。三个量均可能含线程暂停。缺计时或无法配对时不推断原因。
+
+原库封存后才写计时文件。计时超过容量时保留连续前缀，原始采集继续。要求计时但证据缺失、错配或损坏返回 6，已确认写入失败返回 5。仅计时截断返回 10，已有独立违反仍返回 9。`compare` 要求计时开关一致，开启时还要证据完整、计时实现可比。原始判定、原执行与 `differences` 一并查看。
 
 ## 环境与离线使用
 
@@ -238,3 +266,17 @@ python -m pytest -q A09_Tools/PeMonitor/tests
 ```
 
 只有正常 Windows 登录会话设置 `PE_TEST_PIPE=1` 才执行本机管道测试。若已有 V0.3 安装副本，可把 `PE_TEST_V03_SRC` 设为包含旧 `pe_monitor` 包的目录，验证旧 CLI 与 GUI 附加新只读服务。其他测试包括离线 GUI、驱动替身、并发请求、记录异常、回放和只读边界。专用 `tests/load_capture.py` 默认 5,300 帧/s，持续 1,800 s，创建新目录并校验序号与载荷。用 `--rate 10600 --seconds 60` 检查超载。加 `--raw` 运行原始组。两组均只使用合成数据，测试报告保存在输出目录的 `result.json`，记录受损时仍然返回失败。
+
+
+### 复现接收计时与观察负载对照
+
+在正常 Windows 登录会话，使用完整依赖。选择空闲工位并保留运行时其他活动的记录。下面的[对照脚本](tests/rx_trials.py)会启动多个独立合成服务、离屏 GUI 和本机空进程，预热加正式试验约需 15 分钟。全部走随机管道，不触及默认会话。正式单轮对照独立于最后两项批次回归，每项都执行自身的停止规则。任何一份失败都保留原始结果，脚本最终返回非零。
+
+```powershell
+python A09_Tools/PeMonitor/tests/rx_trials.py --output Build/rx-trials
+python A09_Tools/PeMonitor/tests/rx_report.py --dir Build/rx-trials --output Build/rx-costs.json
+```
+
+- `schedule.json` 固定顺序。200 和 5300 帧/s 分别做 3 对开启、关闭，第二对颠倒顺序。200 帧/s 下以同组开启计时且仅用 CLI 的一份作为共同参照，另测状态查询、按 ID 聚合、逐帧显示和额外空进程。最后沿用 5300 帧/s 带 GUI 三轮和 10600 帧/s 无 GUI 单轮。
+- 每份 `measurement.json` 保留服务侧进程 CPU 时间、峰值工作集、写线程结束时刻、实际负载时间表、CLI 和队列信息。`cli.json` 是正式命令返回。观察端记录在 `viewer.json`。测量目录下的 `run` 可供独立 `verify`。
+- [统计脚本](tests/rx_report.py)仅读取上述合成样本。它逐个核对原库摘要、事件端点、设备计数和计时行覆盖，包含零间隔的分位数按目标分开计算，首尾单列。`costs` 逐对列出开启减关闭的差值及其中位数。该对照用于量化本次机器上的观测成本，不能替代实物验收。
