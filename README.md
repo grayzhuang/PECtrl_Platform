@@ -8,6 +8,11 @@
 
 [PECtrl Monitor](A09_Tools/PeMonitor/README.md) 是独立的 CAN 实验 CLI，默认只读。用 [采集脚本](A09_Tools/PeMonitor/examples/can_smoke.py) 等待目标报文、定时记录并检查出现性、长度、周期与计数器。用 [模拟节点](A09_Tools/PeMonitor/examples/tx_smoke.py) 演练单帧请求、回显判定和离线复核。实际发送需要在隔离台架上显式开通专用会话。基础安装支持 RAW、速率选择、SQLite、CSV 和离线判定，GUI 和 DBC 分别可选。详见 [Agent 入口](A09_Tools/PeMonitor/Agent.md)。常规 C 构建不依赖该工具。
 
+## 相关开源项目
+
+- [PECtrl-Hardware](https://github.com/grayzhuang/PECtrl-Hardware) 提供 F28379D 控制板和三相功率板的原理图、PCB 与物料表。可对照两组绕组的采样和 PWM 接口阅读双三相控制示例。本平台的 [CCS 工程](A00_Products/DTP/F28335/CCS/) 面向 F28335，移植到 F28379D 时需重新映射 ADC、ePWM 和保护信号。
+- [ccs-debug-skills](https://github.com/grayzhuang/ccs-debug-skills) 提供独立的 CCS 只读查询工具，可离线检查工程配置，也可查询 IDE 中的工程和已有调试会话。本仓库已包含[项目专用的 CCS 工具](.agents/skills/ccs-debug/SKILL.md)，无需重复安装。
+
 ## 第一次运行
 
 准备 CMake 3.20 或更高版本、C 编译器、PowerShell 7 和与测试库位数一致的 Python 3.9+。默认入口需要 pytest。用 Conda 时可执行 `conda create -n pectrl -c conda-forge python=3.12 pytest`。在仓库根目录运行下面的脚本，或从 [VS Code 工作区](PECtrl_Platform.code-workspace) 运行默认测试任务。
